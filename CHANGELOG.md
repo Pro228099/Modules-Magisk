@@ -1,3 +1,7 @@
+## v2.0.3 (2026-12-09)
+
+- feat(hosts): remove a domain from the hosts file
+
 ## v2.0.2 (2026-12-09)
 
 - test: derive hosts version from module.prop
