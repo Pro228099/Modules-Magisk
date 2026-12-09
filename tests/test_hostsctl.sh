@@ -146,8 +146,9 @@ eq "$(ctl apply)" "live" "apply reports live when equal"
 
 
 # --- версия / установка / action ---
-eq "$(ctl version)" "v2.0.0" "version command"
-eq "$(jget "$(ctl status)" version)" "v2.0.0" "status version"
+VER=$(sed -n 's/^version=//p' "$ROOT/module/module.prop")
+eq "$(ctl version)" "$VER" "version command"
+eq "$(jget "$(ctl status)" version)" "$VER" "status version"
 
 mkdir -p "$TMP/bin"
 {
