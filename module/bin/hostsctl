@@ -1,0 +1,720 @@
+#!/system/bin/sh
+# hostsctl — управление списком systemless hosts для модуля Hosts Magisk.
+# Все изменения пишутся в файл hosts модуля (обычно /data/adb/modules/hosts),
+# поэтому они видны через bind-mount без перезагрузки.
+set -u
+
+ADB_DIR=${HOSTS_ADB_DIR:-/data/adb}
+SYS_HOSTS=${HOSTS_SYS_HOSTS:-/system/etc/hosts}
+CONF_DIR=${HOSTS_CONF_DIR:-$ADB_DIR/modules_magisk/hosts}
+TARGET_CACHE=$CONF_DIR/target
+MODULES_DIR=$ADB_DIR/modules
+BEGIN_MARK='# >>> modules_magisk >>>'
+END_MARK='# <<< modules_magisk <<<'
+UPDATE_JSON_URL=${HOSTS_UPDATE_JSON:-https://raw.githubusercontent.com/Pro228099/Modules-Magisk/main/update.json}
+RELEASES_URL=${HOSTS_RELEASES_URL:-https://github.com/Pro228099/Modules-Magisk/releases/latest}
+SUBDOMAIN_PREFIXES='www m mobile wap api cdn static img images media assets app ads ad adsrv adserver tracking tracker analytics telemetry beacon beacons pixel stats metrics secure login account auth sso mail smtp imap pop webmail files download downloads upload uploads store shop pay payment checkout blog news forum support help docs wiki dev test staging beta admin panel dashboard portal video stream live tv music play search maps chat ws socket push notify gateway edge origin proxy vpn remote ns1 ns2 dns mx'
+
+err() { printf '%s\n' "$*" >&2; }
+die() { err "$*"; exit 1; }
+
+usage() {
+  cat <<'EOF'
+hostsctl — управление systemless hosts
+
+  status                     состояние в JSON
+  list                       записи: B|M <TAB> ip <TAB> домен
+  add block <домен>          заблокировать (0.0.0.0)
+  add block-subs <домен>     блок + частые поддомены (www, m, api…)
+  add map <ip> <домен>       перенаправить на ip
+  remove <домен>             удалить запись
+  clear block|map|all        очистить список
+  import block|map <base64>  массовый импорт (по строке на запись)
+  raw                        содержимое файла hosts
+  path                       путь к файлу hosts
+  ensure                     создать hosts-модуль, если его нет
+  enable                     снять флаг disable с hosts-модуля
+  apply                      применить сейчас (bind mount), если нужно
+  version                    текущая версия модуля
+  install-zip <path>         установить модуль из zip
+  update-action              проверить и установить обновление (Action)
+EOF
+}
+
+decode_b64() {
+  if command -v base64 >/dev/null 2>&1 && base64 -d </dev/null >/dev/null 2>&1; then
+    base64 -d
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl base64 -d -A
+  else
+    return 1
+  fi
+}
+
+http_get() {
+  url=${1:-}
+  out=${2:-}
+  if [ -z "$url" ] || [ -z "$out" ]; then
+    return 1
+  fi
+  rm -f "$out"
+  case "$url" in
+    file://*)
+      cp "${url#file://}" "$out" 2>/dev/null && return 0
+      return 1
+      ;;
+  esac
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --connect-timeout 15 -o "$out" "$url" && return 0
+  fi
+  if command -v wget >/dev/null 2>&1; then
+    wget -q -T 20 -O "$out" "$url" && return 0
+  fi
+  for bb in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox; do
+    [ -x "$bb" ] || continue
+    "$bb" wget -q -T 20 -O "$out" "$url" && return 0
+  done
+  if command -v busybox >/dev/null 2>&1; then
+    busybox wget -q -T 20 -O "$out" "$url" && return 0
+  fi
+  if command -v toybox >/dev/null 2>&1; then
+    toybox wget -O "$out" "$url" && return 0
+  fi
+  return 1
+}
+
+json_field() {
+  f=${1:-}
+  key=${2:-}
+  [ -f "$f" ] || return 0
+  sed -n 's/.*"'"$key"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$f" | head -n 1
+}
+
+json_num() {
+  f=${1:-}
+  key=${2:-}
+  [ -f "$f" ] || return 0
+  sed -n 's/.*"'"$key"'"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$f" | head -n 1
+}
+
+cache_target() {
+  mkdir -p "$CONF_DIR" 2>/dev/null || true
+  printf '%s\n' "$1" > "$TARGET_CACHE" 2>/dev/null || true
+}
+
+find_existing_target() {
+  if [ -f "$TARGET_CACHE" ]; then
+    cached=$(cat "$TARGET_CACHE" 2>/dev/null || true)
+    if [ -n "$cached" ] && [ -f "$cached" ]; then
+      printf '%s\n' "$cached"
+      return 0
+    fi
+  fi
+  if [ -f "$MODULES_DIR/hosts/system/etc/hosts" ]; then
+    printf '%s\n' "$MODULES_DIR/hosts/system/etc/hosts"
+    return 0
+  fi
+  for d in "$MODULES_DIR"/*; do
+    [ -d "$d" ] || continue
+    if [ -f "$d/system/etc/hosts" ]; then
+      printf '%s\n' "$d/system/etc/hosts"
+      return 0
+    fi
+  done
+  return 1
+}
+
+ensure_target() {
+  t=$(find_existing_target 2>/dev/null) || t=""
+  if [ -n "$t" ]; then
+    cache_target "$t"
+    printf '%s\n' "$t"
+    return 0
+  fi
+  d=$MODULES_DIR/hosts
+  mkdir -p "$d/system/etc" || die "не удалось создать $d"
+  if [ ! -f "$d/module.prop" ]; then
+    {
+      printf 'id=hosts\n'
+      printf 'name=Systemless Hosts\n'
+      printf 'version=1.0\n'
+      printf 'versionCode=1\n'
+      printf 'author=Magisk\n'
+      printf 'description=Magisk app built-in systemless hosts module\n'
+    } > "$d/module.prop"
+  fi
+  f=$d/system/etc/hosts
+  if [ ! -f "$f" ]; then
+    if [ -f "$SYS_HOSTS" ]; then
+      cat "$SYS_HOSTS" > "$f"
+    else
+      printf '127.0.0.1 localhost\n::1 localhost\n' > "$f"
+    fi
+  fi
+  chmod 755 "$d" "$d/system" "$d/system/etc" 2>/dev/null || true
+  chmod 644 "$f" 2>/dev/null || true
+  chown 0:0 "$f" 2>/dev/null || true
+  cache_target "$f"
+  printf '%s\n' "$f"
+}
+
+target_or_create() {
+  t=$(find_existing_target 2>/dev/null) || t=""
+  if [ -z "$t" ]; then
+    t=$(ensure_target) || die "не удалось подготовить файл hosts"
+  else
+    cache_target "$t"
+  fi
+  [ -n "$t" ] || die "не удалось подготовить файл hosts"
+  printf '%s\n' "$t"
+}
+
+list_entries() {
+  f=${1:-}
+  [ -f "$f" ] || return 0
+  awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
+    $0 == b { inside = 1; next }
+    $0 == e { inside = 0; next }
+    inside {
+      sub(/^[ \t]+/, "")
+      if ($0 == "" || $0 ~ /^#/) next
+      ip = $1
+      for (i = 2; i <= NF; i++) printf "%s\t%s\n", ip, tolower($i)
+    }
+  ' "$f"
+}
+
+is_block_ip() {
+  case "$1" in
+    0.0.0.0|::) return 0 ;;
+  esac
+  return 1
+}
+
+write_entries() {
+  f=$1
+  src=$2
+  tmp=$src/hosts.new
+  awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
+    $0 == b { skip = 1; next }
+    $0 == e { skip = 0; next }
+    !skip { print }
+  ' "$f" > "$tmp" || die "не удалось прочитать $f"
+  if [ -s "$src/entries" ]; then
+    {
+      printf '%s\n' "$BEGIN_MARK"
+      cat "$src/entries"
+      printf '%s\n' "$END_MARK"
+    } >> "$tmp"
+  fi
+  # Пишем через cat, а не mv: inode файла должен сохраниться, иначе
+  # bind-mount Magisk перестанет показывать изменения до перезагрузки.
+  cat "$tmp" > "$f" || die "не удалось записать $f"
+  rm -f "$tmp"
+  chmod 644 "$f" 2>/dev/null || true
+  chown 0:0 "$f" 2>/dev/null || true
+}
+
+make_tmpdir() {
+  mkdir -p "$CONF_DIR" 2>/dev/null || true
+  d=$(mktemp -d "$CONF_DIR/tmp.XXXXXX" 2>/dev/null) || d=""
+  if [ -z "$d" ]; then
+    d=$CONF_DIR/tmp.$$
+    mkdir -p "$d" || die "не удалось создать временный каталог"
+  fi
+  printf '%s\n' "$d"
+}
+
+normalize_domain() {
+  nd=$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s#^[a-z][a-z0-9+.-]*://##; s#^\*\.##; s#[/?#].*$##; s#:[0-9]*$##; s#\.*$##')
+  printf '%s' "$nd"
+}
+
+valid_domain() {
+  vd=${1:-}
+  [ -n "$vd" ] || return 1
+  [ ${#vd} -le 253 ] || return 1
+  case "$vd" in
+    *[!a-z0-9._-]*) return 1 ;;
+    .*|*..*|*-) return 1 ;;
+  esac
+  printf '%s\n' "$vd" | grep -Eq '^([a-z0-9]([a-z0-9_-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{2,59})$'
+}
+
+valid_ipv4() {
+  printf '%s\n' "${1:-}" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || return 1
+  printf '%s\n' "${1:-}" | awk -F. '{ for (i = 1; i <= 4; i++) if ($i > 255) exit 1 }'
+}
+
+valid_ipv6() {
+  printf '%s\n' "${1:-}" | awk '
+    {
+      s = $0
+      if (s !~ /^[0-9a-fA-F:]+$/) exit 1
+      if (index(s, ":") == 0) exit 1
+      n = split(s, parts, "::")
+      if (n > 2) exit 1
+      total = 0
+      ok = 1
+      for (i = 1; i <= n; i++) {
+        if (parts[i] == "") continue
+        m = split(parts[i], g, ":")
+        for (j = 1; j <= m; j++) {
+          if (g[j] !~ /^[0-9a-fA-F]{1,4}$/) ok = 0
+          total++
+        }
+      }
+      if (!ok) exit 1
+      if (n == 2) { if (total >= 8) exit 1 }
+      else { if (total != 8) exit 1 }
+      exit 0
+    }'
+}
+
+valid_ip() {
+  vip=${1:-}
+  [ -n "$vip" ] || return 1
+  if valid_ipv4 "$vip"; then
+    return 0
+  fi
+  valid_ipv6 "$vip"
+}
+
+module_dir_of() {
+  dirname "$(dirname "$(dirname "$1")")"
+}
+
+module_dir() {
+  ( cd "$(dirname "$0")/.." 2>/dev/null && pwd )
+}
+
+current_version() {
+  md=$(module_dir)
+  f=$md/module.prop
+  [ -f "$f" ] || return 0
+  sed -n 's/^version=//p' "$f" | head -n 1
+}
+
+cmd_status() {
+  t=$(find_existing_target 2>/dev/null) || t=""
+  exists=0
+  [ -n "$t" ] && [ -f "$t" ] && exists=1
+  blocked=0
+  mapped=0
+  live=0
+  disabled=0
+  provider=none
+  ver=$(current_version)
+  if [ "$exists" = 1 ]; then
+    cache_target "$t"
+    counts=$(list_entries "$t" | awk -F'\t' '
+      { if ($1 == "0.0.0.0" || $1 == "::") b++; else m++ }
+      END { printf "%d %d", b + 0, m + 0 }')
+    blocked=${counts%% *}
+    mapped=${counts##* }
+    if [ "$t" = "$SYS_HOSTS" ]; then
+      live=1
+    elif [ -f "$SYS_HOSTS" ] && cmp -s "$t" "$SYS_HOSTS" 2>/dev/null; then
+      live=1
+    fi
+    md=$(module_dir_of "$t")
+    if [ -f "$md/disable" ]; then
+      disabled=1
+    fi
+    provider=custom
+    case "$t" in
+      "$MODULES_DIR"/*)
+        rest=${t#"$MODULES_DIR"/}
+        provider=${rest%%/*}
+        if [ "$provider" = hosts ]; then
+          provider=magisk
+        fi
+        ;;
+    esac
+  fi
+  printf '{"ok":true,"path":"%s","exists":%s,"live":%s,"disabled":%s,"blocked":%s,"mapped":%s,"provider":"%s","version":"%s"}\n' \
+    "$t" "$exists" "$live" "$disabled" "$blocked" "$mapped" "$provider" "$ver"
+}
+
+cmd_list() {
+  t=$(find_existing_target 2>/dev/null) || t=""
+  if [ -z "$t" ] || [ ! -f "$t" ]; then
+    return 0
+  fi
+  list_entries "$t" | while read -r ip host; do
+    [ -n "$host" ] || continue
+    if is_block_ip "$ip"; then
+      printf 'B\t%s\t%s\n' "$ip" "$host"
+    else
+      printf 'M\t%s\t%s\n' "$ip" "$host"
+    fi
+  done
+}
+
+cmd_add_block() {
+  raw=${1:-}
+  [ -n "$raw" ] || die "введите домен"
+  dom=$(normalize_domain "$raw")
+  valid_domain "$dom" || die "некорректный домен: $raw"
+  t=$(target_or_create)
+  d=$(make_tmpdir)
+  list_entries "$t" | awk -F'\t' -v h="$dom" '$2 != h' > "$d/entries"
+  printf '0.0.0.0 %s\n' "$dom" >> "$d/entries"
+  write_entries "$t" "$d"
+  rm -rf "$d"
+  printf 'ok\n'
+}
+
+cmd_add_block_subs() {
+  raw=${1:-}
+  [ -n "$raw" ] || die "введите домен"
+  dom=$(normalize_domain "$raw")
+  valid_domain "$dom" || die "некорректный домен: $raw"
+  t=$(target_or_create)
+  d=$(make_tmpdir)
+  list_entries "$t" > "$d/entries"
+  awk -v dom="$dom" -v subs="$SUBDOMAIN_PREFIXES" '
+    BEGIN {
+      n = split(subs, s, " ")
+      add[dom] = 1
+      for (i = 1; i <= n; i++) add[s[i] "." dom] = 1
+    }
+    !($2 in add)
+    END {
+      printf "0.0.0.0 %s\n", dom
+      for (i = 1; i <= n; i++) printf "0.0.0.0 %s.%s\n", s[i], dom
+    }
+  ' "$d/entries" > "$d/entries.new"
+  mv "$d/entries.new" "$d/entries"
+  write_entries "$t" "$d"
+  rm -rf "$d"
+  printf 'ok\n'
+}
+
+cmd_add_map() {
+  ip=${1:-}
+  raw=${2:-}
+  valid_ip "$ip" || die "некорректный IP: $ip"
+  dom=$(normalize_domain "$raw")
+  valid_domain "$dom" || die "некорректный домен: $raw"
+  t=$(target_or_create)
+  d=$(make_tmpdir)
+  list_entries "$t" | awk -F'\t' -v h="$dom" '$2 != h' > "$d/entries"
+  printf '%s %s\n' "$ip" "$dom" >> "$d/entries"
+  write_entries "$t" "$d"
+  rm -rf "$d"
+  printf 'ok\n'
+}
+
+cmd_remove() {
+  raw=${1:-}
+  dom=$(normalize_domain "$raw")
+  valid_domain "$dom" || die "некорректный домен: $raw"
+  t=$(target_or_create)
+  d=$(make_tmpdir)
+  list_entries "$t" | awk -F'\t' -v h="$dom" '$2 != h' > "$d/entries"
+  write_entries "$t" "$d"
+  rm -rf "$d"
+  printf 'ok\n'
+}
+
+cmd_clear() {
+  mode=${1:-all}
+  t=$(target_or_create)
+  d=$(make_tmpdir)
+  case "$mode" in
+    block)
+      list_entries "$t" | awk -F'\t' '$1 != "0.0.0.0" && $1 != "::"' > "$d/entries"
+      ;;
+    map)
+      list_entries "$t" | awk -F'\t' '$1 == "0.0.0.0" || $1 == "::"' > "$d/entries"
+      ;;
+    all)
+      : > "$d/entries"
+      ;;
+    *)
+      rm -rf "$d"
+      die "clear block|map|all"
+      ;;
+  esac
+  write_entries "$t" "$d"
+  rm -rf "$d"
+  printf 'ok\n'
+}
+
+cmd_import() {
+  kind=${1:-}
+  payload=${2:-}
+  case "$kind" in
+    block|map) ;;
+    *) die "import block|map <base64>" ;;
+  esac
+  [ -n "$payload" ] || die "пустой список"
+  t=$(target_or_create)
+  d=$(make_tmpdir)
+  if ! printf '%s' "$payload" | decode_b64 > "$d/in" 2>/dev/null; then
+    rm -rf "$d"
+    die "не удалось декодировать список"
+  fi
+  list_entries "$t" > "$d/entries"
+  added=0
+  skipped=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=$(printf '%s' "$line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    [ -n "$line" ] || continue
+    case "$line" in
+      \#*) continue ;;
+    esac
+    if [ "$kind" = block ]; then
+      host=$(normalize_domain "${line%%[[:space:]]*}")
+      if ! valid_domain "$host"; then
+        skipped=$((skipped + 1))
+        continue
+      fi
+      ip=0.0.0.0
+    else
+      case "$line" in
+        *[[:space:]]*) ;;
+        *)
+          skipped=$((skipped + 1))
+          continue
+          ;;
+      esac
+      ip=${line%%[[:space:]]*}
+      host=$(normalize_domain "${line#*[[:space:]]}")
+      if ! valid_ip "$ip" || ! valid_domain "$host"; then
+        skipped=$((skipped + 1))
+        continue
+      fi
+    fi
+    if awk -v h="$host" '$2 == h { found = 1 } END { exit !found }' "$d/entries"; then
+      skipped=$((skipped + 1))
+      continue
+    fi
+    printf '%s %s\n' "$ip" "$host" >> "$d/entries"
+    added=$((added + 1))
+  done < "$d/in"
+  write_entries "$t" "$d"
+  rm -rf "$d"
+  printf 'added=%s skipped=%s\n' "$added" "$skipped"
+}
+
+cmd_raw() {
+  cat "$(target_or_create)"
+}
+
+cmd_path() {
+  target_or_create
+}
+
+cmd_ensure() {
+  ensure_target
+}
+
+cmd_enable() {
+  t=$(find_existing_target 2>/dev/null) || t=""
+  if [ -z "$t" ]; then
+    t=$(ensure_target)
+  fi
+  md=$(module_dir_of "$t")
+  rm -f "$md/disable" 2>/dev/null || true
+  printf 'ok\n'
+}
+
+cmd_apply() {
+  t=$(find_existing_target 2>/dev/null) || t=""
+  if [ -z "$t" ] || [ ! -f "$t" ]; then
+    printf 'no-target\n'
+    return 0
+  fi
+  if [ "$t" = "$SYS_HOSTS" ] || { [ -f "$SYS_HOSTS" ] && cmp -s "$t" "$SYS_HOSTS" 2>/dev/null; }; then
+    printf 'live\n'
+    return 0
+  fi
+  if [ "${HOSTS_NO_MOUNT:-0}" = 1 ]; then
+    printf 'reboot\n'
+    return 0
+  fi
+  if command -v mount >/dev/null 2>&1 && mount -o bind "$t" "$SYS_HOSTS" 2>/dev/null; then
+    printf 'bound\n'
+    return 0
+  fi
+  printf 'reboot\n'
+}
+
+cmd_version() {
+  current_version
+  printf '\n'
+}
+
+try_install_capture() {
+  ti_out=$("$@" 2>&1)
+  ti_rc=$?
+  if [ "$ti_rc" -eq 0 ]; then
+    printf '%s\n' "$ti_out"
+    return 0
+  fi
+  printf '%s\n' "$ti_out" >&2
+  return 1
+}
+
+install_zip_file() {
+  iz=${1:-}
+  [ -n "$iz" ] || return 1
+  [ -f "$iz" ] || return 1
+  if [ "$(head -c 2 "$iz" 2>/dev/null)" != "PK" ]; then
+    printf 'это не zip: %s\n' "$iz" >&2
+    return 1
+  fi
+  iz_found=0
+  if command -v magisk >/dev/null 2>&1; then
+    iz_found=1
+    try_install_capture magisk --install-module "$iz" && return 0
+  fi
+  if [ -x /data/adb/magisk/magisk ]; then
+    iz_found=1
+    try_install_capture /data/adb/magisk/magisk --install-module "$iz" && return 0
+  fi
+  if command -v ksud >/dev/null 2>&1; then
+    iz_found=1
+    try_install_capture ksud module install "$iz" && return 0
+  fi
+  if [ -x /data/adb/ksud ]; then
+    iz_found=1
+    try_install_capture /data/adb/ksud module install "$iz" && return 0
+  fi
+  if command -v apd >/dev/null 2>&1; then
+    iz_found=1
+    try_install_capture apd module install "$iz" && return 0
+  fi
+  if [ -x /data/adb/apd ]; then
+    iz_found=1
+    try_install_capture /data/adb/apd module install "$iz" && return 0
+  fi
+  if [ "$iz_found" = 0 ]; then
+    printf 'не найден установщик модулей (magisk/ksud/apd)\n' >&2
+  fi
+  return 1
+}
+
+cmd_install_zip() {
+  z=${1:-}
+  [ -n "$z" ] || die "install-zip <path>"
+  out=$(install_zip_file "$z" 2>&1) || die "${out:-установка не удалась}"
+  printf 'ok\n'
+}
+
+cmd_update_action() {
+  cur_v=$(current_version)
+  md=$(module_dir)
+  cur_c=$(sed -n 's/^versionCode=//p' "$md/module.prop" 2>/dev/null | head -n 1)
+  case "$cur_c" in
+    ''|*[!0-9]*) cur_c=0 ;;
+  esac
+
+  printf 'Modules Magisk\n'
+  printf 'Установлено: %s\n\n' "${cur_v:-unknown}"
+
+  tmp=$(make_tmpdir)
+  if [ -z "$tmp" ]; then
+    printf 'Не удалось создать временный каталог.\n'
+    return 0
+  fi
+  printf 'Проверяю обновления…\n'
+  if ! http_get "$UPDATE_JSON_URL" "$tmp/update.json"; then
+    printf 'Не удалось проверить обновление (нет сети или загрузчика).\n'
+    printf 'Открываю страницу релиза…\n'
+    am start -a android.intent.action.VIEW -d "$RELEASES_URL" >/dev/null 2>&1 || true
+    rm -rf "$tmp"
+    return 0
+  fi
+
+  new_v=$(json_field "$tmp/update.json" version)
+  new_c=$(json_num "$tmp/update.json" versionCode)
+  url=$(json_field "$tmp/update.json" zipUrl)
+  case "$new_c" in
+    ''|*[!0-9]*) new_c=0 ;;
+  esac
+
+  if [ "$new_c" -le "$cur_c" ]; then
+    printf 'Обновлений нет. Последняя версия: %s\n' "${new_v:-$cur_v}"
+    rm -rf "$tmp"
+    return 0
+  fi
+
+  printf 'Доступна версия: %s\n' "$new_v"
+  if [ -z "$url" ]; then
+    printf 'В update.json нет zipUrl.\n'
+    rm -rf "$tmp"
+    return 0
+  fi
+
+  printf 'Скачиваю…\n'
+  if ! http_get "$url" "$tmp/update.zip"; then
+    printf 'Не удалось скачать zip.\n'
+    printf 'Открываю страницу релиза…\n'
+    am start -a android.intent.action.VIEW -d "$RELEASES_URL" >/dev/null 2>&1 || true
+    rm -rf "$tmp"
+    return 0
+  fi
+
+  if [ "$(head -c 2 "$tmp/update.zip" 2>/dev/null)" != "PK" ]; then
+    printf 'Скачанный файл не похож на zip.\n'
+    rm -rf "$tmp"
+    return 0
+  fi
+
+  printf 'Устанавливаю…\n'
+  if out=$(install_zip_file "$tmp/update.zip" 2>&1); then
+    printf '%s\n' "$out"
+    printf '\nГотово: %s. Перезагрузите устройство.\n' "$new_v"
+  else
+    printf 'Ошибка установки:\n%s\n' "$out"
+    printf 'Можно установить вручную: %s\n' "$url"
+  fi
+  rm -rf "$tmp"
+  return 0
+}
+
+cmd=${1:-}
+if [ $# -gt 0 ]; then
+  shift
+fi
+case "$cmd" in
+  status) cmd_status ;;
+  list) cmd_list ;;
+  add)
+    sub=${1:-}
+    if [ $# -gt 0 ]; then
+      shift
+    fi
+    case "$sub" in
+      block) cmd_add_block "${1:-}" ;;
+      block-subs) cmd_add_block_subs "${1:-}" ;;
+      map) cmd_add_map "${1:-}" "${2:-}" ;;
+      *) die "add block|map" ;;
+    esac
+    ;;
+  remove) cmd_remove "${1:-}" ;;
+  clear) cmd_clear "${1:-all}" ;;
+  import)
+    sub=${1:-}
+    if [ $# -gt 0 ]; then
+      shift
+    fi
+    cmd_import "$sub" "${1:-}"
+    ;;
+  raw) cmd_raw ;;
+  path) cmd_path ;;
+  ensure) cmd_ensure ;;
+  enable) cmd_enable ;;
+  apply) cmd_apply ;;
+  version) cmd_version ;;
+  install-zip) cmd_install_zip "${1:-}" ;;
+  update-action) cmd_update_action ;;
+  ''|-h|--help|help) usage ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

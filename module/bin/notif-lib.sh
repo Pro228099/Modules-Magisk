@@ -1,0 +1,573 @@
+# Shared shell library for the Notifications Scheduler module.
+# Sourced by ctl.sh, scheduler.sh, service.sh and uninstall.sh.
+
+NSS_DATA_DIR=${NSS_DATA_DIR:-/data/adb/modules_magisk/notifications}
+NSS_CONFIG=${NSS_CONFIG:-$NSS_DATA_DIR/config}
+NSS_STATE=${NSS_STATE:-$NSS_DATA_DIR/state}
+NSS_LOG=${NSS_LOG:-$NSS_DATA_DIR/scheduler.log}
+NSS_LOCK=${NSS_LOCK:-$NSS_DATA_DIR/lock}
+NSS_CR=$(printf '\r')
+set -f
+
+nss_init_dirs() {
+  [ -d "$NSS_DATA_DIR" ] || mkdir -p "$NSS_DATA_DIR" 2>/dev/null
+  chmod 700 "$NSS_DATA_DIR" 2>/dev/null
+}
+
+nss_log() {
+  [ -n "$NSS_LOG" ] || return 0
+  printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$NSS_LOG" 2>/dev/null
+  size=$(wc -c <"$NSS_LOG" 2>/dev/null | tr -d ' ')
+  case "$size" in ''|*[!0-9]*) size=0;; esac
+  if [ "$size" -gt 65536 ]; then
+    tail -c 32768 "$NSS_LOG" >"$NSS_LOG.tmp" 2>/dev/null && mv "$NSS_LOG.tmp" "$NSS_LOG" 2>/dev/null
+  fi
+}
+
+nss_api() {
+  if [ -z "${NSS_API_CACHE:-}" ]; then
+    NSS_API_CACHE=$(getprop ro.build.version.sdk 2>/dev/null)
+    case "$NSS_API_CACHE" in ''|*[!0-9]*) NSS_API_CACHE=0;; esac
+  fi
+  printf '%s\n' "$NSS_API_CACHE"
+}
+
+nss_version() {
+  if [ -n "${NSS_MODDIR:-}" ] && [ -f "$NSS_MODDIR/module.prop" ]; then
+    while IFS='=' read -r key value; do
+      if [ "$key" = version ]; then
+        printf '%s\n' "$value"
+        return 0
+      fi
+    done <"$NSS_MODDIR/module.prop"
+  fi
+  printf 'unknown\n'
+}
+
+nss_parse_time() {
+  case "$1" in
+    [0-9][0-9]:[0-9][0-9]) ;;
+    *) return 1 ;;
+  esac
+  hh=${1%%:*}
+  mm=${1#*:}
+  hh=${hh#0}
+  [ -z "$hh" ] && hh=0
+  mm=${mm#0}
+  [ -z "$mm" ] && mm=0
+  [ "$hh" -ge 0 ] && [ "$hh" -le 23 ] || return 1
+  [ "$mm" -ge 0 ] && [ "$mm" -le 59 ] || return 1
+  parsed_min=$((hh * 60 + mm))
+  return 0
+}
+
+nss_load_time() {
+  if [ -n "${NSS_TEST_NOW_MIN:-}" ] && [ -n "${NSS_TEST_WEEKDAY:-}" ]; then
+    now_min=$NSS_TEST_NOW_MIN
+    weekday=$NSS_TEST_WEEKDAY
+    now_iso=$(date '+%Y-%m-%dT%H:%M:%S' 2>/dev/null)
+  else
+    # shellcheck disable=SC2046
+    set -- $(date '+%w %H %M %Y-%m-%dT%H:%M:%S' 2>/dev/null)
+    w=${1:-1}
+    hh=${2:-00}
+    mm=${3:-00}
+    now_iso=${4:-}
+    if [ -n "${NSS_TEST_NOW_MIN:-}" ]; then
+      now_min=$NSS_TEST_NOW_MIN
+    else
+      hh=${hh#0}
+      [ -z "$hh" ] && hh=0
+      mm=${mm#0}
+      [ -z "$mm" ] && mm=0
+      now_min=$((hh * 60 + mm))
+    fi
+    if [ -n "${NSS_TEST_WEEKDAY:-}" ]; then
+      weekday=$NSS_TEST_WEEKDAY
+    elif [ "$w" = 0 ]; then
+      weekday=7
+    else
+      weekday=$((w + 0))
+    fi
+  fi
+  case "$now_min" in ''|*[!0-9]*) now_min=0 ;; esac
+  case "$weekday" in 1|2|3|4|5|6|7) ;; *) weekday=1 ;; esac
+}
+
+nss_rule_active_min() {
+  enabled=$1
+  days=$2
+  s=$3
+  e=$4
+  [ "$enabled" = 1 ] || return 1
+  in_today=0
+  in_prev=0
+  case ",$days," in
+    *",$weekday,"*) in_today=1 ;;
+  esac
+  prev=$((weekday - 1))
+  [ "$prev" -lt 1 ] && prev=7
+  case ",$days," in
+    *",$prev,"*) in_prev=1 ;;
+  esac
+  if [ "$s" -eq "$e" ]; then
+    [ "$in_today" = 1 ] && return 0
+  elif [ "$s" -lt "$e" ]; then
+    [ "$in_today" = 1 ] && [ "$now_min" -ge "$s" ] && [ "$now_min" -lt "$e" ] && return 0
+  else
+    [ "$in_today" = 1 ] && [ "$now_min" -ge "$s" ] && return 0
+    [ "$in_prev" = 1 ] && [ "$now_min" -lt "$e" ] && return 0
+  fi
+  return 1
+}
+
+nss_merge_actions() {
+  case "$1" in
+    1) [ "$desired_dnd" = 0 ] && desired_dnd=1 ;;
+    2) desired_dnd=2 ;;
+    3) [ "$desired_dnd" != 2 ] && desired_dnd=3 ;;
+  esac
+  case "$2" in
+    1) desired_ringer=1 ;;
+    2) [ "$desired_ringer" != 1 ] && desired_ringer=2 ;;
+  esac
+}
+
+# Reads config and evaluates all rules for the current local time.
+nss_scan() {
+  nss_load_time
+  lang=ru
+  restore=1
+  rules_total=0
+  rules_enabled=0
+  active_count=0
+  desired_dnd=0
+  desired_ringer=0
+  [ -f "$NSS_CONFIG" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      *"$NSS_CR") line=${line%"$NSS_CR"} ;;
+    esac
+    case "$line" in
+      ''|\#*) continue ;;
+      lang=*) lang=${line#lang=} ;;
+      restore=*) restore=${line#restore=} ;;
+      rule=*)
+        rules_total=$((rules_total + 1))
+        rest=${line#rule=}
+        old_ifs=$IFS
+        IFS='|'
+        # shellcheck disable=SC2086
+        set -- $rest
+        IFS=$old_ifs
+        [ $# -eq 6 ] || continue
+        enabled=$1
+        days=$2
+        start=$3
+        end=$4
+        dnd=$5
+        ringer=$6
+        case "$days" in
+          *' '*) days=$(printf '%s' "$days" | tr -d ' ') ;;
+        esac
+        case "$enabled" in 0|1) ;; *) continue ;; esac
+        case "$dnd" in 0|1|2|3) ;; *) continue ;; esac
+        case "$ringer" in 0|1|2) ;; *) continue ;; esac
+        case "$days" in ''|*[!0-9,]*) continue ;; esac
+        nss_parse_time "$start" || continue
+        s_min=$parsed_min
+        nss_parse_time "$end" || continue
+        e_min=$parsed_min
+        [ "$enabled" = 1 ] && rules_enabled=$((rules_enabled + 1))
+        if nss_rule_active_min "$enabled" "$days" "$s_min" "$e_min"; then
+          active_count=$((active_count + 1))
+          nss_merge_actions "$dnd" "$ringer"
+        fi
+        ;;
+    esac
+  done <"$NSS_CONFIG"
+  case "$restore" in 0|1) ;; *) restore=1 ;; esac
+  case "$lang" in ru|en) ;; *) lang=ru ;; esac
+}
+
+nss_get_dnd() {
+  if [ -n "${NSS_TEST_DND:-}" ]; then
+    printf '%s\n' "$NSS_TEST_DND"
+    return 0
+  fi
+  v=$(settings get global zen_mode 2>/dev/null)
+  case "$v" in
+    0|1|2|3) printf '%s\n' "$v" ;;
+    *) printf '0\n' ;;
+  esac
+}
+
+nss_get_ringer() {
+  if [ -n "${NSS_TEST_RINGER:-}" ]; then
+    printf '%s\n' "$NSS_TEST_RINGER"
+    return 0
+  fi
+  v=$(settings get global mode_ringer 2>/dev/null)
+  case "$v" in
+    0|1|2)
+      printf '%s\n' "$v"
+      return 0
+      ;;
+  esac
+  v=$(settings get system mode_ringer 2>/dev/null)
+  case "$v" in
+    0|1|2)
+      printf '%s\n' "$v"
+      return 0
+      ;;
+  esac
+  d=$(dumpsys audio 2>/dev/null | grep -i 'ringer mode' | head -n 1)
+  case "$d" in
+    *SILENT*|*': 0'*) printf '0\n' ;;
+    *VIBRATE*|*': 1'*) printf '1\n' ;;
+    *NORMAL*|*': 2'*) printf '2\n' ;;
+    *) printf '\n' ;;
+  esac
+}
+
+# IAudioService/INotificationManager transaction codes are stable within an
+# API level. These are used when the 'cmd' shell command is unavailable.
+nss_notification_tx_code() {
+  case "$1" in
+    26|27) printf '49\n' ;;
+    28) printf '58\n' ;;
+    29) printf '70\n' ;;
+    30) printf '84\n' ;;
+    31|32) printf '86\n' ;;
+    33|34) printf '88\n' ;;
+    35) printf '90\n' ;;
+    36) printf '94\n' ;;
+    *) printf '\n' ;;
+  esac
+}
+
+nss_dnd_to_filter() {
+  case "$1" in
+    0) printf '1\n' ;;
+    1) printf '2\n' ;;
+    2) printf '3\n' ;;
+    3) printf '4\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+nss_apply_dnd_service() {
+  filter=$(nss_dnd_to_filter "$1") || return 1
+  code=$(nss_notification_tx_code "$(nss_api)")
+  [ -n "$code" ] || return 1
+  command -v service >/dev/null 2>&1 || return 1
+  out=$(service call notification "$code" s16 "android" i32 "$filter" 2>&1)
+  case "$out" in
+    *Error*|*error*|*Exception*|*exception*|*'does not exist'*) return 1 ;;
+  esac
+  i=0
+  while [ "$i" -lt 5 ]; do
+    cur=$(nss_get_dnd)
+    [ "$cur" = "$1" ] && return 0
+    sleep 0.2 2>/dev/null || sleep 1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+nss_apply_dnd() {
+  dnd=$1
+  case "$dnd" in
+    0|1|2|3) ;;
+    *) return 1 ;;
+  esac
+  if [ "${NSS_DRY_RUN:-0}" = 1 ]; then
+    printf 'dnd=%s\n' "$dnd" >>"${NSS_CMD_LOG:-/dev/null}"
+    NSS_TEST_DND=$dnd
+    return 0
+  fi
+  case "$dnd" in
+    0) mode=off ;;
+    1) mode=priority ;;
+    2) mode=none ;;
+    3) mode=alarms ;;
+  esac
+  if [ "$(nss_api)" -ge 30 ] && command -v cmd >/dev/null 2>&1; then
+    if cmd notification set_dnd "$mode" >/dev/null 2>&1; then
+      i=0
+      while [ "$i" -lt 5 ]; do
+        cur=$(nss_get_dnd)
+        if [ "$cur" = "$dnd" ]; then
+          nss_log "DND -> $mode (cmd notification)"
+          return 0
+        fi
+        sleep 0.2 2>/dev/null || sleep 1
+        i=$((i + 1))
+      done
+      nss_log "WARN: cmd notification returned success but DND is $cur; trying settings"
+    fi
+  fi
+  if nss_apply_dnd_service "$dnd"; then
+    nss_log "DND -> $dnd (service call)"
+    return 0
+  fi
+  if settings put global zen_mode "$dnd" >/dev/null 2>&1; then
+    nss_log "DND -> $dnd (settings)"
+    return 0
+  fi
+  nss_log "ERROR: could not set DND to $dnd"
+  return 1
+}
+
+# Older Android versions have no 'cmd audio' command. IAudioService transaction
+# codes for setRingerModeInternal(int, String) are stable within each API level.
+nss_ringer_tx_code() {
+  case "$1" in
+    24|25|26|27) printf '14\n' ;;
+    28) printf '18\n' ;;
+    29) printf '27\n' ;;
+    30) printf '32\n' ;;
+    31|32) printf '33\n' ;;
+    33) printf '35\n' ;;
+    34|35) printf '42\n' ;;
+    36) printf '49\n' ;;
+    *) printf '\n' ;;
+  esac
+}
+
+# Raw ringer values match Settings.Global.MODE_RINGER:
+# 0 = silent, 1 = vibrate, 2 = normal.
+nss_apply_ringer_raw() {
+  raw=$1
+  case "$raw" in
+    0) mode=SILENT ;;
+    1) mode=VIBRATE ;;
+    2) mode=NORMAL ;;
+    *) return 1 ;;
+  esac
+  if [ "${NSS_DRY_RUN:-0}" = 1 ]; then
+    printf 'ringer=%s\n' "$raw" >>"${NSS_CMD_LOG:-/dev/null}"
+    NSS_TEST_RINGER=$raw
+    return 0
+  fi
+  if command -v cmd >/dev/null 2>&1; then
+    if cmd audio set-ringer-mode "$mode" >/dev/null 2>&1; then
+      cur=$(nss_get_ringer)
+      if [ -z "$cur" ] || [ "$cur" = "$raw" ]; then
+        nss_log "ringer -> $mode (cmd audio)"
+        return 0
+      fi
+      i=0
+      while [ "$i" -lt 5 ]; do
+        sleep 0.2 2>/dev/null || sleep 1
+        cur=$(nss_get_ringer)
+        if [ -z "$cur" ] || [ "$cur" = "$raw" ]; then
+          nss_log "ringer -> $mode (cmd audio)"
+          return 0
+        fi
+        i=$((i + 1))
+      done
+      nss_log "WARN: cmd audio returned success but ringer is $cur; trying service call"
+    fi
+  fi
+  code=$(nss_ringer_tx_code "$(nss_api)")
+  if [ -n "$code" ] && command -v service >/dev/null 2>&1; then
+    out=$(service call audio "$code" i32 "$raw" s16 "notifications_scheduler" 2>&1)
+    case "$out" in
+      *Error*|*error*|*Exception*|*exception*|*'does not exist'*) ;;
+      *)
+        cur=$(nss_get_ringer)
+        if [ "$cur" = "$raw" ]; then
+          nss_log "ringer -> $mode (service call)"
+        else
+          nss_log "ringer -> $mode (service call, unverified)"
+        fi
+        return 0
+        ;;
+    esac
+  fi
+  if settings put global mode_ringer "$raw" >/dev/null 2>&1; then
+    nss_log "WARN: ringer fallback used settings only ($mode)"
+    return 0
+  fi
+  nss_log "ERROR: could not set ringer to $mode"
+  return 1
+}
+
+nss_save_state() {
+  cur_dnd=$(nss_get_dnd)
+  cur_ringer=$(nss_get_ringer)
+  {
+    printf 'active=1\n'
+    printf 'saved_dnd=%s\n' "$cur_dnd"
+    printf 'saved_ringer=%s\n' "$cur_ringer"
+  } >"$NSS_STATE.tmp"
+  chmod 600 "$NSS_STATE.tmp" 2>/dev/null
+  mv "$NSS_STATE.tmp" "$NSS_STATE" 2>/dev/null
+  nss_log "schedule active; saved dnd=${cur_dnd:-?} ringer=${cur_ringer:-?}"
+}
+
+nss_load_state() {
+  state_active=0
+  saved_dnd=""
+  saved_ringer=""
+  [ -f "$NSS_STATE" ] || return 0
+  while IFS='=' read -r k v; do
+    case "$k" in
+      active) state_active=$v ;;
+      saved_dnd) saved_dnd=$v ;;
+      saved_ringer) saved_ringer=$v ;;
+    esac
+  done <"$NSS_STATE"
+  case "$state_active" in 0|1) ;; *) state_active=0 ;; esac
+  case "$saved_dnd" in 0|1|2|3|'') ;; *) saved_dnd="" ;; esac
+  case "$saved_ringer" in 0|1|2|'') ;; *) saved_ringer="" ;; esac
+}
+
+nss_sync_dnd() {
+  desired=$1
+  if [ "$desired" != 0 ]; then
+    target=$desired
+  elif [ "$restore" = 1 ]; then
+    target=$saved_dnd
+    [ -n "$target" ] || target=0
+  else
+    target=0
+  fi
+  [ -n "$target" ] || return 0
+  cur=$(nss_get_dnd)
+  [ "$cur" = "$target" ] || nss_apply_dnd "$target"
+}
+
+nss_sync_ringer() {
+  desired=$1
+  if [ "$desired" != 0 ]; then
+    case "$desired" in
+      1) target=0 ;;
+      2) target=1 ;;
+      *) return 0 ;;
+    esac
+  elif [ "$restore" = 1 ]; then
+    target=$saved_ringer
+    [ -n "$target" ] || target=2
+  else
+    target=2
+  fi
+  [ -n "$target" ] || return 0
+  cur=$(nss_get_ringer)
+  [ "$cur" = "$target" ] || nss_apply_ringer_raw "$target"
+}
+
+nss_restore_state() {
+  [ "$state_active" = 1 ] || return 0
+  failed=0
+  if [ "$restore" = 1 ]; then
+    if [ -n "$saved_dnd" ]; then
+      nss_apply_dnd "$saved_dnd" || failed=1
+    else
+      nss_apply_dnd 0 || failed=1
+    fi
+    if [ -n "$saved_ringer" ]; then
+      nss_apply_ringer_raw "$saved_ringer" || failed=1
+    else
+      nss_apply_ringer_raw 2 || failed=1
+    fi
+  else
+    nss_apply_dnd 0 || failed=1
+    nss_apply_ringer_raw 2 || failed=1
+  fi
+  if [ "$failed" = 1 ]; then
+    nss_log 'restore failed; will retry'
+    return 1
+  fi
+  rm -f "$NSS_STATE"
+  state_active=0
+  nss_log "restored (restore=$restore saved_dnd=${saved_dnd:-?} saved_ringer=${saved_ringer:-?})"
+  return 0
+}
+
+nss_pid_is_scheduler() {
+  [ -n "$1" ] || return 1
+  [ -r "/proc/$1/cmdline" ] || return 1
+  grep -aq 'scheduler.sh' "/proc/$1/cmdline" 2>/dev/null
+}
+
+nss_acquire_lock() {
+  i=0
+  while ! mkdir "$NSS_LOCK" 2>/dev/null; do
+    [ -d "$NSS_LOCK" ] || return 1
+    i=$((i + 1))
+    if [ "$i" -ge 30 ]; then
+      pid=$(cat "$NSS_LOCK/pid" 2>/dev/null)
+      if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+        rm -rf "$NSS_LOCK" 2>/dev/null
+        i=0
+        continue
+      fi
+      return 1
+    fi
+    sleep 0.2 2>/dev/null || sleep 1
+  done
+  printf '%s\n' "$$" >"$NSS_LOCK/pid" 2>/dev/null
+  return 0
+}
+
+nss_release_lock() {
+  pid=$(cat "$NSS_LOCK/pid" 2>/dev/null)
+  [ "$pid" = "$$" ] && rm -rf "$NSS_LOCK" 2>/dev/null
+  return 0
+}
+
+nss_tick() {
+  nss_acquire_lock || return 0
+  nss_scan
+  nss_load_state
+  if [ "$active_count" -gt 0 ] && { [ "$desired_dnd" != 0 ] || [ "$desired_ringer" != 0 ]; }; then
+    if [ "$state_active" != 1 ]; then
+      nss_save_state
+      nss_load_state
+    fi
+    nss_sync_dnd "$desired_dnd"
+    nss_sync_ringer "$desired_ringer"
+  elif [ "$state_active" = 1 ]; then
+    nss_restore_state
+  fi
+  nss_release_lock
+}
+
+nss_restore_all() {
+  nss_acquire_lock || return 1
+  nss_scan
+  nss_load_state
+  nss_restore_state
+  rc=$?
+  nss_release_lock
+  return "$rc"
+}
+
+nss_status() {
+  nss_scan
+  nss_load_state
+  active=0
+  if [ "$active_count" -gt 0 ] && { [ "$desired_dnd" != 0 ] || [ "$desired_ringer" != 0 ]; }; then
+    active=1
+  fi
+  printf 'version=%s\n' "$(nss_version)"
+  printf 'api=%s\n' "$(nss_api)"
+  printf 'lang=%s\n' "$lang"
+  printf 'restore=%s\n' "$restore"
+  printf 'now=%s\n' "$now_iso"
+  printf 'weekday=%s\n' "$weekday"
+  printf 'now_min=%s\n' "$now_min"
+  printf 'active=%s\n' "$active"
+  printf 'active_rules=%s\n' "$active_count"
+  printf 'rules_total=%s\n' "$rules_total"
+  printf 'rules_enabled=%s\n' "$rules_enabled"
+  printf 'dnd=%s\n' "$(nss_get_dnd)"
+  printf 'ringer=%s\n' "$(nss_get_ringer)"
+  printf 'state_active=%s\n' "$state_active"
+  printf 'saved_dnd=%s\n' "$saved_dnd"
+  printf 'saved_ringer=%s\n' "$saved_ringer"
+  printf 'desired_dnd=%s\n' "$desired_dnd"
+  printf 'desired_ringer=%s\n' "$desired_ringer"
+}

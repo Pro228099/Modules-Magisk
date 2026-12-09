@@ -1,0 +1,237 @@
+#!/bin/sh
+
+set -u
+
+ROOT=$(cd -- "$(dirname -- "$0")/.." && pwd)
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+export NSS_DATA_DIR="$TMP/data"
+export NSS_CONFIG="$NSS_DATA_DIR/config"
+export NSS_STATE="$NSS_DATA_DIR/state"
+export NSS_LOG="$NSS_DATA_DIR/test.log"
+export NSS_LOCK="$NSS_DATA_DIR/lock"
+export NSS_CMD_LOG="$TMP/cmd.log"
+export NSS_DRY_RUN=1
+
+. "$ROOT/module/bin/notif-lib.sh"
+nss_init_dirs
+
+pass=0
+fail=0
+
+check() {
+  desc=$1
+  expected=$2
+  actual=$3
+  if [ "$actual" = "$expected" ]; then
+    pass=$((pass + 1))
+    printf 'PASS %s\n' "$desc"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s: expected [%s], got [%s]\n' "$desc" "$expected" "$actual"
+  fi
+}
+
+write_config() {
+  mkdir -p "$NSS_DATA_DIR"
+  printf '%s\n' "$@" >"$NSS_CONFIG"
+}
+
+reset_env() {
+  rm -f "$NSS_STATE" "$NSS_CMD_LOG"
+  NSS_TEST_DND=0
+  NSS_TEST_RINGER=2
+  NSS_TEST_WEEKDAY=1
+  NSS_TEST_NOW_MIN=600
+}
+
+cmd_lines() {
+  if [ -f "$NSS_CMD_LOG" ]; then
+    wc -l <"$NSS_CMD_LOG" | tr -d ' '
+  else
+    printf '0\n'
+  fi
+}
+
+cmd_last() {
+  if [ -f "$NSS_CMD_LOG" ]; then
+    tail -n "$1" "$NSS_CMD_LOG" | tr '\n' ' ' | sed 's/ *$//'
+  else
+    printf '\n'
+  fi
+}
+
+state_has_active() {
+  if [ -f "$NSS_STATE" ] && grep -q '^active=1$' "$NSS_STATE"; then
+    printf '1\n'
+  else
+    printf '0\n'
+  fi
+}
+
+# 1. Simple interval, start inclusive.
+reset_env
+write_config 'rule=1|1,2,3,4,5|09:00|17:00|2|1'
+NSS_TEST_NOW_MIN=600
+nss_scan
+check 'simple interval active' '1' "$active_count"
+check 'simple interval dnd' '2' "$desired_dnd"
+check 'simple interval ringer' '1' "$desired_ringer"
+
+# 2. Start is inclusive, end is exclusive.
+NSS_TEST_NOW_MIN=540
+nss_scan
+check 'start inclusive' '1' "$active_count"
+NSS_TEST_NOW_MIN=1020
+nss_scan
+check 'end exclusive' '0' "$active_count"
+NSS_TEST_NOW_MIN=539
+nss_scan
+check 'before start inactive' '0' "$active_count"
+
+# 3. Overnight interval.
+reset_env
+write_config 'rule=1|1|23:00|07:00|2|1'
+NSS_TEST_WEEKDAY=1
+NSS_TEST_NOW_MIN=1410
+nss_scan
+check 'overnight before midnight' '1' "$active_count"
+NSS_TEST_WEEKDAY=2
+NSS_TEST_NOW_MIN=360
+nss_scan
+check 'overnight after midnight' '1' "$active_count"
+NSS_TEST_NOW_MIN=480
+nss_scan
+check 'overnight after end' '0' "$active_count"
+NSS_TEST_WEEKDAY=1
+NSS_TEST_NOW_MIN=1320
+nss_scan
+check 'overnight before start' '0' "$active_count"
+
+# 4. Disabled rule is ignored.
+reset_env
+write_config 'rule=0|1,2,3,4,5|09:00|17:00|2|1'
+nss_scan
+check 'disabled rule inactive' '0' "$active_count"
+check 'disabled rule counted total' '1' "$rules_total"
+check 'disabled rule not enabled' '0' "$rules_enabled"
+
+# 5. Union of overlapping rules.
+reset_env
+write_config \
+  'rule=1|1|09:00|17:00|1|1' \
+  'rule=1|1|10:00|16:00|2|2'
+NSS_TEST_NOW_MIN=660
+nss_scan
+check 'union dnd strongest' '2' "$desired_dnd"
+check 'union ringer strongest' '1' "$desired_ringer"
+
+# 6. Alarms vs priority, and none vs alarms.
+reset_env
+write_config \
+  'rule=1|1|09:00|17:00|3|0' \
+  'rule=1|1|10:00|16:00|1|0'
+NSS_TEST_NOW_MIN=660
+nss_scan
+check 'alarms beats priority' '3' "$desired_dnd"
+reset_env
+write_config \
+  'rule=1|1|09:00|17:00|3|0' \
+  'rule=1|1|10:00|16:00|2|0'
+NSS_TEST_NOW_MIN=660
+nss_scan
+check 'none beats alarms' '2' "$desired_dnd"
+
+# 7. Invalid rules are ignored.
+reset_env
+write_config \
+  'rule=1|1|25:00|17:00|2|1' \
+  'rule=1|1|09:00|17:00|9|1' \
+  'rule=1|1|09:00|17:00|2|9' \
+  'rule=1|1|09:00'
+NSS_TEST_NOW_MIN=600
+nss_scan
+check 'invalid rules inactive' '0' "$active_count"
+check 'invalid rules total' '4' "$rules_total"
+
+# 8. Tick saves, applies once, and restores.
+reset_env
+write_config 'rule=1|1|09:00|17:00|2|1'
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'tick applies dnd' '2' "$NSS_TEST_DND"
+check 'tick applies ringer' '0' "$NSS_TEST_RINGER"
+check 'tick writes state' '1' "$(state_has_active)"
+check 'tick saved dnd' '0' "$(sed -n 's/^saved_dnd=//p' "$NSS_STATE")"
+check 'tick saved ringer' '2' "$(sed -n 's/^saved_ringer=//p' "$NSS_STATE")"
+check 'tick command count' '2' "$(cmd_lines)"
+nss_tick
+check 'tick does not duplicate' '2' "$(cmd_lines)"
+NSS_TEST_NOW_MIN=1200
+nss_tick
+check 'tick restores dnd' '0' "$NSS_TEST_DND"
+check 'tick restores ringer' '2' "$NSS_TEST_RINGER"
+check 'tick removes state' '0' "$([ -f "$NSS_STATE" ] && printf '1' || printf '0')"
+check 'restore command count' '4' "$(cmd_lines)"
+check 'restore last commands' 'dnd=0 ringer=2' "$(cmd_last 2)"
+
+# 9. restore=0 turns the modes off instead of restoring the old values.
+reset_env
+write_config \
+  'restore=0' \
+  'rule=1|1|09:00|17:00|2|1'
+NSS_TEST_DND=1
+NSS_TEST_RINGER=2
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'restore=0 applies dnd' '2' "$NSS_TEST_DND"
+NSS_TEST_NOW_MIN=1200
+nss_tick
+check 'restore=0 off dnd' '0' "$NSS_TEST_DND"
+check 'restore=0 normal ringer' '2' "$NSS_TEST_RINGER"
+
+# 10. restore=1 returns the exact saved values.
+reset_env
+write_config 'rule=1|1|09:00|17:00|2|1'
+NSS_TEST_DND=1
+NSS_TEST_RINGER=1
+NSS_TEST_NOW_MIN=600
+nss_tick
+NSS_TEST_NOW_MIN=1200
+nss_tick
+check 'exact restore dnd' '1' "$NSS_TEST_DND"
+check 'exact restore ringer' '1' "$NSS_TEST_RINGER"
+
+# 11. Empty config is a no-op.
+reset_env
+write_config '# empty'
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'empty config no commands' '0' "$(cmd_lines)"
+check 'empty config no state' '0' "$([ -f "$NSS_STATE" ] && printf '1' || printf '0')"
+
+# 12. Partial action: only DND is set by an active rule.
+reset_env
+write_config 'rule=1|1|09:00|17:00|2|0'
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'partial applies dnd' '2' "$NSS_TEST_DND"
+check 'partial leaves ringer' '2' "$NSS_TEST_RINGER"
+
+
+# 13. Command mappings for shell/service fallbacks.
+check 'dnd filter off' '1' "$(nss_dnd_to_filter 0)"
+check 'dnd filter priority' '2' "$(nss_dnd_to_filter 1)"
+check 'dnd filter none' '3' "$(nss_dnd_to_filter 2)"
+check 'dnd filter alarms' '4' "$(nss_dnd_to_filter 3)"
+check 'notification tx api 26' '49' "$(nss_notification_tx_code 26)"
+check 'notification tx api 29' '70' "$(nss_notification_tx_code 29)"
+check 'notification tx api 33' '88' "$(nss_notification_tx_code 33)"
+check 'ringer tx api 28' '18' "$(nss_ringer_tx_code 28)"
+check 'ringer tx api 30' '32' "$(nss_ringer_tx_code 30)"
+check 'ringer tx api 33' '35' "$(nss_ringer_tx_code 33)"
+check 'ringer tx api 34' '42' "$(nss_ringer_tx_code 34)"
+
+printf '\n%d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

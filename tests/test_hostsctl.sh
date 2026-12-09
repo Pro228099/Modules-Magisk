@@ -1,0 +1,189 @@
+#!/bin/sh
+# Тесты hostsctl на временном дереве (без root и без реального /system).
+set -u
+
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+CTL=$ROOT/module/bin/hostsctl
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+export HOSTS_ADB_DIR="$TMP/data/adb"
+export HOSTS_SYS_HOSTS="$TMP/system/etc/hosts"
+export HOSTS_NO_MOUNT=1
+
+mkdir -p "$TMP/system/etc"
+printf '127.0.0.1 localhost\n::1 localhost\n' > "$HOSTS_SYS_HOSTS"
+
+PASS=0
+FAIL=0
+
+ok() { PASS=$((PASS + 1)); }
+bad() { FAIL=$((FAIL + 1)); printf 'FAIL: %s\n' "$1"; }
+eq() { if [ "$1" = "$2" ]; then ok; else bad "$3: got [$1] want [$2]"; fi; }
+has() { if printf '%s' "$1" | grep -qF -- "$2"; then ok; else bad "$3: missing [$2]"; fi; }
+hasnt() { if printf '%s' "$1" | grep -qF -- "$2"; then bad "$3: unexpected [$2]"; else ok; fi; }
+ctl() { sh "$CTL" "$@"; }
+jget() { printf '%s' "$1" | python3 -c 'import sys,json; print(json.load(sys.stdin)[sys.argv[1]])' "$2"; }
+
+# --- ensure ---
+out=$(ctl ensure)
+eq "$out" "$TMP/data/adb/modules/hosts/system/etc/hosts" "ensure path"
+if [ -f "$out" ]; then ok; else bad "ensure creates hosts file"; fi
+if [ -f "$TMP/data/adb/modules/hosts/module.prop" ]; then ok; else bad "ensure creates module.prop"; fi
+eq "$(cat "$out")" "$(cat "$HOSTS_SYS_HOSTS")" "ensure copies base hosts"
+eq "$(ctl ensure)" "$out" "ensure is idempotent"
+
+st=$(ctl status)
+eq "$(jget "$st" exists)" 1 "status exists"
+eq "$(jget "$st" blocked)" 0 "status blocked=0"
+eq "$(jget "$st" mapped)" 0 "status mapped=0"
+eq "$(jget "$st" live)" 1 "status live on fresh copy"
+eq "$(jget "$st" provider)" magisk "status provider"
+
+file=$(ctl path)
+eq "$file" "$out" "path matches ensure"
+
+# --- блокировка ---
+ctl add block "Ads.Example.COM" >/dev/null
+eq "$(ctl list)" "$(printf 'B\t0.0.0.0\tads.example.com')" "list after block"
+has "$(cat "$file")" "# >>> modules_magisk >>>" "begin marker"
+has "$(cat "$file")" "# <<< modules_magisk <<<" "end marker"
+has "$(cat "$file")" "0.0.0.0 ads.example.com" "block entry written"
+has "$(cat "$file")" "127.0.0.1 localhost" "base content preserved"
+eq "$(jget "$(ctl status)" live)" 0 "not live after edit"
+
+ino_before=$(stat -c %i "$file")
+ctl add block tracker.example.org >/dev/null
+eq "$(stat -c %i "$file")" "$ino_before" "inode preserved on write"
+
+ctl add block ADS.EXAMPLE.COM >/dev/null
+eq "$(ctl list | grep -c 'ads.example.com')" 1 "dedupe is case-insensitive"
+
+# --- перенаправление ---
+ctl add map 10.0.0.5 nas.example.lan >/dev/null
+has "$(ctl list)" "$(printf 'M\t10.0.0.5\tnas.example.lan')" "map entry"
+
+ctl add map 192.168.1.2 ads.example.com >/dev/null
+hasnt "$(ctl list)" "$(printf 'B\t0.0.0.0\tads.example.com')" "block removed when moved"
+has "$(ctl list)" "$(printf 'M\t192.168.1.2\tads.example.com')" "moved to map"
+eq "$(ctl list | grep -c 'ads.example.com')" 1 "single entry after move"
+
+ctl add map "::1" v6.example.com >/dev/null
+has "$(ctl list)" "$(printf 'M\t::1\tv6.example.com')" "ipv6 map entry"
+ctl add map "::" block6.example.com >/dev/null
+has "$(ctl list)" "$(printf 'B\t::\tblock6.example.com')" "ipv6 block classified"
+
+# --- нормализация ---
+ctl add block "https://Example.com:8080/path?q=1" >/dev/null
+has "$(ctl list)" "$(printf 'B\t0.0.0.0\texample.com')" "url normalized"
+ctl add block "*.wild.example.com" >/dev/null
+has "$(ctl list)" "$(printf 'B\t0.0.0.0\twild.example.com')" "leading *. stripped"
+
+# --- валидация ---
+if ctl add block "not a domain" >/dev/null 2>&1; then bad "invalid domain accepted"; else ok; fi
+if ctl add block "a*.example.com" >/dev/null 2>&1; then bad "inner wildcard accepted"; else ok; fi
+if ctl add map "999.1.1.1" x.example.com >/dev/null 2>&1; then bad "invalid ip accepted"; else ok; fi
+if ctl add map "1.2.3.4" "" >/dev/null 2>&1; then bad "empty domain accepted"; else ok; fi
+if ctl add map "1.2.3.4" "bad_domain" >/dev/null 2>&1; then bad "no-dot domain accepted"; else ok; fi
+
+# --- поддомены ---
+ctl add block-subs subs.example.com >/dev/null
+has "$(ctl list)" "$(printf 'B\t0.0.0.0\tsubs.example.com')" "subs base"
+has "$(ctl list)" "$(printf 'B\t0.0.0.0\twww.subs.example.com')" "subs www"
+has "$(ctl list)" "$(printf 'B\t0.0.0.0\tapi.subs.example.com')" "subs api"
+eq "$(ctl list | grep -c 'subs.example.com')" 84 "subs adds 84 entries"
+ctl add block-subs subs.example.com >/dev/null
+eq "$(ctl list | grep -c 'subs.example.com')" 84 "subs idempotent"
+ctl add map 10.9.9.9 move.example.com >/dev/null
+ctl add block-subs move.example.com >/dev/null
+hasnt "$(ctl list)" "$(printf 'M\t10.9.9.9\tmove.example.com')" "subs replaces map"
+has "$(ctl list)" "$(printf 'B\t0.0.0.0\tmove.example.com')" "subs blocks base"
+
+# --- удаление ---
+ctl remove nas.example.lan >/dev/null
+hasnt "$(ctl list)" "nas.example.lan" "remove deletes entry"
+
+# --- импорт ---
+b64=$(printf 'one.example.com\ntwo.example.com\nbad_domain\n' | base64 | tr -d '\n')
+out=$(ctl import block "$b64")
+has "$out" "added=2" "import block added count"
+has "$out" "skipped=1" "import block skipped count"
+has "$(ctl list)" "one.example.com" "import one"
+has "$(ctl list)" "two.example.com" "import two"
+out=$(ctl import block "$b64")
+has "$out" "added=0" "import block dedupe"
+
+b64=$(printf '10.0.0.9 a.example.net\n10.0.0.10 b.example.net\n' | base64 | tr -d '\n')
+out=$(ctl import map "$b64")
+has "$out" "added=2" "import map count"
+has "$(ctl list)" "$(printf 'M\t10.0.0.9\ta.example.net')" "import map entry"
+
+# --- очистка ---
+ctl clear block >/dev/null
+hasnt "$(ctl list)" "$(printf 'B\t')" "clear block removes B"
+has "$(ctl list)" "$(printf 'M\t')" "clear block keeps M"
+ctl clear all >/dev/null
+eq "$(ctl list)" "" "clear all empties list"
+eq "$(cat "$file")" "$(cat "$HOSTS_SYS_HOSTS")" "clear all restores base"
+hasnt "$(cat "$file")" "# >>> modules_magisk >>>" "markers removed when empty"
+
+# --- raw / path ---
+has "$(ctl raw)" "127.0.0.1 localhost" "raw output"
+eq "$(ctl path)" "$file" "path output"
+
+# --- disable / enable ---
+touch "$TMP/data/adb/modules/hosts/disable"
+eq "$(jget "$(ctl status)" disabled)" 1 "disabled detected"
+ctl enable >/dev/null
+eq "$(jget "$(ctl status)" disabled)" 0 "enable clears flag"
+
+# --- apply / live ---
+ctl add block live.example.com >/dev/null
+eq "$(ctl apply)" "reboot" "apply reports reboot without mount"
+cp "$file" "$HOSTS_SYS_HOSTS"
+eq "$(jget "$(ctl status)" live)" 1 "live after sync"
+eq "$(ctl apply)" "live" "apply reports live when equal"
+
+
+# --- версия / установка / action ---
+eq "$(ctl version)" "v2.0.0" "version command"
+eq "$(jget "$(ctl status)" version)" "v2.0.0" "status version"
+
+mkdir -p "$TMP/bin"
+{
+  printf '#!/bin/sh\n'
+  printf 'echo "magisk $*" >> "%s"\n' "$TMP/magisk.log"
+  printf 'exit 0\n'
+} > "$TMP/bin/magisk"
+chmod +x "$TMP/bin/magisk"
+
+zipf=$TMP/fake.zip
+printf 'PK\003\004fake' > "$zipf"
+out=$(PATH="$TMP/bin:$PATH" ctl install-zip "$zipf")
+eq "$out" "ok" "install-zip ok"
+has "$(cat "$TMP/magisk.log")" "--install-module $zipf" "install-zip calls magisk"
+
+notzip=$TMP/notzip.bin
+printf 'not a zip' > "$notzip"
+if PATH="$TMP/bin:$PATH" ctl install-zip "$notzip" >/dev/null 2>&1; then
+  bad "non-zip install accepted"
+else
+  ok
+fi
+
+cat > "$TMP/update.json" <<EOF
+{"version":"v9.9.9","versionCode":30000,"zipUrl":"file://$zipf"}
+EOF
+out=$(PATH="$TMP/bin:$PATH" HOSTS_UPDATE_JSON="file://$TMP/update.json" ctl update-action)
+has "$out" "Доступна версия: v9.9.9" "action sees update"
+has "$out" "Готово: v9.9.9" "action installs update"
+has "$(cat "$TMP/magisk.log")" "--install-module" "action calls installer"
+
+cat > "$TMP/update2.json" <<EOF
+{"version":"v2.0.0","versionCode":20000,"zipUrl":"file://$zipf"}
+EOF
+out=$(PATH="$TMP/bin:$PATH" HOSTS_UPDATE_JSON="file://$TMP/update2.json" ctl update-action)
+has "$out" "Обновлений нет" "action up-to-date"
+
+printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ]

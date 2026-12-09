@@ -1,0 +1,195 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message || '', '[skip ci]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (full, for tags)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          AUTH=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
+          git config --global "http.https://github.com/.extraheader" "AUTHORIZATION: basic $AUTH"
+          git clone --quiet "https://github.com/${GITHUB_REPOSITORY}.git" .
+
+      - name: Install tools
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y shellcheck
+          fi
+          if ! command -v mksh >/dev/null 2>&1; then
+            sudo apt-get install -y mksh || true
+          fi
+
+      - name: Shell syntax
+        run: |
+          for f in module/bin/* module/*.sh tests/*.sh scripts/build.sh; do
+            sh -n "$f" || exit 1
+          done
+          echo "shell syntax OK"
+
+      - name: ShellCheck
+        run: |
+          shellcheck -s sh -S warning -e SC1090,SC1091,SC2034,SC3043 \
+            module/bin/* module/*.sh tests/*.sh scripts/build.sh
+
+      - name: JS syntax
+        run: |
+          for f in module/webroot/*.js; do node --check "$f" || exit 1; done
+          echo "js syntax OK"
+
+      - name: Logic tests
+        run: |
+          sh tests/test_hostsctl.sh
+          sh tests/test_notif.sh
+          node tests/test_ui.js
+
+      - name: DNS test suite
+        run: |
+          sh tests/test_dns.sh
+          if command -v mksh >/dev/null 2>&1; then SHELL_BIN=mksh sh tests/test_dns.sh; fi
+
+      - name: update.json matches module.prop
+        run: python3 scripts/check_update.py
+
+      - name: Compute next version
+        id: version
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          LAST_TAG=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          code_of() {
+            v=${1#v}
+            MAJOR=${v%%.*}
+            REST=${v#*.}
+            MINOR=${REST%%.*}
+            PATCH=${REST#*.}
+            case "$PATCH" in ''|*[!0-9]*) PATCH=0 ;; esac
+            printf '%s' "$((MAJOR * 10000 + MINOR * 100 + PATCH))"
+          }
+          if [ -z "$LAST_TAG" ]; then
+            VERSION=$(sed -n 's/^version=//p' module/module.prop)
+            VERSION_CODE=$(sed -n 's/^versionCode=//p' module/module.prop)
+          elif ! gh release view "$LAST_TAG" >/dev/null 2>&1; then
+            VERSION="$LAST_TAG"
+            VERSION_CODE=$(code_of "$VERSION")
+          else
+            BASE=${LAST_TAG#v}
+            MAJOR=${BASE%%.*}
+            REST=${BASE#*.}
+            MINOR=${REST%%.*}
+            PATCH=${REST#*.}
+            case "$PATCH" in ''|*[!0-9]*) PATCH=0 ;; esac
+            PATCH=$((PATCH + 1))
+            VERSION="v$MAJOR.$MINOR.$PATCH"
+            VERSION_CODE=$(code_of "$VERSION")
+          fi
+
+          NOTES="$RUNNER_TEMP/notes.md"
+          if [ -n "$LAST_TAG" ]; then
+            git log --no-merges --pretty=format:'- %s' "$LAST_TAG..HEAD" | head -n 60 >"$NOTES"
+          else
+            git log --no-merges --pretty=format:'- %s' -n 40 >"$NOTES"
+          fi
+          [ -s "$NOTES" ] || printf -- '- Initial release\n' >"$NOTES"
+          printf '\n' >>"$NOTES"
+
+          {
+            printf 'VERSION=%s\n' "$VERSION"
+            printf 'VERSION_CODE=%s\n' "$VERSION_CODE"
+            printf 'LAST_TAG=%s\n' "$LAST_TAG"
+          } >>"$GITHUB_ENV"
+          {
+            printf 'version=%s\n' "$VERSION"
+            printf 'code=%s\n' "$VERSION_CODE"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Build module zip
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            sh scripts/build.sh
+          else
+            sh scripts/build.sh "$VERSION" "$VERSION_CODE"
+          fi
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: module-zip
+          path: dist/*.zip
+          if-no-files-found: error
+
+      - name: Publish metadata, tag and release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          sed -i "s/^version=.*/version=$VERSION/; s/^versionCode=.*/versionCode=$VERSION_CODE/" module/module.prop
+
+          cat >update.json <<EOF
+          {
+            "version": "$VERSION",
+            "versionCode": $VERSION_CODE,
+            "zipUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/Modules-Magisk-${VERSION}.zip",
+            "changelog": "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/CHANGELOG.md"
+          }
+          EOF
+
+          if [ -f CHANGELOG.md ] && grep -Fq "## $VERSION" CHANGELOG.md; then
+            echo "changelog already contains $VERSION"
+          else
+            {
+              printf '## %s (%s)\n\n' "$VERSION" "$(date -u +%Y-%m-%d)"
+              cat "$RUNNER_TEMP/notes.md"
+              printf '\n'
+              if [ -f CHANGELOG.md ]; then cat CHANGELOG.md; fi
+            } >CHANGELOG.md.new
+            mv CHANGELOG.md.new CHANGELOG.md
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add module/module.prop update.json CHANGELOG.md
+          if git diff --cached --quiet; then
+            echo "metadata already up to date"
+          else
+            git commit -m "chore: release $VERSION [skip ci]"
+            pushed=0
+            for _ in 1 2 3; do
+              if git push origin HEAD:main; then
+                pushed=1
+                break
+              fi
+              sleep 3
+              git pull --rebase origin main || true
+            done
+            [ "$pushed" = 1 ] || { echo "could not push metadata" >&2; exit 1; }
+          fi
+
+          git tag -f "$VERSION"
+          git push origin "$VERSION" --force
+
+          ZIP="dist/Modules-Magisk-$VERSION.zip"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" "$ZIP" --clobber
+          else
+            gh release create "$VERSION" "$ZIP" --title "Modules Magisk $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          fi

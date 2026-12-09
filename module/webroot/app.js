@@ -1,0 +1,339 @@
+(function () {
+  'use strict';
+
+  var MODULE_ID = 'modules_magisk';
+  var DEFAULT_MOD_DIR = '/data/adb/modules/' + MODULE_ID;
+  var MOD_UPDATE_DIR = '/data/adb/modules_update/' + MODULE_ID;
+  var LANG_KEY = 'modules_magisk_lang';
+
+  var SHELL_I18N = {
+    ru: {
+      subtitle: 'Три модуля в одном',
+      tabHosts: 'Hosts',
+      tabNotif: 'Уведомления',
+      tabDns: 'Private DNS',
+      footer: 'Modules Magisk · v2.0.0 · MIT',
+      noBridge: 'Откройте этот экран через KsuWebUI (или менеджер с KernelSU WebUI API) — без root-моста настройки не сохранятся.'
+    },
+    en: {
+      subtitle: 'Three modules in one',
+      tabHosts: 'Hosts',
+      tabNotif: 'Notifications',
+      tabDns: 'Private DNS',
+      footer: 'Modules Magisk · v2.0.0 · MIT',
+      noBridge: 'Open this page in KsuWebUI (or a manager with the KernelSU WebUI API). Without the root bridge settings cannot be saved.'
+    }
+  };
+
+  var bridgeObj = null;
+  var callStyle = null;
+  var cbSeq = 0;
+  var modDirCache = null;
+  var lang = 'ru';
+  var panels = {};
+
+  function bridgeObject() {
+    if (window.ksu && typeof window.ksu.exec === 'function') return window.ksu;
+    if (window.mmrl && typeof window.mmrl.exec === 'function') return window.mmrl;
+    return null;
+  }
+
+  function shQuote(s) {
+    return "'" + String(s).replace(/'/g, "'\\''") + "'";
+  }
+
+  function tryExec(style, cmd, name) {
+    if (style === 'ksu3') return bridgeObj.exec(cmd, '{}', name);
+    if (style === 'ksu2') return bridgeObj.exec(cmd, name);
+    return bridgeObj.exec(cmd);
+  }
+
+  function probeStyle(style, timeoutMs) {
+    return new Promise(function (resolve) {
+      if (!bridgeObj) { resolve(false); return; }
+      var name = '__mm_probe_' + (++cbSeq);
+      var done = false;
+      var timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve(false);
+      }, timeoutMs || 2500);
+      function cleanup() {
+        try { delete window[name]; } catch (e) { window[name] = undefined; }
+      }
+      window[name] = function (errno, stdout) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        cleanup();
+        resolve(String(stdout || '').indexOf('__mm_probe__') !== -1);
+      };
+      try {
+        var ret = tryExec(style, 'echo __mm_probe__', name);
+        if (ret && typeof ret.then === 'function') {
+          ret.then(function (res) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            cleanup();
+            var out = typeof res === 'string' ? res : (res && res.stdout);
+            resolve(String(out || '').indexOf('__mm_probe__') !== -1);
+          }).catch(function () {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            cleanup();
+            resolve(false);
+          });
+        }
+      } catch (e) {
+        if (!done) { done = true; clearTimeout(timer); cleanup(); resolve(false); }
+      }
+    });
+  }
+
+  function detectStyle() {
+    if (callStyle) return Promise.resolve(callStyle);
+    var styles = (bridgeObj === window.mmrl) ? ['promise', 'ksu3', 'ksu2'] : ['ksu3', 'ksu2', 'promise'];
+    var i = 0;
+    function next() {
+      if (i >= styles.length) return Promise.resolve(null);
+      var st = styles[i++];
+      return probeStyle(st, 2500).then(function (ok) {
+        if (ok) { callStyle = st; return st; }
+        return next();
+      });
+    }
+    return next();
+  }
+
+  function rawExec(cmd, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      if (!bridgeObj) { reject(new Error('no bridge')); return; }
+      var name = '__mm_cb_' + (++cbSeq);
+      var done = false;
+      var timer = null;
+      function cleanup() {
+        try { delete window[name]; } catch (e) { window[name] = undefined; }
+      }
+      function finish(errno, stdout, stderr) {
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        cleanup();
+        resolve({ errno: Number(errno) || 0, stdout: stdout || '', stderr: stderr || '' });
+      }
+      window[name] = finish;
+      timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        cleanup();
+        reject(new Error('timeout'));
+      }, timeoutMs || 20000);
+      function attach(ret) {
+        if (ret && typeof ret.then === 'function') {
+          ret.then(function (res) {
+            if (done) return;
+            if (typeof res === 'string') finish(0, res, '');
+            else if (res && typeof res === 'object') finish(res.errno, res.stdout, res.stderr);
+            else finish(0, '', '');
+          }).catch(function (err) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            cleanup();
+            reject(err);
+          });
+        } else if (typeof ret === 'string') {
+          finish(0, ret, '');
+        }
+      }
+      try {
+        attach(tryExec(callStyle || 'ksu3', cmd, name));
+      } catch (e) {
+        try {
+          attach(tryExec(callStyle === 'ksu3' ? 'ksu2' : 'ksu3', cmd, name));
+        } catch (e2) {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          cleanup();
+          reject(e2);
+        }
+      }
+    });
+  }
+
+  function run(cmd, timeoutMs) {
+    return rawExec(cmd, timeoutMs).then(function (r) {
+      if (r.errno !== 0) {
+        throw new Error((r.stderr || r.stdout || ('exit ' + r.errno)).trim());
+      }
+      return r.stdout;
+    });
+  }
+
+  function hasBridge() {
+    return !!bridgeObj && !!callStyle;
+  }
+
+  function modDir() {
+    if (modDirCache) return Promise.resolve(modDirCache);
+    if (!bridgeObj) {
+      modDirCache = DEFAULT_MOD_DIR;
+      return Promise.resolve(modDirCache);
+    }
+    var cands = [];
+    if (typeof bridgeObj.moduleInfo === 'function') {
+      try {
+        var info = JSON.parse(bridgeObj.moduleInfo());
+        if (info && info.moduleDir) cands.push(info.moduleDir);
+      } catch (e) { /* ignore */ }
+    }
+    cands.push(DEFAULT_MOD_DIR, MOD_UPDATE_DIR);
+    var seen = {};
+    var list = cands.filter(function (c) {
+      if (!c || seen[c]) return false;
+      seen[c] = 1;
+      return true;
+    });
+    var i = 0;
+    function next() {
+      if (i >= list.length) {
+        modDirCache = DEFAULT_MOD_DIR;
+        return Promise.resolve(modDirCache);
+      }
+      var c = list[i++];
+      return rawExec('[ -f ' + shQuote(c + '/module.prop') + ' ] && echo yes', 5000).then(function (r) {
+        if (String(r.stdout || '').indexOf('yes') !== -1) {
+          modDirCache = c;
+          return c;
+        }
+        return next();
+      }).catch(function () { return next(); });
+    }
+    return next();
+  }
+
+  function toast(message, kind) {
+    var el = document.getElementById('mm-toast');
+    if (!el) return;
+    el.textContent = message;
+    el.className = 'mm-toast show' + (kind ? ' ' + kind : '');
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(function () { el.className = 'mm-toast'; }, 3000);
+  }
+
+  function t(key) {
+    var table = SHELL_I18N[lang] || SHELL_I18N.ru;
+    return table[key] || SHELL_I18N.ru[key] || key;
+  }
+
+  function register(name, api) {
+    panels[name] = api || {};
+  }
+
+  function panelShow(name) {
+    var api = panels[name];
+    if (api && typeof api.onShow === 'function') {
+      try { api.onShow(); } catch (e) { /* ignore */ }
+    }
+  }
+
+  function updateBridgeWarning() {
+    var warn = document.getElementById('mm-bridge-warning');
+    if (!warn) return;
+    var ok = hasBridge();
+    warn.hidden = ok;
+    warn.textContent = ok ? '' : t('noBridge');
+  }
+
+  function setLang(next) {
+    if (next !== 'ru' && next !== 'en') next = 'ru';
+    lang = next;
+    try { localStorage.setItem(LANG_KEY, lang); } catch (e) { /* ignore */ }
+    document.documentElement.lang = lang;
+    var nodes = document.querySelectorAll('[data-i18n]');
+    Array.prototype.forEach.call(nodes, function (el) {
+      var key = el.getAttribute('data-i18n');
+      var value = t(key);
+      if (value != null) el.textContent = value;
+    });
+    var langButtons = document.querySelectorAll('[data-lang]');
+    Array.prototype.forEach.call(langButtons, function (b) {
+      b.classList.toggle('active', b.getAttribute('data-lang') === lang);
+    });
+    Object.keys(panels).forEach(function (name) {
+      if (typeof panels[name].setLang === 'function') {
+        try { panels[name].setLang(lang); } catch (e) { /* ignore */ }
+      }
+    });
+    updateBridgeWarning();
+  }
+
+  function initTabs() {
+    var tabs = Array.prototype.slice.call(document.querySelectorAll('.mm-tab'));
+    var sections = Array.prototype.slice.call(document.querySelectorAll('.mm-panel'));
+    tabs.forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        var name = tab.getAttribute('data-panel');
+        tabs.forEach(function (x) { x.classList.toggle('active', x === tab); });
+        sections.forEach(function (sec) { sec.hidden = sec.id !== 'panel-' + name; });
+        panelShow(name);
+      });
+    });
+  }
+
+  function init() {
+    bridgeObj = bridgeObject();
+    var ready = bridgeObj ? detectStyle() : Promise.resolve(null);
+    return ready.then(function () {
+      return modDir();
+    }).catch(function () {
+      return DEFAULT_MOD_DIR;
+    }).then(function () {
+      updateBridgeWarning();
+      Object.keys(panels).forEach(function (name) {
+        if (typeof panels[name].init === 'function') {
+          try { panels[name].init(); } catch (e) { /* ignore */ }
+        }
+      });
+      var activeTab = document.querySelector('.mm-tab.active');
+      if (activeTab) panelShow(activeTab.getAttribute('data-panel'));
+    });
+  }
+
+  function boot() {
+    try {
+      var saved = localStorage.getItem(LANG_KEY);
+      if (saved === 'ru' || saved === 'en') lang = saved;
+    } catch (e) { /* ignore */ }
+    initTabs();
+    var langButtons = document.querySelectorAll('[data-lang]');
+    Array.prototype.forEach.call(langButtons, function (b) {
+      b.addEventListener('click', function () { setLang(b.getAttribute('data-lang')); });
+    });
+    setLang(lang);
+    init();
+  }
+
+  window.MM = {
+    register: register,
+    run: run,
+    rawExec: rawExec,
+    modDir: modDir,
+    hasBridge: hasBridge,
+    shQuote: shQuote,
+    toast: toast,
+    t: t,
+    lang: function () { return lang; },
+    setLang: setLang
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();

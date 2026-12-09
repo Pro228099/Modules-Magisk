@@ -1,0 +1,524 @@
+(function () {
+  'use strict';
+
+  // ---------- чистые функции (тестируются в tests/test_ui.js) ----------
+
+  function normalizeDomain(raw) {
+    var d = String(raw == null ? '' : raw).trim().toLowerCase();
+    d = d.replace(/^[a-z][a-z0-9+.-]*:\/\//, '');
+    d = d.replace(/^\*\./, '');
+    d = d.split(/[\/?#]/)[0];
+    d = d.replace(/:\d+$/, '');
+    d = d.replace(/\.+$/, '');
+    return d;
+  }
+
+  function analyzeBlockInput(raw) {
+    var text = String(raw == null ? '' : raw).trim();
+    var withoutScheme = text.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+    return {
+      domain: normalizeDomain(text),
+      wildcard: /^\*\./.test(withoutScheme),
+      path: /[\/?#]/.test(withoutScheme)
+    };
+  }
+
+  function validDomain(d) {
+    if (!d || d.length > 253) return false;
+    if (d.indexOf('*') !== -1) return false;
+    if (!/^[a-z0-9._-]+$/.test(d)) return false;
+    if (d.charAt(0) === '.' || d.indexOf('..') !== -1 || d.slice(-1) === '-') return false;
+    return /^([a-z0-9]([a-z0-9_-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{2,59})$/.test(d);
+  }
+
+  function validIpv4(s) {
+    if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(s)) return false;
+    return s.split('.').every(function (p) {
+      return Number(p) <= 255 && String(Number(p)) === p;
+    });
+  }
+
+  function validIpv6(s) {
+    if (s.indexOf(':') === -1) return false;
+    if (!/^[0-9a-f:]+$/i.test(s)) return false;
+    var halves = s.split('::');
+    if (halves.length > 2) return false;
+    var compressed = halves.length === 2;
+    var groups = (halves[0] ? halves[0].split(':') : [])
+      .concat(compressed && halves[1] ? halves[1].split(':') : []);
+    if (!groups.every(function (g) {
+      return /^[0-9a-f]{1,4}$/i.test(g);
+    })) return false;
+    return compressed ? groups.length < 8 : groups.length === 8;
+  }
+
+  function validIp(s) {
+    return validIpv4(s) || validIpv6(s);
+  }
+
+  function shQuote(s) {
+    return "'" + String(s).replace(/'/g, "'\\''") + "'";
+  }
+
+  function parseStatus(out) {
+    try {
+      return JSON.parse(String(out).trim());
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function parseList(out) {
+    var res = [];
+    String(out).split('\n').forEach(function (line) {
+      if (!line) return;
+      var p = line.split('\t');
+      if (p.length < 3) return;
+      res.push({ type: p[0] === 'B' ? 'block' : 'map', ip: p[1], host: p[2] });
+    });
+    return res;
+  }
+
+  if (typeof document === 'undefined') {
+    if (typeof module !== 'undefined' && module.exports) {
+      module.exports = {
+        normalizeDomain: normalizeDomain,
+        validDomain: validDomain,
+        analyzeBlockInput: analyzeBlockInput,
+        validIpv4: validIpv4,
+        validIpv6: validIpv6,
+        validIp: validIp,
+        parseStatus: parseStatus,
+        parseList: parseList,
+        shQuote: shQuote
+      };
+    }
+    return;
+  }
+
+  var MM = window.MM;
+
+  var I18N = {
+    ru: {
+      subBlock: 'Блокировка',
+      subMap: 'Перенаправление',
+      subFile: 'Файл',
+      blockPlaceholder: 'введите домен для блокировки',
+      subsLabel: 'добавить частые поддомены (www, m, api…)',
+      blockBtn: 'Заблокировать',
+      blockHint: 'Домен уйдёт на <code>0.0.0.0</code>. Поддомен указывайте явно — <code>ads.example.com</code>.',
+      blockHint2: 'hosts не умеет <code>*.домен</code> и отдельные страницы.',
+      bulkSummary: 'Вставить список',
+      bulkAdd: 'Добавить все',
+      bulkBlockPh: 'ads.example.com\ntracker.example.org',
+      mapIp: 'IP-адрес',
+      mapDomain: 'домен',
+      mapBtn: 'Добавить',
+      mapHint: 'Перенаправление домена на указанный IP, например на локальный сервер.',
+      bulkMapPh: '127.0.0.1 local.example.com\n10.0.0.5 nas.example.lan',
+      fileLabel: 'Файл',
+      copyFile: 'Копировать файл',
+      statusNone: 'хост-модуль не найден',
+      statusCount: 'заблокировано: {b} · перенаправлено: {m}',
+      disabledBanner: 'Модуль hosts отключён в менеджере — записи не применяются.',
+      enable: 'Включить',
+      enabledMsg: 'Модуль включён. Перезагрузите устройство',
+      notApplied: 'Изменения ещё не применены.',
+      apply: 'Применить',
+      applied: 'Готово',
+      needHosts: 'Нужен systemless hosts. Создать модуль?',
+      create: 'Создать',
+      createdMsg: 'Создан. Перезагрузите устройство',
+      emptyBlock: 'Пока ничего не заблокировано',
+      emptyMap: 'Нет перенаправлений',
+      appliedFoot: 'Применено',
+      notAppliedFoot: 'Не применено',
+      moduleNotFound: 'Модуль не найден',
+      deleteConfirm: 'Нажмите ещё раз, чтобы удалить {host}',
+      removed: 'Удалено: {host}',
+      noBridge: 'Нет доступа к KsuWebUI',
+      openInKsu: 'Откройте модуль через KsuWebUI',
+      invalidDomain: 'Некорректный домен',
+      invalidIp: 'Некорректный IP',
+      blocked: 'Заблокировано: {d}',
+      blockedSubs: 'Заблокировано: {d} + частые поддомены',
+      wildcardNote: ' (hosts не умеет *, блокирую точное имя)',
+      pathNote: ' (путь игнорируется)',
+      added: 'Добавлено: {d}',
+      listEmpty: 'Список пуст',
+      noValid: 'Нет корректных строк',
+      asciiOnly: 'Поддерживаются только ASCII-домены',
+      imported: 'Импорт: {n}',
+      importedSkipped: 'Импорт: {n}, пропущено: {k}',
+      updated: 'Обновлено',
+      fileCopied: 'Файл скопирован',
+      fileEmpty: '(пусто)',
+      fileError: 'Ошибка: {e}',
+      rootDenied: 'Нет доступа к root'
+    },
+    en: {
+      subBlock: 'Block',
+      subMap: 'Redirect',
+      subFile: 'File',
+      blockPlaceholder: 'enter a domain to block',
+      subsLabel: 'add common subdomains (www, m, api…)',
+      blockBtn: 'Block',
+      blockHint: 'The domain goes to <code>0.0.0.0</code>. Specify subdomains explicitly — <code>ads.example.com</code>.',
+      blockHint2: 'hosts has no <code>*.domain</code> or per-page blocking.',
+      bulkSummary: 'Paste a list',
+      bulkAdd: 'Add all',
+      bulkBlockPh: 'ads.example.com\ntracker.example.org',
+      mapIp: 'IP address',
+      mapDomain: 'domain',
+      mapBtn: 'Add',
+      mapHint: 'Redirect a domain to the given IP, e.g. a local server.',
+      bulkMapPh: '127.0.0.1 local.example.com\n10.0.0.5 nas.example.lan',
+      fileLabel: 'File',
+      copyFile: 'Copy file',
+      statusNone: 'hosts module not found',
+      statusCount: 'blocked: {b} · redirected: {m}',
+      disabledBanner: 'The hosts module is disabled in the manager — entries are not applied.',
+      enable: 'Enable',
+      enabledMsg: 'Module enabled. Reboot the device',
+      notApplied: 'Changes are not applied yet.',
+      apply: 'Apply',
+      applied: 'Done',
+      needHosts: 'Systemless hosts is required. Create the module?',
+      create: 'Create',
+      createdMsg: 'Created. Reboot the device',
+      emptyBlock: 'Nothing blocked yet',
+      emptyMap: 'No redirects',
+      appliedFoot: 'Applied',
+      notAppliedFoot: 'Not applied',
+      moduleNotFound: 'Module not found',
+      deleteConfirm: 'Tap again to delete {host}',
+      removed: 'Removed: {host}',
+      noBridge: 'No KsuWebUI access',
+      openInKsu: 'Open the module through KsuWebUI',
+      invalidDomain: 'Invalid domain',
+      invalidIp: 'Invalid IP',
+      blocked: 'Blocked: {d}',
+      blockedSubs: 'Blocked: {d} + common subdomains',
+      wildcardNote: ' (hosts has no *, blocking the exact name)',
+      pathNote: ' (path ignored)',
+      added: 'Added: {d}',
+      listEmpty: 'The list is empty',
+      noValid: 'No valid lines',
+      asciiOnly: 'Only ASCII domains are supported',
+      imported: 'Imported: {n}',
+      importedSkipped: 'Imported: {n}, skipped: {k}',
+      updated: 'Updated',
+      fileCopied: 'File copied',
+      fileEmpty: '(empty)',
+      fileError: 'Error: {e}',
+      rootDenied: 'No root access'
+    }
+  };
+
+  var lang = 'ru';
+  var state = { status: null, entries: [] };
+  var busy = false;
+
+  function t(key, params) {
+    var table = I18N[lang] || I18N.ru;
+    var value = table[key] != null ? table[key] : (I18N.ru[key] != null ? I18N.ru[key] : key);
+    if (params) {
+      Object.keys(params).forEach(function (name) {
+        value = value.replace(new RegExp('\\{' + name + '\\}', 'g'), params[name]);
+      });
+    }
+    return value;
+  }
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function toast(msg, kind) {
+    MM.toast(msg, kind);
+  }
+
+  function ctl(args) {
+    return MM.modDir().then(function (md) {
+      return MM.run('sh ' + MM.shQuote(md + '/bin/hostsctl') + ' ' + args);
+    });
+  }
+
+  function applyI18n() {
+    var root = $('panel-hosts');
+    if (!root) return;
+    Array.prototype.forEach.call(root.querySelectorAll('[data-i18n-h]'), function (el) {
+      var value = t(el.getAttribute('data-i18n-h'));
+      if (value.indexOf('<') !== -1) el.innerHTML = value;
+      else el.textContent = value;
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-ph-h]'), function (el) {
+      el.placeholder = t(el.getAttribute('data-ph-h'));
+    });
+  }
+
+  function item(e) {
+    var li = document.createElement('li');
+    li.className = 'item';
+
+    var main = document.createElement('div');
+    main.className = 'item-main';
+    var host = document.createElement('div');
+    host.className = 'item-host';
+    host.textContent = e.host;
+    var ip = document.createElement('div');
+    ip.className = 'item-ip';
+    ip.textContent = e.ip;
+    main.appendChild(host);
+    main.appendChild(ip);
+
+    var del = document.createElement('button');
+    del.className = 'item-del';
+    del.type = 'button';
+    del.setAttribute('aria-label', 'delete ' + e.host);
+    del.textContent = '\u00d7';
+    var armed = false;
+    del.onclick = function () {
+      if (!armed) {
+        armed = true;
+        del.classList.add('armed');
+        del.textContent = '\u2713';
+        toast(t('deleteConfirm', { host: e.host }));
+        setTimeout(function () {
+          armed = false;
+          del.classList.remove('armed');
+          del.textContent = '\u00d7';
+        }, 3000);
+        return;
+      }
+      run(function () {
+        return ctl('remove ' + shQuote(e.host));
+      }, t('removed', { host: e.host }));
+    };
+
+    li.appendChild(main);
+    li.appendChild(del);
+    return li;
+  }
+
+  function empty(text) {
+    var li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = text;
+    return li;
+  }
+
+  function render() {
+    var st = state.status;
+    var banner = $('h-banner');
+    var btext = $('h-banner-text');
+    var baction = $('h-banner-action');
+    banner.hidden = true;
+    baction.hidden = true;
+    baction.onclick = null;
+
+    if (st && st.exists && st.disabled) {
+      banner.hidden = false;
+      banner.className = 'banner warn';
+      btext.textContent = t('disabledBanner');
+      baction.hidden = false;
+      baction.textContent = t('enable');
+      baction.onclick = function () {
+        run(function () { return ctl('enable'); }, t('enabledMsg'));
+      };
+    } else if (st && st.exists && !st.live) {
+      banner.hidden = false;
+      banner.className = 'banner info';
+      btext.textContent = t('notApplied');
+      baction.hidden = false;
+      baction.textContent = t('apply');
+      baction.onclick = function () {
+        run(function () { return ctl('apply'); }, t('applied'));
+      };
+    } else if (st && !st.exists) {
+      banner.hidden = false;
+      banner.className = 'banner info';
+      btext.textContent = t('needHosts');
+      baction.hidden = false;
+      baction.textContent = t('create');
+      baction.onclick = function () {
+        run(function () { return ctl('ensure'); }, t('createdMsg'));
+      };
+    }
+
+    var blockList = $('h-block-list');
+    var mapList = $('h-map-list');
+    blockList.innerHTML = '';
+    mapList.innerHTML = '';
+    var nb = 0;
+    var nm = 0;
+    state.entries.forEach(function (e) {
+      if (e.type === 'block') { nb++; blockList.appendChild(item(e)); }
+      else { nm++; mapList.appendChild(item(e)); }
+    });
+    if (!nb) blockList.appendChild(empty(t('emptyBlock')));
+    if (!nm) mapList.appendChild(empty(t('emptyMap')));
+
+    $('h-file-path').textContent = (st && st.path) ? st.path : '—';
+    var foot = $('h-foot-info');
+    if (!st) {
+      foot.textContent = '';
+    } else if (!st.exists) {
+      foot.textContent = t('moduleNotFound');
+    } else {
+      var line = t('statusCount', { b: st.blocked, m: st.mapped });
+      foot.textContent = line + ' · ' + (st.live ? t('appliedFoot') : t('notAppliedFoot'));
+    }
+  }
+
+  function refresh() {
+    return Promise.all([ctl('status'), ctl('list')]).then(function (r) {
+      state.status = parseStatus(r[0]);
+      state.entries = parseList(r[1]);
+      render();
+    });
+  }
+
+  function run(fn, okMsg) {
+    if (busy) return Promise.resolve();
+    busy = true;
+    return Promise.resolve().then(fn).then(function (out) {
+      return ctl('apply').catch(function () { return ''; }).then(function () {
+        return refresh().then(function () {
+          if (okMsg) toast(okMsg);
+          return out;
+        });
+      });
+    }).catch(function (e) {
+      toast(e.message || String(e), 'err');
+    }).then(function (v) {
+      busy = false;
+      return v;
+    });
+  }
+
+  function loadFile() {
+    return ctl('raw').then(function (out) {
+      $('h-file-raw').textContent = out || t('fileEmpty');
+    }).catch(function (e) {
+      $('h-file-raw').textContent = t('fileError', { e: e.message });
+    });
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text);
+    }
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) { /* ignore */ }
+    document.body.removeChild(ta);
+    return Promise.resolve();
+  }
+
+  function bulkAdd(kind) {
+    var ta = $(kind === 'block' ? 'h-block-bulk' : 'h-map-bulk');
+    var lines = String(ta.value || '').split(/\r?\n/).map(function (l) {
+      return l.trim();
+    }).filter(function (l) {
+      return l && l.charAt(0) !== '#';
+    });
+    if (!lines.length) { toast(t('listEmpty'), 'err'); return; }
+    var valid = [];
+    var bad = 0;
+    lines.forEach(function (l) {
+      if (kind === 'block') {
+        var d = normalizeDomain(l.split(/\s+/)[0]);
+        if (validDomain(d)) valid.push(d); else bad++;
+      } else {
+        var p = l.split(/\s+/);
+        if (p.length >= 2 && validIp(p[0]) && validDomain(normalizeDomain(p[1]))) {
+          valid.push(p[0] + ' ' + normalizeDomain(p[1]));
+        } else { bad++; }
+      }
+    });
+    if (!valid.length) { toast(t('noValid'), 'err'); return; }
+    var b64;
+    try { b64 = btoa(valid.join('\n')); }
+    catch (e) { toast(t('asciiOnly'), 'err'); return; }
+    var msg = bad ? t('importedSkipped', { n: valid.length, k: bad }) : t('imported', { n: valid.length });
+    run(function () {
+      return ctl('import ' + kind + ' ' + shQuote(b64));
+    }, msg).then(function () { ta.value = ''; });
+  }
+
+  function initSubTabs() {
+    var tabs = Array.prototype.slice.call(document.querySelectorAll('.h-subtab'));
+    tabs.forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        var name = tab.getAttribute('data-sub');
+        tabs.forEach(function (x) { x.classList.toggle('active', x === tab); });
+        ['block', 'map', 'file'].forEach(function (n) {
+          var panel = $('h-sub-' + n);
+          if (panel) panel.hidden = n !== name;
+        });
+        if (name === 'file') loadFile();
+      });
+    });
+  }
+
+  function initForms() {
+    $('h-block-form').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var info = analyzeBlockInput($('h-block-input').value);
+      if (!validDomain(info.domain)) { toast(t('invalidDomain'), 'err'); return; }
+      var withSubs = $('h-block-subs').checked;
+      var cmd = withSubs ? 'add block-subs ' + shQuote(info.domain) : 'add block ' + shQuote(info.domain);
+      var msg = withSubs ? t('blockedSubs', { d: info.domain }) : t('blocked', { d: info.domain });
+      if (info.wildcard) msg += t('wildcardNote');
+      if (info.path) msg += t('pathNote');
+      run(function () { return ctl(cmd); }, msg).then(function () {
+        $('h-block-input').value = '';
+      });
+    });
+
+    $('h-map-form').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var ip = $('h-map-ip').value.trim();
+      var dom = normalizeDomain($('h-map-domain').value);
+      if (!validIp(ip)) { toast(t('invalidIp'), 'err'); return; }
+      if (!validDomain(dom)) { toast(t('invalidDomain'), 'err'); return; }
+      run(function () {
+        return ctl('add map ' + shQuote(ip) + ' ' + shQuote(dom));
+      }, t('added', { d: dom })).then(function () {
+        $('h-map-domain').value = '';
+      });
+    });
+
+    $('h-block-bulk-add').addEventListener('click', function () { bulkAdd('block'); });
+    $('h-map-bulk-add').addEventListener('click', function () { bulkAdd('map'); });
+
+    $('h-copy-raw').addEventListener('click', function () {
+      copyText($('h-file-raw').textContent).then(function () { toast(t('fileCopied')); });
+    });
+  }
+
+  function init() {
+    initSubTabs();
+    initForms();
+    if (!MM.hasBridge()) return;
+    refresh().catch(function (e) { toast(e.message || String(e), 'err'); });
+  }
+
+  function onShow() {
+    if (MM.hasBridge()) refresh().catch(function () { /* ignore */ });
+  }
+
+  function setLang(next) {
+    lang = next;
+    applyI18n();
+    render();
+  }
+
+  applyI18n();
+  MM.register('hosts', { init: init, setLang: setLang, onShow: onShow });
+})();

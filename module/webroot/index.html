@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0f1420">
+<title>Modules Magisk</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="mm-app">
+  <header class="mm-top">
+    <div class="mm-brand">
+      <div class="mm-logo" aria-hidden="true">M</div>
+      <div class="mm-brand-text">
+        <h1>Modules Magisk</h1>
+        <p class="mm-sub" data-i18n="subtitle">Три модуля в одном</p>
+      </div>
+    </div>
+    <div class="mm-lang" role="group" aria-label="Language">
+      <button type="button" data-lang="ru">RU</button>
+      <button type="button" data-lang="en">EN</button>
+    </div>
+  </header>
+
+  <nav class="mm-tabs" role="tablist">
+    <button class="mm-tab active" data-panel="hosts" type="button" role="tab" data-i18n="tabHosts">Hosts</button>
+    <button class="mm-tab" data-panel="notifications" type="button" role="tab" data-i18n="tabNotif">Уведомления</button>
+    <button class="mm-tab" data-panel="dns" type="button" role="tab" data-i18n="tabDns">Private DNS</button>
+  </nav>
+
+  <div id="mm-bridge-warning" class="mm-warn" hidden></div>
+
+  <main>
+    <!-- ===================== HOSTS ===================== -->
+    <section id="panel-hosts" class="mm-panel" role="tabpanel">
+      <div id="h-banner" class="banner" hidden>
+        <span id="h-banner-text"></span>
+        <button id="h-banner-action" class="btn small" type="button" hidden></button>
+      </div>
+
+      <nav class="h-subtabs" role="tablist">
+        <button class="h-subtab active" data-sub="block" type="button" role="tab" data-i18n-h="subBlock">Блокировка</button>
+        <button class="h-subtab" data-sub="map" type="button" role="tab" data-i18n-h="subMap">Перенаправление</button>
+        <button class="h-subtab" data-sub="file" type="button" role="tab" data-i18n-h="subFile">Файл</button>
+      </nav>
+
+      <div id="h-sub-block" class="h-subpanel">
+        <form id="h-block-form" class="card add-form" autocomplete="off">
+          <label class="field">
+            <input id="h-block-input" type="text" inputmode="url" spellcheck="false"
+                   data-ph-h="blockPlaceholder" aria-label="domain">
+          </label>
+          <label class="check">
+            <input type="checkbox" id="h-block-subs">
+            <span data-i18n-h="subsLabel">добавить частые поддомены (www, m, api…)</span>
+          </label>
+          <button class="btn primary" type="submit" data-i18n-h="blockBtn">Заблокировать</button>
+        </form>
+        <p class="hint" data-i18n-h="blockHint">Домен уйдёт на <code>0.0.0.0</code>.</p>
+        <p class="hint muted" data-i18n-h="blockHint2">hosts не умеет <code>*.домен</code> и отдельные страницы.</p>
+        <ul id="h-block-list" class="list"></ul>
+        <details class="bulk">
+          <summary data-i18n-h="bulkSummary">Вставить список</summary>
+          <textarea id="h-block-bulk" rows="6" spellcheck="false" data-ph-h="bulkBlockPh"></textarea>
+          <div class="bulk-actions">
+            <button class="btn" id="h-block-bulk-add" type="button" data-i18n-h="bulkAdd">Добавить все</button>
+          </div>
+        </details>
+      </div>
+
+      <div id="h-sub-map" class="h-subpanel" hidden>
+        <form id="h-map-form" class="card add-form" autocomplete="off">
+          <label class="field">
+            <input id="h-map-ip" type="text" inputmode="decimal" spellcheck="false"
+                   data-ph-h="mapIp" value="127.0.0.1" aria-label="IP">
+          </label>
+          <label class="field">
+            <input id="h-map-domain" type="text" inputmode="url" spellcheck="false"
+                   data-ph-h="mapDomain" aria-label="domain">
+          </label>
+          <button class="btn primary" type="submit" data-i18n-h="mapBtn">Добавить</button>
+        </form>
+        <p class="hint" data-i18n-h="mapHint">Перенаправление домена на указанный IP.</p>
+        <ul id="h-map-list" class="list"></ul>
+        <details class="bulk">
+          <summary data-i18n-h="bulkSummary">Вставить список</summary>
+          <textarea id="h-map-bulk" rows="6" spellcheck="false" data-ph-h="bulkMapPh"></textarea>
+          <div class="bulk-actions">
+            <button class="btn" id="h-map-bulk-add" type="button" data-i18n-h="bulkAdd">Добавить все</button>
+          </div>
+        </details>
+      </div>
+
+      <div id="h-sub-file" class="h-subpanel" hidden>
+        <div class="card">
+          <div class="row">
+            <span class="label" data-i18n-h="fileLabel">Файл</span>
+            <code class="path" id="h-file-path">—</code>
+          </div>
+          <div class="row-actions">
+            <button class="btn small" id="h-copy-raw" type="button" data-i18n-h="copyFile">Копировать файл</button>
+          </div>
+        </div>
+        <pre id="h-file-raw" class="raw">—</pre>
+      </div>
+
+      <div class="h-foot"><span id="h-foot-info"></span></div>
+    </section>
+
+    <!-- ===================== NOTIFICATIONS ===================== -->
+    <section id="panel-notifications" class="mm-panel" hidden role="tabpanel">
+      <section class="card status-card">
+        <div class="status-head">
+          <div>
+            <p class="label" data-i18n-n="status">Статус</p>
+            <p class="status-value" id="n-statusValue">—</p>
+          </div>
+          <span class="pill" id="n-statusPill">—</span>
+        </div>
+        <div class="status-grid">
+          <div><span data-i18n-n="currentDnd">Не беспокоить</span><strong id="n-currentDnd">—</strong></div>
+          <div><span data-i18n-n="currentRinger">Звонок</span><strong id="n-currentRinger">—</strong></div>
+          <div><span data-i18n-n="nextSwitch">Следующее</span><strong id="n-nextSwitch">—</strong></div>
+        </div>
+        <p class="hint" id="n-nextHint"></p>
+        <p class="version" id="n-versionLine">—</p>
+      </section>
+
+      <section class="rules-section">
+        <div class="section-head">
+          <h2 data-i18n-n="rules">Правила</h2>
+          <button id="n-addRule" class="btn secondary" type="button" data-i18n-n="addRule">Добавить правило</button>
+        </div>
+        <div id="n-rules"></div>
+        <p id="n-emptyState" class="empty" data-i18n-n="empty" hidden>Нет правил. Добавьте первое расписание.</p>
+      </section>
+
+      <section class="card options-card">
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong data-i18n-n="restoreTitle">Восстанавливать прежний режим</strong>
+            <small data-i18n-n="restoreHint">После окончания расписания вернуть DND и звонок как было.</small>
+          </span>
+          <input type="checkbox" id="n-restore">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+      </section>
+
+      <footer class="savebar">
+        <span id="n-dirty" class="dirty" data-i18n-n="unsaved" hidden>Есть несохранённые изменения</span>
+        <button id="n-save" class="btn primary" type="button" data-i18n-n="save">Сохранить</button>
+      </footer>
+    </section>
+
+    <!-- ===================== PRIVATE DNS ===================== -->
+    <section id="panel-dns" class="mm-panel" hidden role="tabpanel">
+      <section class="card status-card">
+        <div class="status-head">
+          <div>
+            <p class="label" data-i18n-d="status">Статус</p>
+            <p class="status-value" id="d-vpn">—</p>
+          </div>
+          <span class="pill" id="d-pill">—</span>
+        </div>
+        <div class="status-grid">
+          <div><span data-i18n-d="dnsMode">Private DNS</span><strong id="d-mode">—</strong></div>
+          <div><span data-i18n-d="daemon">Демон</span><strong id="d-daemon">—</strong></div>
+          <div><span data-i18n-d="held">Удерживается</span><strong id="d-held">—</strong></div>
+        </div>
+        <p class="hint" id="d-reason"></p>
+        <p class="version" id="d-versionLine">—</p>
+      </section>
+
+      <section class="card options-card">
+        <h2 data-i18n-d="settings">Настройки</h2>
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong data-i18n-d="autoStart">Запускать при загрузке</strong>
+            <small data-i18n-d="autoStartHint">Поднимать демон автоматически после перезагрузки.</small>
+          </span>
+          <input type="checkbox" id="d-auto-start">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong data-i18n-d="eventMode">Реагировать на события VPN</strong>
+            <small data-i18n-d="eventModeHint">Следить за системным логом вместо опроса.</small>
+          </span>
+          <input type="checkbox" id="d-event-mode">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong data-i18n-d="logTitle">Писать лог</strong>
+            <small data-i18n-d="logHint">Файл dns.log в каталоге данных модуля.</small>
+          </span>
+          <input type="checkbox" id="d-log">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong data-i18n-d="restoreOnExit">Возвращать DNS при удалении</strong>
+            <small data-i18n-d="restoreOnExitHint">Восстановить настройку, если модуль её выключил.</small>
+          </span>
+          <input type="checkbox" id="d-restore-on-exit">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+        <label class="field">
+          <span data-i18n-d="vpnMode">Режим Private DNS при активном VPN</span>
+          <select id="d-mode-select">
+            <option value="off">off</option>
+            <option value="opportunistic">opportunistic</option>
+            <option value="hostname">hostname</option>
+          </select>
+        </label>
+      </section>
+
+      <div class="actions-row">
+        <button class="btn primary" id="d-save" type="button" data-i18n-d="save">Сохранить</button>
+        <button class="btn" id="d-run" type="button" data-i18n-d="runNow">Проверить сейчас</button>
+        <button class="btn" id="d-restart" type="button" data-i18n-d="restart">Перезапустить демон</button>
+      </div>
+
+      <details class="bulk">
+        <summary data-i18n-d="logTitle2">Лог</summary>
+        <div class="bulk-actions">
+          <button class="btn small" id="d-log-refresh" type="button" data-i18n-d="refreshLog">Обновить</button>
+        </div>
+        <pre class="raw" id="d-log-view">—</pre>
+      </details>
+    </section>
+  </main>
+
+  <footer class="mm-foot">
+    <span data-i18n="footer">Modules Magisk · v2.0.0 · MIT</span>
+  </footer>
+</div>
+<div id="mm-toast" class="mm-toast" role="status" aria-live="polite"></div>
+
+<script src="app.js" defer></script>
+<script src="hosts.js" defer></script>
+<script src="notifications.js" defer></script>
+<script src="dns.js" defer></script>
+</body>
+</html>

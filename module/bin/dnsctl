@@ -1,0 +1,126 @@
+#!/system/bin/sh
+# dnsctl — управление Private DNS Auto Toggle из WebUI.
+set -u
+
+SELF_DIR=$(dirname "$0")
+SELF_DIR=$(cd "$SELF_DIR" 2>/dev/null && pwd)
+MODDIR=$(cd "$SELF_DIR/.." 2>/dev/null && pwd)
+export MODDIR
+LIB_DIR="$SELF_DIR"
+export LIB_DIR
+
+# shellcheck disable=SC1091
+. "$LIB_DIR/dns-common.sh"
+dns_init_dirs
+
+usage() {
+  cat <<'EOF'
+dnsctl — Private DNS Auto Toggle
+
+  status              состояние (key=value)
+  get                 текущий конфиг
+  set KEY VALUE       изменить ключ (AUTO_START, EVENT_MODE, LOG,
+                      RESTORE_ON_EXIT, DRY_RUN, DNS_MODE)
+  run                 разовая проверка + поднять демон
+  restart             перезапустить демон (применить конфиг)
+  log [N]             последние N строк лога
+  version             версия модуля
+EOF
+}
+
+cmd_version() {
+  sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1
+}
+
+cmd_status() {
+  load_config
+  vpn=0
+  if is_vpn_active; then vpn=1; fi
+  daemon=dead
+  pgrep_watcher && daemon=alive
+  flag=0
+  [ -f "$FLAG_FILE" ] && flag=1
+  managed=0
+  state_is_managed && managed=1
+  mode=$(settings_get global private_dns_mode)
+  spec=$(settings_get global private_dns_specifier)
+  printf 'version=%s\n' "$(cmd_version)"
+  printf 'vpn=%s\n' "$vpn"
+  printf 'vpn_reason=%s\n' "${LAST_TRANSPORTS:-}"
+  printf 'daemon=%s\n' "$daemon"
+  printf 'flag=%s\n' "$flag"
+  printf 'managed=%s\n' "$managed"
+  printf 'private_dns_mode=%s\n' "${mode:-}"
+  printf 'private_dns_specifier=%s\n' "${spec:-}"
+  printf 'auto_start=%s\n' "$AUTO_START"
+  printf 'event_mode=%s\n' "$EVENT_MODE"
+  printf 'log=%s\n' "$LOG"
+  printf 'restore_on_exit=%s\n' "$RESTORE_ON_EXIT"
+  printf 'dns_mode=%s\n' "$DNS_MODE"
+  printf 'dry_run=%s\n' "$DRY_RUN"
+}
+
+cmd_get() {
+  if [ -f "$CONF_FILE" ]; then
+    cat "$CONF_FILE"
+  else
+    cat "$MODDIR/dns.conf" 2>/dev/null
+  fi
+}
+
+cmd_set() {
+  key=${1:-}
+  val=${2:-}
+  case "$key" in
+    AUTO_START|EVENT_MODE|LOG|RESTORE_ON_EXIT|DRY_RUN)
+      case "$val" in true|false) ;; *) printf 'bad value for %s\n' "$key" >&2; exit 2 ;; esac
+      ;;
+    DNS_MODE)
+      case "$val" in off|opportunistic|hostname) ;; *) printf 'bad value for %s\n' "$key" >&2; exit 2 ;; esac
+      ;;
+    *)
+      printf 'unknown key: %s\n' "$key" >&2
+      exit 2
+      ;;
+  esac
+  dns_init_dirs
+  [ -f "$CONF_FILE" ] || cp "$MODDIR/dns.conf" "$CONF_FILE" 2>/dev/null
+  if grep -q "^$key=" "$CONF_FILE" 2>/dev/null; then
+    sed -i "s/^$key=.*/$key=$val/" "$CONF_FILE"
+  else
+    printf '%s=%s\n' "$key" "$val" >>"$CONF_FILE"
+  fi
+  chmod 600 "$CONF_FILE" 2>/dev/null
+  printf 'ok\n'
+}
+
+cmd_run() {
+  load_config
+  run_once
+}
+
+cmd_restart() {
+  load_config
+  stop_daemon
+  start_daemon
+  printf 'ok\n'
+}
+
+cmd_log() {
+  n=${1:-200}
+  case "$n" in ''|*[!0-9]*) n=200 ;; esac
+  [ -f "$LOG_FILE" ] && tail -n "$n" "$LOG_FILE"
+  return 0
+}
+
+case "${1:-status}" in
+  status) cmd_status ;;
+  get) cmd_get ;;
+  set) cmd_set "${2:-}" "${3:-}" ;;
+  run) cmd_run ;;
+  restart) cmd_restart ;;
+  log) cmd_log "${2:-200}" ;;
+  version) cmd_version ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac
