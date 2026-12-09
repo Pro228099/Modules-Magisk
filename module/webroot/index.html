@@ -95,6 +95,16 @@
 
       <div id="h-sub-file" class="h-subpanel" hidden>
         <div class="card">
+          <form id="h-remove-form" class="add-form" autocomplete="off">
+            <label class="field">
+              <input id="h-remove-input" type="text" inputmode="url" spellcheck="false"
+                     data-ph-h="removePlaceholder" aria-label="domain">
+            </label>
+            <button class="btn" type="submit" data-i18n-h="removeBtn">Удалить из hosts</button>
+          </form>
+          <p class="hint" data-i18n-h="removeHint">Домен будет удалён из файла hosts и снова пойдёт через DNS.</p>
+        </div>
+        <div class="card">
           <div class="row">
             <span class="label" data-i18n-h="fileLabel">Файл</span>
             <code class="path" id="h-file-path">—</code>

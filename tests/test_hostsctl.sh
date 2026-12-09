@@ -127,6 +127,23 @@ eq "$(ctl list)" "" "clear all empties list"
 eq "$(cat "$file")" "$(cat "$HOSTS_SYS_HOSTS")" "clear all restores base"
 hasnt "$(cat "$file")" "# >>> modules_magisk >>>" "markers removed when empty"
 
+# --- remove-domain: удаляет домен из файла целиком (снова через DNS) ---
+ctl add block gone.example.com >/dev/null
+printf '10.0.0.7 manual.example.com\n' >> "$file"
+ctl remove-domain gone.example.com >/dev/null
+hasnt "$(ctl list)" "gone.example.com" "remove-domain removes managed"
+hasnt "$(cat "$file")" "gone.example.com" "remove-domain removes from file"
+ctl remove-domain manual.example.com >/dev/null
+hasnt "$(cat "$file")" "manual.example.com" "remove-domain removes unmanaged"
+has "$(cat "$file")" "127.0.0.1 localhost" "remove-domain keeps localhost"
+printf '10.0.0.8 keep.example.com drop.example.com\n' >> "$file"
+ctl remove-domain drop.example.com >/dev/null
+has "$(cat "$file")" "10.0.0.8 keep.example.com" "remove-domain keeps other host on line"
+hasnt "$(cat "$file")" "drop.example.com" "remove-domain drops target host"
+ctl remove-domain keep.example.com >/dev/null
+if ctl remove-domain "not a domain" >/dev/null 2>&1; then bad "remove-domain invalid accepted"; else ok; fi
+has "$(ctl list-all)" "$(printf '127.0.0.1\tlocalhost')" "list-all shows base entry"
+
 # --- raw / path ---
 has "$(ctl raw)" "127.0.0.1 localhost" "raw output"
 eq "$(ctl path)" "$file" "path output"

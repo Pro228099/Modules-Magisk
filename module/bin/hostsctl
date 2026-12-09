@@ -27,7 +27,9 @@ hostsctl — управление systemless hosts
   add block <домен>          заблокировать (0.0.0.0)
   add block-subs <домен>     блок + частые поддомены (www, m, api…)
   add map <ip> <домен>       перенаправить на ip
-  remove <домен>             удалить запись
+  remove <домен>             удалить запись из блока редактора
+  remove-domain <домен>      удалить домен из hosts целиком (снова через DNS)
+  list-all                   все записи файла (ip<TAB>домен)
   clear block|map|all        очистить список
   import block|map <base64>  массовый импорт (по строке на запись)
   raw                        содержимое файла hosts
@@ -676,6 +678,49 @@ cmd_update_action() {
   return 0
 }
 
+cmd_remove_domain() {
+  raw=${1:-}
+  [ -n "$raw" ] || die "введите домен"
+  dom=$(normalize_domain "$raw")
+  valid_domain "$dom" || die "некорректный домен: $raw"
+  t=$(target_or_create)
+  d=$(make_tmpdir)
+  awk -v h="$dom" '
+    /^[ \t]*#/ { print; next }
+    NF == 0 { print; next }
+    NF < 2 { print; next }
+    {
+      out = $1
+      kept = 0
+      for (i = 2; i <= NF; i++) {
+        if (tolower($i) == h) continue
+        out = out " " $i
+        kept++
+      }
+      if (kept > 0) print out
+    }
+  ' "$t" > "$d/hosts.new" || die "не удалось прочитать $t"
+  # На месте, чтобы bind-mount Magisk видел изменения.
+  cat "$d/hosts.new" > "$t" || die "не удалось записать $t"
+  rm -rf "$d"
+  chmod 644 "$t" 2>/dev/null || true
+  chown 0:0 "$t" 2>/dev/null || true
+  printf 'ok\n'
+}
+
+cmd_list_all() {
+  t=$(find_existing_target 2>/dev/null) || t=""
+  [ -n "$t" ] && [ -f "$t" ] || return 0
+  awk '
+    /^[ \t]*#/ { next }
+    NF < 2 { next }
+    {
+      ip = $1
+      for (i = 2; i <= NF; i++) printf "%s\t%s\n", ip, tolower($i)
+    }
+  ' "$t"
+}
+
 cmd=${1:-}
 if [ $# -gt 0 ]; then
   shift
@@ -696,6 +741,8 @@ case "$cmd" in
     esac
     ;;
   remove) cmd_remove "${1:-}" ;;
+  remove-domain) cmd_remove_domain "${1:-}" ;;
+  list-all) cmd_list_all ;;
   clear) cmd_clear "${1:-all}" ;;
   import)
     sub=${1:-}

@@ -118,6 +118,10 @@
       bulkMapPh: '127.0.0.1 local.example.com\n10.0.0.5 nas.example.lan',
       fileLabel: 'Файл',
       copyFile: 'Копировать файл',
+      removePlaceholder: 'домен для удаления из hosts',
+      removeBtn: 'Удалить из hosts',
+      removeHint: 'Домен будет удалён из файла hosts и снова пойдёт через DNS.',
+      removedFromFile: 'Удалено из hosts: {d}',
       statusNone: 'хост-модуль не найден',
       statusCount: 'заблокировано: {b} · перенаправлено: {m}',
       disabledBanner: 'Модуль hosts отключён в менеджере — записи не применяются.',
@@ -175,6 +179,10 @@
       bulkMapPh: '127.0.0.1 local.example.com\n10.0.0.5 nas.example.lan',
       fileLabel: 'File',
       copyFile: 'Copy file',
+      removePlaceholder: 'domain to remove from hosts',
+      removeBtn: 'Remove from hosts',
+      removeHint: 'The domain is removed from the hosts file and resolves through DNS again.',
+      removedFromFile: 'Removed from hosts: {d}',
       statusNone: 'hosts module not found',
       statusCount: 'blocked: {b} · redirected: {m}',
       disabledBanner: 'The hosts module is disabled in the manager — entries are not applied.',
@@ -496,6 +504,18 @@
 
     $('h-block-bulk-add').addEventListener('click', function () { bulkAdd('block'); });
     $('h-map-bulk-add').addEventListener('click', function () { bulkAdd('map'); });
+
+    $('h-remove-form').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var dom = normalizeDomain($('h-remove-input').value);
+      if (!validDomain(dom)) { toast(t('invalidDomain'), 'err'); return; }
+      run(function () {
+        return ctl('remove-domain ' + shQuote(dom));
+      }, t('removedFromFile', { d: dom })).then(function () {
+        $('h-remove-input').value = '';
+        loadFile();
+      });
+    });
 
     $('h-copy-raw').addEventListener('click', function () {
       copyText($('h-file-raw').textContent).then(function () { toast(t('fileCopied')); });
