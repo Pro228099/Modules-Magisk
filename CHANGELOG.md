@@ -1,3 +1,7 @@
+## v2.0.1 (2026-12-09)
+
+- fix(webui): init panels after deferred scripts register
+
 # Changelog
 
 ## v2.0.0 (2026-12-09)
