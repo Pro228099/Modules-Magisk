@@ -230,8 +230,16 @@
     return table[key] || SHELL_I18N.ru[key] || key;
   }
 
+  var booted = false;
+
   function register(name, api) {
     panels[name] = api || {};
+    if (booted && typeof panels[name].init === 'function') {
+      try { panels[name].init(); } catch (e) { /* ignore */ }
+      if (typeof panels[name].setLang === 'function') {
+        try { panels[name].setLang(lang); } catch (e) { /* ignore */ }
+      }
+    }
   }
 
   function panelShow(name) {
@@ -301,6 +309,7 @@
       });
       var activeTab = document.querySelector('.mm-tab.active');
       if (activeTab) panelShow(activeTab.getAttribute('data-panel'));
+      booted = true;
     });
   }
 
@@ -331,9 +340,9 @@
     setLang: setLang
   };
 
-  if (document.readyState === 'loading') {
+  if (document.readyState === 'loading' || document.readyState === 'interactive') {
     document.addEventListener('DOMContentLoaded', boot);
   } else {
-    boot();
+    setTimeout(boot, 0);
   }
 })();
