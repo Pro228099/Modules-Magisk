@@ -1,3 +1,8 @@
+## v2.0.2 (2026-12-09)
+
+- test: derive hosts version from module.prop
+- feat: master switches for notifications and private DNS; dynamic footer
+
 ## v2.0.1 (2026-12-09)
 
 - fix(webui): init panels after deferred scripts register
