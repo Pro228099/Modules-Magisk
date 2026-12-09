@@ -3,6 +3,11 @@
 
   var I18N = {
     ru: {
+      moduleEnabled: 'Модуль включён',
+      moduleEnabledHint: 'Выключите, чтобы демон не трогал Private DNS.',
+      moduleOn: 'Модуль включён',
+      moduleOffToast: 'Модуль выключен',
+      moduleOffStatus: 'Модуль выключен',
       status: 'Статус',
       dnsMode: 'Private DNS',
       daemon: 'Демон',
@@ -44,6 +49,11 @@
       logEmpty: '(лог пуст)'
     },
     en: {
+      moduleEnabled: 'Module enabled',
+      moduleEnabledHint: 'Turn off to stop the daemon from touching Private DNS.',
+      moduleOn: 'Module enabled',
+      moduleOffToast: 'Module disabled',
+      moduleOffStatus: 'Module disabled',
       status: 'Status',
       dnsMode: 'Private DNS',
       daemon: 'Daemon',
@@ -146,6 +156,8 @@
     if (log) log.checked = status.log === 'true';
     if (restore) restore.checked = status.restore_on_exit === 'true';
     if (modeSelect && status.dns_mode) modeSelect.value = status.dns_mode;
+    var enabled = $('d-enabled');
+    if (enabled) enabled.checked = status.enabled === 'true';
     state.formLoaded = true;
   }
 
@@ -177,6 +189,10 @@
     if (pill) {
       pill.textContent = alive ? t('daemonAlive') : t('daemonDead');
       pill.className = 'pill ' + (alive ? 'on' : 'off');
+    }
+    if (status.enabled === 'false' && pill) {
+      pill.textContent = t('moduleOffStatus');
+      pill.className = 'pill off';
     }
     if (modeEl) {
       var label = modeLabel(status.private_dns_mode);
@@ -268,7 +284,23 @@
     });
   }
 
+  function applyEnabled(enabled) {
+    if (!state.bridge) return;
+    setBusy(true);
+    ctl(enabled ? 'enable' : 'disable').then(function () {
+      MM.toast(enabled ? t('moduleOn') : t('moduleOffToast'));
+      return refreshStatus();
+    }).catch(function (err) {
+      var el = $('d-enabled');
+      if (el) el.checked = !enabled;
+      MM.toast(err.message || String(err), 'err');
+    }).then(function () { setBusy(false); });
+  }
+
   function bindEvents() {
+    $('d-enabled').addEventListener('change', function (event) {
+      applyEnabled(event.target.checked);
+    });
     $('d-save').addEventListener('click', save);
     $('d-run').addEventListener('click', runNow);
     $('d-restart').addEventListener('click', restart);

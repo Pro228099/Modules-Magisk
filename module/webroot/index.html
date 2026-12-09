@@ -111,6 +111,17 @@
 
     <!-- ===================== NOTIFICATIONS ===================== -->
     <section id="panel-notifications" class="mm-panel" hidden role="tabpanel">
+      <section class="card options-card">
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong data-i18n-n="moduleEnabled">Модуль включён</strong>
+            <small data-i18n-n="moduleEnabledHint">Выключите, чтобы планировщик не менял DND и звонок.</small>
+          </span>
+          <input type="checkbox" id="n-enabled">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+      </section>
+
       <section class="card status-card">
         <div class="status-head">
           <div>
@@ -156,6 +167,17 @@
 
     <!-- ===================== PRIVATE DNS ===================== -->
     <section id="panel-dns" class="mm-panel" hidden role="tabpanel">
+      <section class="card options-card">
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong data-i18n-d="moduleEnabled">Модуль включён</strong>
+            <small data-i18n-d="moduleEnabledHint">Выключите, чтобы демон не трогал Private DNS.</small>
+          </span>
+          <input type="checkbox" id="d-enabled">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+      </section>
+
       <section class="card status-card">
         <div class="status-head">
           <div>
@@ -234,7 +256,7 @@
   </main>
 
   <footer class="mm-foot">
-    <span data-i18n="footer">Modules Magisk · v2.0.0 · MIT</span>
+    <span id="mm-footer">Modules Magisk · MIT</span>
   </footer>
 </div>
 <div id="mm-toast" class="mm-toast" role="status" aria-live="polite"></div>

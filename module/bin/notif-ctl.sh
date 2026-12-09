@@ -18,11 +18,20 @@ case "${1:-tick}" in
   restore)
     nss_restore_all
     ;;
+  enable)
+    nss_set_enabled 1
+    ;;
+  disable)
+    nss_set_enabled 0
+    ;;
+  set-enabled)
+    nss_set_enabled "${2:-1}"
+    ;;
   version)
     nss_version
     ;;
   *)
-    printf 'usage: ctl.sh tick|status|restore|version\n' >&2
+    printf 'usage: ctl.sh tick|status|restore|enable|disable|version\n' >&2
     exit 2
     ;;
 esac

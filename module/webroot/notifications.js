@@ -5,6 +5,11 @@
 
   var I18N = {
     ru: {
+      moduleEnabled: 'Модуль включён',
+      moduleEnabledHint: 'Выключите, чтобы планировщик не менял DND и звонок.',
+      moduleOn: 'Модуль включён',
+      moduleOffToast: 'Модуль выключен',
+      moduleOffStatus: 'Модуль выключен',
       status: 'Статус',
       active: 'Активно',
       inactive: 'Не активно',
@@ -59,6 +64,11 @@
       saveToEnable: 'Нажмите «Сохранить», чтобы включить расписание.'
     },
     en: {
+      moduleEnabled: 'Module enabled',
+      moduleEnabledHint: 'Turn off to stop the scheduler from changing DND and ringer.',
+      moduleOn: 'Module enabled',
+      moduleOffToast: 'Module disabled',
+      moduleOffStatus: 'Module disabled',
       status: 'Status',
       active: 'Active',
       inactive: 'Inactive',
@@ -122,6 +132,7 @@
   var state = {
     lang: 'ru',
     restore: true,
+    enabled: true,
     rules: [],
     dirty: false,
     busy: false,
@@ -169,7 +180,7 @@
   }
 
   function parseConfig(text) {
-    var parsed = { lang: 'ru', restore: true, rules: [] };
+    var parsed = { lang: 'ru', restore: true, enabled: true, rules: [] };
     text.split(/\r?\n/).forEach(function (line) {
       line = line.trim();
       if (!line || line.charAt(0) === '#') return;
@@ -178,6 +189,8 @@
         if (lang === 'ru' || lang === 'en') parsed.lang = lang;
       } else if (line.indexOf('restore=') === 0) {
         parsed.restore = line.slice(8) !== '0';
+      } else if (line.indexOf('enabled=') === 0) {
+        parsed.enabled = line.slice(8) !== '0';
       } else if (line.indexOf('rule=') === 0) {
         var parts = line.slice(5).split('|');
         if (parts.length !== 6) return;
@@ -203,6 +216,7 @@
 
   function serialize() {
     var lines = ['# modules_magisk notifications v1'];
+    lines.push('enabled=' + (state.enabled ? 1 : 0));
     lines.push('lang=' + state.lang);
     lines.push('restore=' + (state.restore ? 1 : 0));
     state.rules.forEach(function (rule) {
@@ -395,6 +409,11 @@
       if (versionLine) versionLine.textContent = t('version') + ' ' + (status.version || '—');
     }
 
+    if (!state.enabled) {
+      if (statusValue) statusValue.textContent = t('moduleOffStatus');
+      if (pill) { pill.textContent = t('inactive'); pill.className = 'pill off'; }
+    }
+
     var next = computeNext();
     if (next) {
       if (nextSwitch) nextSwitch.textContent = fmtNext(next.date);
@@ -414,6 +433,8 @@
     });
     var restore = document.getElementById('n-restore');
     if (restore) restore.checked = state.restore;
+    var enabled = document.getElementById('n-enabled');
+    if (enabled) enabled.checked = state.enabled;
     updateDirty();
   }
 
@@ -479,6 +500,7 @@
       if (!out || out.trim() === '__NSS_NO_CONFIG__') {
         state.rules = [defaultRule()];
         state.restore = true;
+        state.enabled = true;
         state.noConfig = true;
         return;
       }
@@ -486,14 +508,39 @@
       state.noConfig = false;
       state.rules = parsed.rules.length ? parsed.rules : [defaultRule()];
       state.restore = parsed.restore;
+      state.enabled = parsed.enabled;
     }).catch(function (err) {
       state.rules = [defaultRule()];
+      state.enabled = true;
       state.noConfig = true;
       MM.toast(t('loadFailed') + ': ' + err.message, 'err');
     });
   }
 
+  function applyEnabled(enabled) {
+    if (!state.bridge) {
+      state.enabled = enabled;
+      markDirty();
+      renderStatus();
+      return;
+    }
+    setBusy(true);
+    var cmd = "sh '" + state.modDir + "/bin/notif-ctl.sh' " + (enabled ? 'enable' : 'disable');
+    MM.run(cmd).then(function () {
+      state.enabled = enabled;
+      MM.toast(enabled ? t('moduleOn') : t('moduleOffToast'));
+      return refreshStatus();
+    }).catch(function (err) {
+      var el = document.getElementById('n-enabled');
+      if (el) el.checked = !enabled;
+      MM.toast(t('saveFailed') + ': ' + err.message, 'err');
+    }).then(function () { setBusy(false); });
+  }
+
   function bindEvents() {
+    document.getElementById('n-enabled').addEventListener('change', function (event) {
+      applyEnabled(event.target.checked);
+    });
     document.getElementById('n-rules').addEventListener('click', function (event) {
       var ruleEl = event.target.closest('.rule');
       if (!ruleEl) return;

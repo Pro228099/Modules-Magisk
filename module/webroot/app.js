@@ -293,6 +293,12 @@
     });
   }
 
+  function setFooter(version) {
+    var el = document.getElementById('mm-footer');
+    if (!el) return;
+    el.textContent = 'Modules Magisk' + (version ? ' \u00b7 ' + version : '') + ' \u00b7 MIT';
+  }
+
   function init() {
     bridgeObj = bridgeObject();
     var ready = bridgeObj ? detectStyle() : Promise.resolve(null);
@@ -300,7 +306,14 @@
       return modDir();
     }).catch(function () {
       return DEFAULT_MOD_DIR;
-    }).then(function () {
+    }).then(function (md) {
+      if (hasBridge()) {
+        rawExec("sed -n 's/^version=//p' " + shQuote(md + '/module.prop'), 8000).then(function (r) {
+          setFooter(String(r.stdout || '').trim());
+        }).catch(function () { setFooter(''); });
+      } else {
+        setFooter('');
+      }
       updateBridgeWarning();
       Object.keys(panels).forEach(function (name) {
         if (typeof panels[name].init === 'function') {

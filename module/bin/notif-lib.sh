@@ -518,8 +518,80 @@ nss_release_lock() {
   return 0
 }
 
+nss_is_enabled() {
+  _v=1
+  if [ -f "$NSS_CONFIG" ]; then
+    while IFS= read -r _line || [ -n "$_line" ]; do
+      case "$_line" in
+        enabled=*) _v=${_line#enabled=} ;;
+      esac
+    done <"$NSS_CONFIG"
+  fi
+  case "$_v" in 0|1) printf '%s\n' "$_v" ;; *) printf '1\n' ;; esac
+}
+
+nss_config_set() {
+  _key=$1
+  _val=$2
+  nss_init_dirs
+  if [ ! -f "$NSS_CONFIG" ]; then
+    printf '# modules_magisk notifications v1\n' >"$NSS_CONFIG"
+  fi
+  if grep -q "^$_key=" "$NSS_CONFIG" 2>/dev/null; then
+    sed -i "s/^$_key=.*/$_key=$_val/" "$NSS_CONFIG"
+  else
+    printf '%s=%s\n' "$_key" "$_val" >>"$NSS_CONFIG"
+  fi
+  chmod 600 "$NSS_CONFIG" 2>/dev/null
+}
+
+nss_stop_daemon() {
+  if [ -f "$NSS_DATA_DIR/daemon.pid" ]; then
+    _pid=$(cat "$NSS_DATA_DIR/daemon.pid" 2>/dev/null)
+    case "$_pid" in
+      ''|*[!0-9]*) ;;
+      *) nss_pid_is_scheduler "$_pid" && kill "$_pid" 2>/dev/null ;;
+    esac
+    rm -f "$NSS_DATA_DIR/daemon.pid"
+  fi
+}
+
+nss_start_daemon() {
+  nss_init_dirs
+  nss_stop_daemon
+  _moddir=${NSS_MODDIR:-}
+  [ -n "$_moddir" ] || return 1
+  [ -f "$_moddir/bin/notif-scheduler.sh" ] || return 1
+  if command -v setsid >/dev/null 2>&1; then
+    setsid sh "$_moddir/bin/notif-scheduler.sh" >>"$NSS_LOG" 2>&1 </dev/null &
+  elif command -v nohup >/dev/null 2>&1; then
+    nohup sh "$_moddir/bin/notif-scheduler.sh" >>"$NSS_LOG" 2>&1 </dev/null &
+  else
+    sh "$_moddir/bin/notif-scheduler.sh" >>"$NSS_LOG" 2>&1 </dev/null &
+  fi
+}
+
+nss_set_enabled() {
+  _val=$1
+  case "$_val" in 0|1) ;; *) return 2 ;; esac
+  nss_config_set enabled "$_val"
+  if [ "$_val" = 1 ]; then
+    nss_start_daemon
+  else
+    nss_restore_all
+    nss_stop_daemon
+  fi
+  return 0
+}
+
 nss_tick() {
   nss_acquire_lock || return 0
+  if [ "$(nss_is_enabled)" != 1 ]; then
+    nss_load_state
+    [ "$state_active" = 1 ] && nss_restore_state
+    nss_release_lock
+    return 0
+  fi
   nss_scan
   nss_load_state
   if [ "$active_count" -gt 0 ] && { [ "$desired_dnd" != 0 ] || [ "$desired_ringer" != 0 ]; }; then
@@ -546,12 +618,14 @@ nss_restore_all() {
 }
 
 nss_status() {
+  _enabled=$(nss_is_enabled)
   nss_scan
   nss_load_state
   active=0
-  if [ "$active_count" -gt 0 ] && { [ "$desired_dnd" != 0 ] || [ "$desired_ringer" != 0 ]; }; then
+  if [ "$_enabled" = 1 ] && [ "$active_count" -gt 0 ] && { [ "$desired_dnd" != 0 ] || [ "$desired_ringer" != 0 ]; }; then
     active=1
   fi
+  printf 'enabled=%s\n' "$_enabled"
   printf 'version=%s\n' "$(nss_version)"
   printf 'api=%s\n' "$(nss_api)"
   printf 'lang=%s\n' "$lang"

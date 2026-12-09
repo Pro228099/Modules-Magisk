@@ -19,10 +19,12 @@ dnsctl — Private DNS Auto Toggle
 
   status              состояние (key=value)
   get                 текущий конфиг
-  set KEY VALUE       изменить ключ (AUTO_START, EVENT_MODE, LOG,
+  set KEY VALUE       изменить ключ (ENABLED, AUTO_START, EVENT_MODE, LOG,
                       RESTORE_ON_EXIT, DRY_RUN, DNS_MODE)
   run                 разовая проверка + поднять демон
   restart             перезапустить демон (применить конфиг)
+  enable              включить модуль и запустить демон
+  disable             выключить модуль, вернуть DNS и остановить демон
   log [N]             последние N строк лога
   version             версия модуля
 EOF
@@ -52,6 +54,7 @@ cmd_status() {
   printf 'managed=%s\n' "$managed"
   printf 'private_dns_mode=%s\n' "${mode:-}"
   printf 'private_dns_specifier=%s\n' "${spec:-}"
+  printf 'enabled=%s\n' "$ENABLED"
   printf 'auto_start=%s\n' "$AUTO_START"
   printf 'event_mode=%s\n' "$EVENT_MODE"
   printf 'log=%s\n' "$LOG"
@@ -72,7 +75,7 @@ cmd_set() {
   key=${1:-}
   val=${2:-}
   case "$key" in
-    AUTO_START|EVENT_MODE|LOG|RESTORE_ON_EXIT|DRY_RUN)
+    ENABLED|AUTO_START|EVENT_MODE|LOG|RESTORE_ON_EXIT|DRY_RUN)
       case "$val" in true|false) ;; *) printf 'bad value for %s\n' "$key" >&2; exit 2 ;; esac
       ;;
     DNS_MODE)
@@ -106,6 +109,26 @@ cmd_restart() {
   printf 'ok\n'
 }
 
+cmd_enable() {
+  cmd_set ENABLED true >/dev/null || exit 2
+  load_config
+  start_daemon
+  printf 'ok\n'
+}
+
+cmd_disable() {
+  cmd_set ENABLED false >/dev/null || exit 2
+  load_config
+  stop_daemon
+  if [ -f "$FLAG_FILE" ] || state_is_managed; then
+    if [ "$DRY_RUN" != true ] && restore_dns; then
+      rm -f "$FLAG_FILE"
+      state_clear_managed
+    fi
+  fi
+  printf 'ok\n'
+}
+
 cmd_log() {
   n=${1:-200}
   case "$n" in ''|*[!0-9]*) n=200 ;; esac
@@ -119,6 +142,8 @@ case "${1:-status}" in
   set) cmd_set "${2:-}" "${3:-}" ;;
   run) cmd_run ;;
   restart) cmd_restart ;;
+  enable) cmd_enable ;;
+  disable) cmd_disable ;;
   log) cmd_log "${2:-200}" ;;
   version) cmd_version ;;
   -h|--help|help) usage ;;

@@ -71,6 +71,7 @@ EVENT_WAIT=3
 DUMPSYS_TIMEOUT=5
 LOG_MAX_BYTES=262144
 EVENT_MODE=true
+ENABLED=true
 AUTO_START=true
 RESTORE_ON_EXIT=true
 DNS_MODE=off
@@ -117,6 +118,7 @@ load_config() {
     case "$LOG" in true|false) ;; *) LOG=true ;; esac
     case "$DRY_RUN" in true|false) ;; *) DRY_RUN=false ;; esac
     case "$EVENT_MODE" in true|false) ;; *) EVENT_MODE=true ;; esac
+    case "$ENABLED" in true|false) ;; *) ENABLED=true ;; esac
     case "$AUTO_START" in true|false) ;; *) AUTO_START=true ;; esac
     case "$RESTORE_ON_EXIT" in true|false) ;; *) RESTORE_ON_EXIT=true ;; esac
 }
@@ -690,6 +692,10 @@ daemon_main() {
 # process (service.sh, or the Magisk app's shell) exits. Without the detach the
 # watcher would silently die and the toggle would only work via the Action button.
 start_daemon() {
+    if [ "$ENABLED" != true ]; then
+        log_msg "start_daemon: ENABLED=false; not starting"
+        return 0
+    fi
     # `( ... & )`: the background job is reparented to init when this subshell
     # exits. setsid additionally detaches it from the caller's session, so the
     # Magisk app's shell or a dying service.sh cannot take it down.

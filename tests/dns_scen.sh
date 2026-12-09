@@ -557,6 +557,7 @@ case "$N" in
   # The shipped default config must parse into the documented defaults.
   cp "$MOD/dns.conf" "$CONF_FILE"
   load_config
+  [ "$ENABLED" = true ] && ok "default ENABLED=true" || no "default ENABLED ($ENABLED)"
   [ "$DNS_MODE" = off ] && ok "default DNS_MODE=off" || no "default DNS_MODE ($DNS_MODE)"
   [ "$AUTO_START" = true ] && ok "default AUTO_START=true" || no "default AUTO_START"
   [ "$EVENT_MODE" = true ] && ok "default EVENT_MODE=true" || no "default EVENT_MODE"
@@ -583,6 +584,16 @@ case "$N" in
   [ "$EVENT_WAIT" = 3 ] && ok "EVENT_WAIT reset" || no "EVENT_WAIT not reset ($EVENT_WAIT)"
   [ "$DNS_MODE" = off ] && ok "DNS_MODE reset" || no "DNS_MODE not reset ($DNS_MODE)"
   [ "$LOG" = true ] && ok "LOG reset" || no "LOG not reset ($LOG)"
+  [ "$ENABLED" = true ] && ok "ENABLED default true" || no "ENABLED not default ($ENABLED)"
+  ;;
+31)
+  # The master switch must parse and fall back safely.
+  printf 'ENABLED=false\n' > "$CONF_FILE"
+  load_config
+  [ "$ENABLED" = false ] && ok "ENABLED=false parsed" || no "ENABLED false ($ENABLED)"
+  printf 'ENABLED=bogus\n' > "$CONF_FILE"
+  load_config
+  [ "$ENABLED" = true ] && ok "invalid ENABLED reset to true" || no "ENABLED reset ($ENABLED)"
   ;;
 
 esac

@@ -17,20 +17,10 @@ if [ -f "$MODDIR/bin/notif-lib.sh" ]; then
     # shellcheck disable=SC1091
     . "$MODDIR/bin/notif-lib.sh"
     nss_init_dirs
-    if [ -f "$NSS_DATA_DIR/daemon.pid" ]; then
-      pid=$(cat "$NSS_DATA_DIR/daemon.pid" 2>/dev/null)
-      case "$pid" in
-        ''|*[!0-9]*) ;;
-        *) if nss_pid_is_scheduler "$pid"; then kill "$pid" 2>/dev/null; sleep 1; fi ;;
-      esac
-      rm -f "$NSS_DATA_DIR/daemon.pid"
-    fi
-    if command -v setsid >/dev/null 2>&1; then
-      setsid sh "$MODDIR/bin/notif-scheduler.sh" >>"$NSS_LOG" 2>&1 </dev/null &
-    elif command -v nohup >/dev/null 2>&1; then
-      nohup sh "$MODDIR/bin/notif-scheduler.sh" >>"$NSS_LOG" 2>&1 </dev/null &
-    else
-      sh "$MODDIR/bin/notif-scheduler.sh" >>"$NSS_LOG" 2>&1 </dev/null &
+    NSS_MODDIR="$MODDIR"
+    export NSS_MODDIR
+    if [ "$(nss_is_enabled)" = 1 ]; then
+      nss_start_daemon
     fi
   )
 fi
@@ -54,7 +44,9 @@ if [ -f "$MODDIR/bin/dns-common.sh" ]; then
       [ "$i" -ge 150 ] && break
     done
     sleep "$CHECK_INTERVAL"
-    if [ "$AUTO_START" = true ]; then
+    if [ "$ENABLED" != true ]; then
+      log_msg "service.sh: ENABLED=false, private DNS watcher not started"
+    elif [ "$AUTO_START" = true ]; then
       start_daemon
       log_msg "service.sh: private DNS daemon launched"
     else

@@ -233,5 +233,21 @@ check 'ringer tx api 30' '32' "$(nss_ringer_tx_code 30)"
 check 'ringer tx api 33' '35' "$(nss_ringer_tx_code 33)"
 check 'ringer tx api 34' '42' "$(nss_ringer_tx_code 34)"
 
+# 14. Master switch: a disabled module leaves DND/ringer untouched.
+reset_env
+write_config 'enabled=0' 'rule=1|1|09:00|17:00|2|1'
+NSS_TEST_NOW_MIN=600
+check 'disabled is_enabled' '0' "$(nss_is_enabled)"
+nss_tick
+check 'disabled tick applies nothing' '0' "$(cmd_lines)"
+check 'disabled tick leaves dnd' '0' "$NSS_TEST_DND"
+
+# 15. Re-enabled module applies the rule again.
+write_config 'enabled=1' 'rule=1|1|09:00|17:00|2|1'
+NSS_TEST_NOW_MIN=600
+check 'enabled is_enabled' '1' "$(nss_is_enabled)"
+nss_tick
+check 'enabled tick applies dnd' '2' "$NSS_TEST_DND"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
