@@ -4,6 +4,7 @@
 NSS_DATA_DIR=${NSS_DATA_DIR:-/data/adb/modules_magisk/notifications}
 NSS_CONFIG=${NSS_CONFIG:-$NSS_DATA_DIR/config}
 NSS_STATE=${NSS_STATE:-$NSS_DATA_DIR/state}
+NSS_BASELINE=${NSS_BASELINE:-$NSS_DATA_DIR/baseline}
 NSS_LOG=${NSS_LOG:-$NSS_DATA_DIR/scheduler.log}
 NSS_LOCK=${NSS_LOCK:-$NSS_DATA_DIR/lock}
 NSS_CR=$(printf '\r')
@@ -395,9 +396,69 @@ nss_apply_ringer_raw() {
   return 1
 }
 
+nss_baseline_exists() {
+  [ -f "$NSS_BASELINE" ]
+}
+
+nss_write_baseline() {
+  _bd=$1
+  _br=$2
+  {
+    printf 'saved_dnd=%s\n' "$_bd"
+    printf 'saved_ringer=%s\n' "$_br"
+  } >"$NSS_BASELINE.tmp"
+  chmod 600 "$NSS_BASELINE.tmp" 2>/dev/null
+  mv "$NSS_BASELINE.tmp" "$NSS_BASELINE" 2>/dev/null
+}
+
+nss_load_baseline() {
+  base_dnd=""
+  base_ringer=""
+  [ -f "$NSS_BASELINE" ] || return 1
+  _seen=0
+  while IFS='=' read -r k v; do
+    case "$k" in
+      saved_dnd) base_dnd=$v; _seen=1 ;;
+      saved_ringer) base_ringer=$v; _seen=1 ;;
+    esac
+  done <"$NSS_BASELINE"
+  case "$base_dnd" in 0|1|2|3|'') ;; *) base_dnd="" ;; esac
+  case "$base_ringer" in 0|1|2|'') ;; *) base_ringer="" ;; esac
+  [ "$_seen" = 1 ]
+}
+
+# Used when the active state file was lost but the baseline survived.
+nss_recover_baseline() {
+  nss_load_baseline || { rm -f "$NSS_BASELINE" 2>/dev/null; return 0; }
+  failed=0
+  if [ "$restore" = 1 ]; then
+    if [ -n "$base_ringer" ]; then nss_apply_ringer_raw "$base_ringer" || failed=1; fi
+    if [ -n "$base_dnd" ]; then nss_apply_dnd "$base_dnd" || failed=1; fi
+  else
+    nss_apply_dnd 0 || failed=1
+    nss_apply_ringer_raw 2 || failed=1
+  fi
+  if [ "$failed" = 1 ]; then
+    nss_log 'baseline recovery failed; will retry'
+    return 1
+  fi
+  rm -f "$NSS_BASELINE"
+  nss_log "recovered baseline after state loss (dnd=${base_dnd:-?} ringer=${base_ringer:-?})"
+  return 0
+}
+
 nss_save_state() {
-  cur_dnd=$(nss_get_dnd)
-  cur_ringer=$(nss_get_ringer)
+  # Keep the pre-schedule baseline separate from the working state: if the
+  # state file is lost mid-schedule, we must not capture the already-applied
+  # rule values as the "original".
+  if nss_load_baseline; then
+    cur_dnd=$base_dnd
+    cur_ringer=$base_ringer
+  else
+    cur_dnd=$(nss_get_dnd)
+    cur_ringer=$(nss_get_ringer)
+    nss_write_baseline "$cur_dnd" "$cur_ringer"
+  fi
   {
     printf 'active=1\n'
     printf 'saved_dnd=%s\n' "$cur_dnd"
@@ -408,7 +469,7 @@ nss_save_state() {
   } >"$NSS_STATE.tmp"
   chmod 600 "$NSS_STATE.tmp" 2>/dev/null
   mv "$NSS_STATE.tmp" "$NSS_STATE" 2>/dev/null
-  nss_log "schedule active; saved dnd=${cur_dnd:-?} ringer=${cur_ringer:-?}"
+  nss_log "schedule active; baseline dnd=${cur_dnd:-?} ringer=${cur_ringer:-?}"
 }
 
 nss_load_state() {
@@ -476,6 +537,11 @@ nss_sync_dnd() {
         nss_mark_touched dnd_touched
       fi
     fi
+  elif [ "$desired" != 0 ] && [ -n "$saved_dnd" ] && [ "$saved_dnd" != "$target" ]; then
+    # The baseline differs from the rule target: the module owns this change
+    # even if an earlier apply already put the system at the target.
+    dnd_touched=1
+    nss_mark_touched dnd_touched
   fi
 }
 
@@ -486,6 +552,9 @@ nss_sync_dnd_off() {
       dnd_touched=1
       nss_mark_touched dnd_touched
     fi
+  elif [ -n "$saved_dnd" ] && [ "$saved_dnd" != 0 ]; then
+    dnd_touched=1
+    nss_mark_touched dnd_touched
   fi
 }
 
@@ -521,6 +590,9 @@ nss_sync_ringer() {
         nss_mark_touched ringer_touched
       fi
     fi
+  elif [ "$desired" != 0 ] && [ -n "$saved_ringer" ] && [ "$saved_ringer" != "$target" ]; then
+    ringer_touched=1
+    nss_mark_touched ringer_touched
   fi
 }
 
@@ -551,7 +623,7 @@ nss_restore_state() {
     nss_log 'restore failed; will retry'
     return 1
   fi
-  rm -f "$NSS_STATE"
+  rm -f "$NSS_STATE" "$NSS_BASELINE"
   state_active=0
   nss_log "restored (restore=$restore touched dnd=$dnd_touched ringer=$ringer_touched saved_dnd=${saved_dnd:-?} saved_ringer=${saved_ringer:-?})"
   return 0
@@ -704,6 +776,8 @@ nss_tick() {
     fi
   elif [ "$state_active" = 1 ]; then
     nss_restore_state
+  elif nss_baseline_exists; then
+    nss_recover_baseline
   fi
   nss_release_lock
 }
@@ -712,7 +786,11 @@ nss_restore_all() {
   nss_acquire_lock || return 1
   nss_scan
   nss_load_state
-  nss_restore_state
+  if [ "$state_active" = 1 ]; then
+    nss_restore_state
+  else
+    nss_recover_baseline
+  fi
   rc=$?
   nss_release_lock
   return "$rc"
@@ -757,6 +835,9 @@ nss_status() {
   _spid=$(cat "$NSS_DATA_DIR/supervisor.pid" 2>/dev/null)
   nss_pid_is_supervisor "$_spid" && _sup=alive
   printf 'supervisor=%s\n' "$_sup"
+  _base=0
+  nss_baseline_exists && _base=1
+  printf 'baseline=%s\n' "$_base"
 }
 
 nss_log_tail() {

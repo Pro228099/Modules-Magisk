@@ -39,7 +39,7 @@ write_config() {
 }
 
 reset_env() {
-  rm -f "$NSS_STATE" "$NSS_CMD_LOG"
+  rm -f "$NSS_STATE" "$NSS_BASELINE" "$NSS_CMD_LOG"
   NSS_TEST_DND=0
   NSS_TEST_RINGER=2
   NSS_TEST_WEEKDAY=1
@@ -328,6 +328,38 @@ NSS_TEST_NOW_MIN=600
 nss_tick
 check 'sound mode dnd off' '0' "$NSS_TEST_DND"
 check 'sound mode ringer normal' '2' "$NSS_TEST_RINGER"
+
+# 21. Losing the state mid-schedule must not capture the applied rule state.
+reset_env
+write_config 'rule=1|1|09:00|17:00|2|0'
+NSS_TEST_DND=0
+NSS_TEST_RINGER=2
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'state-loss applied dnd' '2' "$NSS_TEST_DND"
+rm -f "$NSS_STATE"
+nss_tick
+check 'state-loss re-applies dnd' '2' "$NSS_TEST_DND"
+NSS_TEST_NOW_MIN=1200
+nss_tick
+check 'state-loss restores baseline dnd' '0' "$NSS_TEST_DND"
+check 'state-loss restores baseline ringer' '2' "$NSS_TEST_RINGER"
+check 'state-loss removes baseline' '0' "$([ -f "$NSS_BASELINE" ] && echo 1 || echo 0)"
+
+# 22. If the rule ends before recovery, the surviving baseline is restored.
+reset_env
+write_config 'rule=1|1|09:00|17:00|2|0'
+NSS_TEST_DND=0
+NSS_TEST_RINGER=2
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'baseline recovery applied dnd' '2' "$NSS_TEST_DND"
+rm -f "$NSS_STATE"
+NSS_TEST_NOW_MIN=1200
+nss_tick
+check 'baseline recovered dnd' '0' "$NSS_TEST_DND"
+check 'baseline recovered ringer' '2' "$NSS_TEST_RINGER"
+check 'baseline recovery removes file' '0' "$([ -f "$NSS_BASELINE" ] && echo 1 || echo 0)"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
