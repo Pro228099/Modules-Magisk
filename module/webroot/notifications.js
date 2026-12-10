@@ -33,6 +33,14 @@
       ruleN: 'Правило {n}',
       from: 'С',
       to: 'До',
+      modeLabel: 'Режим',
+      modeDontChange: 'Не менять',
+      modeSound: 'Звук',
+      modeVibrate: 'Вибрация',
+      modeSilent: 'Беззвучно',
+      modeDndPriority: 'Не беспокоить: приоритетные',
+      modeDndAlarms: 'Не беспокоить: только будильники',
+      modeDndNone: 'Не беспокоить: полная тишина',
       dndAction: 'Не беспокоить',
       ringerAction: 'Звонок',
       dndOff: 'Не менять',
@@ -97,6 +105,14 @@
       ruleN: 'Rule {n}',
       from: 'From',
       to: 'To',
+      modeLabel: 'Mode',
+      modeDontChange: "Don't change",
+      modeSound: 'Sound',
+      modeVibrate: 'Vibrate',
+      modeSilent: 'Silent',
+      modeDndPriority: 'DND: Priority',
+      modeDndAlarms: 'DND: Alarms only',
+      modeDndNone: 'DND: Total silence',
       dndAction: 'Do Not Disturb',
       ringerAction: 'Ringer',
       dndOff: "Don't change",
@@ -185,8 +201,44 @@
     return day === 0 ? 7 : day;
   }
 
+  function modeToPair(mode) {
+    switch (Number(mode)) {
+      case 1: return { dnd: 0, ringer: 3 }; // sound
+      case 2: return { dnd: 0, ringer: 2 }; // vibrate
+      case 3: return { dnd: 0, ringer: 1 }; // silent
+      case 4: return { dnd: 1, ringer: 0 }; // DND priority
+      case 5: return { dnd: 3, ringer: 0 }; // DND alarms
+      case 6: return { dnd: 2, ringer: 0 }; // DND total silence
+      default: return { dnd: 0, ringer: 0 };
+    }
+  }
+
+  function pairToMode(dnd, ringer) {
+    if (dnd === 1) return 4;
+    if (dnd === 2) return 6;
+    if (dnd === 3) return 5;
+    if (dnd === 0) {
+      if (ringer === 3) return 1;
+      if (ringer === 2) return 2;
+      if (ringer === 1) return 3;
+    }
+    return 0;
+  }
+
+  function modeLabel(mode) {
+    switch (Number(mode)) {
+      case 1: return t('modeSound');
+      case 2: return t('modeVibrate');
+      case 3: return t('modeSilent');
+      case 4: return t('modeDndPriority');
+      case 5: return t('modeDndAlarms');
+      case 6: return t('modeDndNone');
+      default: return t('modeDontChange');
+    }
+  }
+
   function defaultRule() {
-    return { enabled: true, days: [1, 2, 3, 4, 5], start: '23:00', end: '07:00', dnd: 2, ringer: 1 };
+    return { enabled: true, days: [1, 2, 3, 4, 5], start: '23:00', end: '07:00', mode: 6 };
   }
 
   function parseConfig(text) {
@@ -203,21 +255,27 @@
         parsed.enabled = line.slice(8) !== '0';
       } else if (line.indexOf('rule=') === 0) {
         var parts = line.slice(5).split('|');
-        if (parts.length !== 6) return;
+        if (parts.length !== 5 && parts.length !== 6) return;
         var days = parts[1].split(',').map(Number).filter(function (d) { return d >= 1 && d <= 7; });
         days = days.filter(function (d, i) { return days.indexOf(d) === i; }).sort(function (a, b) { return a - b; });
         if (!days.length || !validTime(parts[2]) || !validTime(parts[3])) return;
         if (parts[0] !== '0' && parts[0] !== '1') return;
-        var dnd = Number(parts[4]);
-        var ringer = Number(parts[5]);
-        if ([0, 1, 2, 3].indexOf(dnd) < 0 || [0, 1, 2].indexOf(ringer) < 0) return;
+        var mode;
+        if (parts.length === 5) {
+          mode = Number(parts[4]);
+          if ([0, 1, 2, 3, 4, 5, 6].indexOf(mode) < 0) return;
+        } else {
+          var dnd = Number(parts[4]);
+          var ringer = Number(parts[5]);
+          if ([0, 1, 2, 3].indexOf(dnd) < 0 || [0, 1, 2, 3].indexOf(ringer) < 0) return;
+          mode = pairToMode(dnd, ringer);
+        }
         parsed.rules.push({
           enabled: parts[0] === '1',
           days: days,
           start: parts[2],
           end: parts[3],
-          dnd: dnd,
-          ringer: ringer
+          mode: mode
         });
       }
     });
@@ -230,7 +288,8 @@
     lines.push('lang=' + state.lang);
     lines.push('restore=' + (state.restore ? 1 : 0));
     state.rules.forEach(function (rule) {
-      lines.push('rule=' + [rule.enabled ? 1 : 0, rule.days.join(','), rule.start, rule.end, rule.dnd, rule.ringer].join('|'));
+      var pair = modeToPair(rule.mode);
+      lines.push('rule=' + [rule.enabled ? 1 : 0, rule.days.join(','), rule.start, rule.end, pair.dnd, pair.ringer].join('|'));
     });
     return lines.join('\n') + '\n';
   }
@@ -273,14 +332,9 @@
     }
   }
 
-  function dndOptions(selected) {
-    return [[0, 'dndOff'], [1, 'dndPriority'], [2, 'dndNone'], [3, 'dndAlarms']].map(function (item) {
-      return '<option value="' + item[0] + '"' + (Number(selected) === item[0] ? ' selected' : '') + '>' + esc(t(item[1])) + '</option>';
-    }).join('');
-  }
-
-  function ringerOptions(selected) {
-    return [[0, 'ringerOff'], [1, 'ringerSilent'], [2, 'ringerVibrate']].map(function (item) {
+  function modeOptions(selected) {
+    return [[0, 'modeDontChange'], [1, 'modeSound'], [2, 'modeVibrate'], [3, 'modeSilent'],
+      [4, 'modeDndPriority'], [5, 'modeDndAlarms'], [6, 'modeDndNone']].map(function (item) {
       return '<option value="' + item[0] + '"' + (Number(selected) === item[0] ? ' selected' : '') + '>' + esc(t(item[1])) + '</option>';
     }).join('');
   }
@@ -315,11 +369,9 @@
           '<span class="dash">—</span>' +
           '<label class="field"><span>' + esc(t('to')) + '</span><input type="time" class="end" value="' + esc(rule.end) + '"></label>' +
         '</div>' +
-        '<div class="actions-grid">' +
-          '<label class="field"><span>' + esc(t('dndAction')) + '</span><select class="dnd">' + dndOptions(rule.dnd) + '</select></label>' +
-          '<label class="field"><span>' + esc(t('ringerAction')) + '</span><select class="ringer"' + (rule.dnd !== 0 ? ' disabled' : '') + '>' + ringerOptions(rule.ringer) + '</select></label>' +
-        '</div>' +
-        (rule.dnd !== 0 ? '<p class="hint">' + esc(t('dndOwnsRinger')) + '</p>' : '');
+        '<div class="actions-grid single">' +
+          '<label class="field"><span>' + esc(t('modeLabel')) + '</span><select class="mode">' + modeOptions(rule.mode) + '</select></label>' +
+        '</div>';
       wrap.appendChild(el);
     });
     var empty = document.getElementById('n-emptyState');
@@ -435,7 +487,11 @@
     var next = computeNext();
     if (next) {
       if (nextSwitch) nextSwitch.textContent = fmtNext(next.date);
-      if (nextHint) nextHint.textContent = (next.kind === 'on' ? t('turnOn') : t('turnOff')) + ' · ' + t('ruleN', { n: next.rule + 1 });
+      if (nextHint) {
+        var nextRule = state.rules[next.rule];
+        var modeText = nextRule ? modeLabel(nextRule.mode) : '';
+        nextHint.textContent = (next.kind === 'on' ? t('turnOn') : t('turnOff')) + ' · ' + t('ruleN', { n: next.rule + 1 }) + (modeText ? ' · ' + modeText : '');
+      }
     } else {
       if (nextSwitch) nextSwitch.textContent = '—';
       if (nextHint) nextHint.textContent = t('nextNone');
@@ -611,14 +667,8 @@
         rule.start = event.target.value;
       } else if (event.target.classList.contains('end')) {
         rule.end = event.target.value;
-      } else if (event.target.classList.contains('dnd')) {
-        rule.dnd = Number(event.target.value);
-        markDirty();
-        renderRules();
-        renderStatus();
-        return;
-      } else if (event.target.classList.contains('ringer')) {
-        rule.ringer = Number(event.target.value);
+      } else if (event.target.classList.contains('mode')) {
+        rule.mode = Number(event.target.value);
       } else {
         return;
       }

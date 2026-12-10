@@ -130,6 +130,7 @@ nss_merge_actions() {
   case "$2" in
     1) desired_ringer=1 ;;
     2) [ "$desired_ringer" != 1 ] && desired_ringer=2 ;;
+    3) [ "$desired_ringer" = 0 ] && desired_ringer=3 ;;
   esac
 }
 
@@ -172,7 +173,7 @@ nss_scan() {
         esac
         case "$enabled" in 0|1) ;; *) continue ;; esac
         case "$dnd" in 0|1|2|3) ;; *) continue ;; esac
-        case "$ringer" in 0|1|2) ;; *) continue ;; esac
+        case "$ringer" in 0|1|2|3) ;; *) continue ;; esac
         case "$days" in ''|*[!0-9,]*) continue ;; esac
         nss_parse_time "$start" || continue
         s_min=$parsed_min
@@ -478,12 +479,23 @@ nss_sync_dnd() {
   fi
 }
 
+nss_sync_dnd_off() {
+  cur=$(nss_get_dnd)
+  if [ "$cur" != 0 ]; then
+    if nss_apply_dnd 0; then
+      dnd_touched=1
+      nss_mark_touched dnd_touched
+    fi
+  fi
+}
+
 nss_sync_ringer() {
   desired=$1
   if [ "$desired" != 0 ]; then
     case "$desired" in
       1) target=0 ;;
       2) target=1 ;;
+      3) target=2 ;;
       *) return 0 ;;
     esac
   elif [ "$ringer_touched" = 1 ]; then
@@ -663,17 +675,20 @@ nss_tick() {
       nss_load_state
     fi
     if [ "$desired_dnd" != 0 ]; then
-      # DND and the ringer mode are not independent: changing one resets the
-      # other on many ROMs. Let DND own the ringer while it is active.
+      # DND modes: DND owns the ringer; never set a ringer mode alongside it.
       if [ "$desired_ringer" != 0 ] && [ "$ringer_ignored" = 0 ]; then
         nss_log "DND=$desired_dnd controls the ringer; ringer action ignored"
         ringer_ignored=1
         nss_mark_touched ringer_ignored
       fi
       nss_sync_dnd "$desired_dnd"
+    elif [ "$desired_ringer" != 0 ]; then
+      # Ringer modes (sound/vibrate/silent): DND must be off.
+      nss_sync_dnd_off
+      nss_sync_ringer "$desired_ringer"
     else
       nss_sync_dnd 0
-      nss_sync_ringer "$desired_ringer"
+      nss_sync_ringer 0
     fi
   elif [ "$state_active" = 1 ]; then
     nss_restore_state

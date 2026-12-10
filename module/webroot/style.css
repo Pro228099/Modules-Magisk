@@ -865,6 +865,10 @@ ul.list > .empty {
   margin-top: 12px;
 }
 
+.actions-grid.single {
+  grid-template-columns: 1fr;
+}
+
 .options-card {
   display: grid;
   gap: 6px;

@@ -257,23 +257,23 @@ check 'enabled is_enabled' '1' "$(nss_is_enabled)"
 nss_tick
 check 'enabled tick applies dnd' '2' "$NSS_TEST_DND"
 
-# 16. A ringer-only rule must not touch DND (manual DND changes are respected).
+# 16. A ringer mode (silent) turns DND off and sets the ringer.
 reset_env
 write_config 'rule=1|1|09:00|17:00|0|1'
-NSS_TEST_DND=1
+NSS_TEST_DND=3
 NSS_TEST_RINGER=2
 NSS_TEST_NOW_MIN=600
 nss_tick
-check 'ringer-only keeps dnd' '1' "$NSS_TEST_DND"
-check 'ringer-only sets ringer' '0' "$NSS_TEST_RINGER"
-check 'dnd not touched' '0' "$(sed -n 's/^dnd_touched=//p' "$NSS_STATE")"
-check 'ringer touched' '1' "$(sed -n 's/^ringer_touched=//p' "$NSS_STATE")"
-NSS_TEST_DND=3
+check 'silent mode turns dnd off' '0' "$NSS_TEST_DND"
+check 'silent mode sets ringer' '0' "$NSS_TEST_RINGER"
+check 'silent dnd touched' '1' "$(sed -n 's/^dnd_touched=//p' "$NSS_STATE")"
+check 'silent ringer touched' '1' "$(sed -n 's/^ringer_touched=//p' "$NSS_STATE")"
+NSS_TEST_DND=2
 nss_tick
-check 'manual dnd respected' '3' "$NSS_TEST_DND"
+check 'external dnd turned off again' '0' "$NSS_TEST_DND"
 NSS_TEST_NOW_MIN=1200
 nss_tick
-check 'end keeps manual dnd' '3' "$NSS_TEST_DND"
+check 'end restores dnd' '3' "$NSS_TEST_DND"
 check 'end restores ringer' '2' "$NSS_TEST_RINGER"
 
 # 17. A DND rule re-applies after an external change and restores the saved value.
@@ -318,6 +318,16 @@ NSS_TEST_RINGER=0
 nss_tick
 check 'dnd owns ringer: no re-apply' '0' "$NSS_TEST_RINGER"
 check 'dnd owns ringer: logged once' '1' "$(grep -c 'controls the ringer' "$NSS_LOG")"
+
+# 20. Sound mode: DND off and normal ringer.
+reset_env
+write_config 'rule=1|1|09:00|17:00|0|3'
+NSS_TEST_DND=2
+NSS_TEST_RINGER=0
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'sound mode dnd off' '0' "$NSS_TEST_DND"
+check 'sound mode ringer normal' '2' "$NSS_TEST_RINGER"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
