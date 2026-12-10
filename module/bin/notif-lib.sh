@@ -199,7 +199,7 @@ nss_get_dnd() {
   v=$(settings get global zen_mode 2>/dev/null)
   case "$v" in
     0|1|2|3) printf '%s\n' "$v" ;;
-    *) printf '0\n' ;;
+    *) printf '\n' ;;
   esac
 }
 
@@ -456,7 +456,7 @@ nss_sync_dnd() {
   elif [ "$dnd_touched" = 1 ]; then
     if [ "$restore" = 1 ]; then
       target=$saved_dnd
-      [ -n "$target" ] || target=0
+      [ -n "$target" ] || return 0
     else
       target=0
     fi
@@ -501,7 +501,7 @@ nss_sync_ringer() {
   elif [ "$ringer_touched" = 1 ]; then
     if [ "$restore" = 1 ]; then
       target=$saved_ringer
-      [ -n "$target" ] || target=2
+      [ -n "$target" ] || return 0
     else
       target=2
     fi
@@ -533,8 +533,6 @@ nss_restore_state() {
     if [ "$restore" = 1 ]; then
       if [ -n "$saved_ringer" ]; then
         nss_apply_ringer_raw "$saved_ringer" || failed=1
-      else
-        nss_apply_ringer_raw 2 || failed=1
       fi
     else
       nss_apply_ringer_raw 2 || failed=1
@@ -544,8 +542,6 @@ nss_restore_state() {
     if [ "$restore" = 1 ]; then
       if [ -n "$saved_dnd" ]; then
         nss_apply_dnd "$saved_dnd" || failed=1
-      else
-        nss_apply_dnd 0 || failed=1
       fi
     else
       nss_apply_dnd 0 || failed=1
@@ -565,6 +561,12 @@ nss_pid_is_scheduler() {
   [ -n "$1" ] || return 1
   [ -r "/proc/$1/cmdline" ] || return 1
   grep -aq 'scheduler.sh' "/proc/$1/cmdline" 2>/dev/null
+}
+
+nss_pid_is_supervisor() {
+  [ -n "$1" ] || return 1
+  [ -r "/proc/$1/cmdline" ] || return 1
+  grep -aq 'notif-supervisor.sh' "/proc/$1/cmdline" 2>/dev/null
 }
 
 nss_acquire_lock() {
@@ -621,6 +623,14 @@ nss_config_set() {
 }
 
 nss_stop_daemon() {
+  if [ -f "$NSS_DATA_DIR/supervisor.pid" ]; then
+    _spid=$(cat "$NSS_DATA_DIR/supervisor.pid" 2>/dev/null)
+    case "$_spid" in
+      ''|*[!0-9]*) ;;
+      *) nss_pid_is_supervisor "$_spid" && kill "$_spid" 2>/dev/null ;;
+    esac
+    rm -f "$NSS_DATA_DIR/supervisor.pid"
+  fi
   if [ -f "$NSS_DATA_DIR/daemon.pid" ]; then
     _pid=$(cat "$NSS_DATA_DIR/daemon.pid" 2>/dev/null)
     case "$_pid" in
@@ -636,13 +646,15 @@ nss_start_daemon() {
   nss_stop_daemon
   _moddir=${NSS_MODDIR:-}
   [ -n "$_moddir" ] || return 1
-  [ -f "$_moddir/bin/notif-scheduler.sh" ] || return 1
+  _target=$_moddir/bin/notif-scheduler.sh
+  [ -f "$_moddir/bin/notif-supervisor.sh" ] && _target=$_moddir/bin/notif-supervisor.sh
+  [ -f "$_target" ] || return 1
   if command -v setsid >/dev/null 2>&1; then
-    setsid sh "$_moddir/bin/notif-scheduler.sh" >>"$NSS_LOG" 2>&1 </dev/null &
+    setsid sh "$_target" >>"$NSS_LOG" 2>&1 </dev/null &
   elif command -v nohup >/dev/null 2>&1; then
-    nohup sh "$_moddir/bin/notif-scheduler.sh" >>"$NSS_LOG" 2>&1 </dev/null &
+    nohup sh "$_target" >>"$NSS_LOG" 2>&1 </dev/null &
   else
-    sh "$_moddir/bin/notif-scheduler.sh" >>"$NSS_LOG" 2>&1 </dev/null &
+    sh "$_target" >>"$NSS_LOG" 2>&1 </dev/null &
   fi
 }
 
@@ -741,6 +753,10 @@ nss_status() {
     _old=1
   fi
   printf 'old_module=%s\n' "$_old"
+  _sup=dead
+  _spid=$(cat "$NSS_DATA_DIR/supervisor.pid" 2>/dev/null)
+  nss_pid_is_supervisor "$_spid" && _sup=alive
+  printf 'supervisor=%s\n' "$_sup"
 }
 
 nss_log_tail() {

@@ -130,6 +130,7 @@ sh tests/test_hostsctl.sh     # логика hostsctl на временном д
 sh tests/test_notif.sh        # логика планировщика уведомлений
 sh tests/test_dns.sh          # сценарии Private DNS (sh)
 sh tests/test_bt.sh           # блокировка AVRCP
+sh tests/test_config.sh       # безопасный разбор конфигов
 SHELL_BIN=mksh sh tests/test_dns.sh
 node --check module/webroot/*.js
 node tests/test_ui.js         # чистые функции WebUI

@@ -8,21 +8,19 @@
 
   var SHELL_I18N = {
     ru: {
-      subtitle: 'Три модуля в одном',
+      subtitle: 'Четыре инструмента в одном',
       tabHosts: 'Hosts',
       tabNotif: 'Уведомления',
       tabDns: 'Private DNS',
       tabBt: 'Bluetooth',
-      footer: 'Modules Magisk · v2.0.0 · MIT',
       noBridge: 'Откройте этот экран через KsuWebUI (или менеджер с KernelSU WebUI API) — без root-моста настройки не сохранятся.'
     },
     en: {
-      subtitle: 'Three modules in one',
+      subtitle: 'Four tools in one',
       tabHosts: 'Hosts',
       tabNotif: 'Notifications',
       tabDns: 'Private DNS',
       tabBt: 'Bluetooth',
-      footer: 'Modules Magisk · v2.0.0 · MIT',
       noBridge: 'Open this page in KsuWebUI (or a manager with the KernelSU WebUI API). Without the root bridge settings cannot be saved.'
     }
   };
@@ -286,9 +284,14 @@
     var tabs = Array.prototype.slice.call(document.querySelectorAll('.mm-tab'));
     var sections = Array.prototype.slice.call(document.querySelectorAll('.mm-panel'));
     tabs.forEach(function (tab) {
+      tab.setAttribute('aria-selected', tab.classList.contains('active') ? 'true' : 'false');
       tab.addEventListener('click', function () {
         var name = tab.getAttribute('data-panel');
-        tabs.forEach(function (x) { x.classList.toggle('active', x === tab); });
+        tabs.forEach(function (x) {
+          var on = x === tab;
+          x.classList.toggle('active', on);
+          x.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
         sections.forEach(function (sec) { sec.hidden = sec.id !== 'panel-' + name; });
         panelShow(name);
       });
@@ -342,6 +345,41 @@
     init();
   }
 
+  function parseKV(out) {
+    var result = {};
+    String(out).split(/\r?\n/).forEach(function (line) {
+      var at = line.indexOf('=');
+      if (at > 0) result[line.slice(0, at)] = line.slice(at + 1);
+    });
+    return result;
+  }
+
+  function setDisabled(ids, value) {
+    ids.forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.disabled = value;
+    });
+  }
+
+  function legacyCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) { /* ignore */ }
+    document.body.removeChild(ta);
+    return Promise.resolve();
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function () { return legacyCopy(text); });
+    }
+    return legacyCopy(text);
+  }
+
   window.MM = {
     register: register,
     run: run,
@@ -351,6 +389,9 @@
     shQuote: shQuote,
     toast: toast,
     t: t,
+    parseKV: parseKV,
+    setDisabled: setDisabled,
+    copyText: copyText,
     lang: function () { return lang; },
     setLang: setLang
   };

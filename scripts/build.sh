@@ -19,7 +19,7 @@ mv "$STAGE/module.prop.tmp" "$STAGE/module.prop"
 find "$STAGE" -type d -exec chmod 0755 {} +
 find "$STAGE" -type f -exec chmod 0644 {} +
 chmod 0755 "$STAGE"/*.sh "$STAGE/bin/hostsctl" "$STAGE/bin/dnsctl" \
-  "$STAGE/bin/notif-ctl.sh" "$STAGE/bin/notif-scheduler.sh" "$STAGE/bin/btctl" 2>/dev/null || true
+  "$STAGE/bin/notif-ctl.sh" "$STAGE/bin/notif-scheduler.sh" "$STAGE/bin/notif-supervisor.sh" "$STAGE/bin/btctl" 2>/dev/null || true
 
 mkdir -p "$ROOT/dist"
 OUT="$ROOT/dist/Modules-Magisk-$VERSION.zip"
@@ -36,9 +36,11 @@ import zipfile
 stage, out = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
     for root, dirs, files in os.walk(stage):
-        dirs.sort()
+        dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d != '__pycache__')
         files.sort()
         for name in files:
+            if name.startswith('.') or name in ('Thumbs.db', 'desktop.ini'):
+                continue
             path = os.path.join(root, name)
             arc = os.path.relpath(path, stage)
             info = zipfile.ZipInfo(arc)

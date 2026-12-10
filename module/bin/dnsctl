@@ -36,8 +36,13 @@ cmd_version() {
 
 cmd_status() {
   load_config
+  _fast=${1:-}
   vpn=0
-  if is_vpn_active; then vpn=1; fi
+  if [ "$_fast" = fast ]; then
+    vpn_active fast && vpn=1
+  else
+    is_vpn_active && vpn=1
+  fi
   daemon=dead
   pgrep_watcher && daemon=alive
   flag=0
@@ -137,7 +142,7 @@ cmd_log() {
 }
 
 case "${1:-status}" in
-  status) cmd_status ;;
+  status) cmd_status "${2:-}" ;;
   get) cmd_get ;;
   set) cmd_set "${2:-}" "${3:-}" ;;
   run) cmd_run ;;

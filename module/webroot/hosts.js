@@ -283,7 +283,7 @@
     var del = document.createElement('button');
     del.className = 'item-del';
     del.type = 'button';
-    del.setAttribute('aria-label', 'delete ' + e.host);
+    del.setAttribute('aria-label', t('delete'));
     del.textContent = '\u00d7';
     var armed = false;
     del.onclick = function () {
@@ -413,21 +413,6 @@
     });
   }
 
-  function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      return navigator.clipboard.writeText(text);
-    }
-    var ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand('copy'); } catch (e) { /* ignore */ }
-    document.body.removeChild(ta);
-    return Promise.resolve();
-  }
-
   function bulkAdd(kind) {
     var ta = $(kind === 'block' ? 'h-block-bulk' : 'h-map-bulk');
     var lines = String(ta.value || '').split(/\r?\n/).map(function (l) {
@@ -518,7 +503,7 @@
     });
 
     $('h-copy-raw').addEventListener('click', function () {
-      copyText($('h-file-raw').textContent).then(function () { toast(t('fileCopied')); });
+      MM.copyText($('h-file-raw').textContent).then(function () { toast(t('fileCopied')); });
     });
   }
 

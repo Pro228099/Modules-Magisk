@@ -99,9 +99,31 @@ valid_nonneg_int() {
 }
 
 load_config() {
+    # Parse KEY=value instead of sourcing: a hand-edited config must not be able
+    # to execute shell code as root.
     if [ -f "$CONF_FILE" ]; then
-        # shellcheck disable=SC1090
-        . "$CONF_FILE"
+        while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+            case "$_k" in
+                INTERVAL) INTERVAL=$_v ;;
+                POLL_INTERVAL) POLL_INTERVAL=$_v ;;
+                POLL_INTERVAL_ACTIVE) POLL_INTERVAL_ACTIVE=$_v ;;
+                POLL_FULL_INTERVAL) POLL_FULL_INTERVAL=$_v ;;
+                IFACE_WATCH) IFACE_WATCH=$_v ;;
+                SUPERVISOR_INTERVAL) SUPERVISOR_INTERVAL=$_v ;;
+                CHECK_INTERVAL) CHECK_INTERVAL=$_v ;;
+                SETTLE) SETTLE=$_v ;;
+                EVENT_WAIT) EVENT_WAIT=$_v ;;
+                DUMPSYS_TIMEOUT) DUMPSYS_TIMEOUT=$_v ;;
+                LOG_MAX_BYTES) LOG_MAX_BYTES=$_v ;;
+                DNS_MODE) DNS_MODE=$_v ;;
+                LOG) LOG=$_v ;;
+                DRY_RUN) DRY_RUN=$_v ;;
+                EVENT_MODE) EVENT_MODE=$_v ;;
+                ENABLED) ENABLED=$_v ;;
+                AUTO_START) AUTO_START=$_v ;;
+                RESTORE_ON_EXIT) RESTORE_ON_EXIT=$_v ;;
+            esac
+        done <"$CONF_FILE"
     fi
     valid_pos_int "$INTERVAL" || INTERVAL=5
     valid_pos_int "$POLL_INTERVAL" || POLL_INTERVAL=5

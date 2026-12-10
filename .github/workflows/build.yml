@@ -58,12 +58,16 @@ jobs:
           sh tests/test_hostsctl.sh
           sh tests/test_notif.sh
           sh tests/test_bt.sh
+          sh tests/test_config.sh
           node tests/test_ui.js
 
       - name: DNS test suite
         run: |
-          sh tests/test_dns.sh
-          if command -v mksh >/dev/null 2>&1; then SHELL_BIN=mksh sh tests/test_dns.sh; fi
+          if command -v mksh >/dev/null 2>&1; then
+            SHELL_BIN=mksh sh tests/test_dns.sh
+          else
+            sh tests/test_dns.sh
+          fi
 
       - name: update.json matches module.prop
         run: python3 scripts/check_update.py

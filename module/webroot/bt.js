@@ -6,6 +6,7 @@
       status: 'Статус',
       moduleEnabled: 'Блокировать сигналы Bluetooth',
       moduleEnabledHint: 'Наушники не смогут ставить паузу и переключать треки. Управление с телефона работает.',
+      btCaveat: 'Блокировка глобальная: действует на все Bluetooth-устройства. HID-кнопки не перехватываются. Если не подействовало сразу — перезагрузите устройство.',
       btState: 'Bluetooth',
       avrcpState: 'AVRCP Target',
       applied: 'Применено',
@@ -41,6 +42,7 @@
       status: 'Status',
       moduleEnabled: 'Block Bluetooth signals',
       moduleEnabledHint: 'Headphones cannot pause or skip tracks. Control from the phone keeps working.',
+      btCaveat: 'The block is global: it applies to all Bluetooth devices. HID buttons are not intercepted. If it does not take effect, reboot the device.',
       btState: 'Bluetooth',
       avrcpState: 'AVRCP Target',
       applied: 'Applied',
@@ -105,15 +107,6 @@
     });
   }
 
-  function parseStatus(out) {
-    var status = {};
-    String(out).split(/\r?\n/).forEach(function (line) {
-      var at = line.indexOf('=');
-      if (at > 0) status[line.slice(0, at)] = line.slice(at + 1);
-    });
-    return status;
-  }
-
   function populateForm(status) {
     var enabled = $('b-enabled');
     var autoStart = $('b-auto-start');
@@ -162,10 +155,15 @@
     if (version) version.textContent = t('version') + ' ' + (status.version || '—');
   }
 
+  function isActive() {
+    var panel = document.getElementById('panel-bluetooth');
+    return panel && !panel.hidden;
+  }
+
   function refreshStatus() {
-    if (!state.bridge) return Promise.resolve();
+    if (!state.bridge || document.hidden || !isActive()) return Promise.resolve();
     return MM.run("sh '" + state.modDir + "/bin/btctl' status 2>&1").then(function (out) {
-      state.status = parseStatus(out);
+      state.status = MM.parseKV(out);
       renderStatus();
       if (!state.formLoaded) populateForm(state.status);
     }).catch(function () {
@@ -176,10 +174,7 @@
 
   function setBusy(value) {
     state.busy = value;
-    ['b-enabled', 'b-auto-start', 'b-apply', 'b-restart', 'b-log-refresh'].forEach(function (id) {
-      var el = $(id);
-      if (el) el.disabled = value;
-    });
+    MM.setDisabled(['b-enabled', 'b-auto-start', 'b-apply', 'b-restart', 'b-log-refresh'], value);
   }
 
   function ctl(args) {

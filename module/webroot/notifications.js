@@ -11,7 +11,6 @@
       moduleOffToast: 'Модуль выключен',
       moduleOffStatus: 'Модуль выключен',
       oldModuleWarning: 'Найден старый модуль notifications_scheduler. Удалите его в менеджере, иначе DND может дёргаться.',
-      dndOwnsRinger: 'DND управляет звонком: выбор звонка игнорируется, пока включён DND.',
       logTitle: 'Лог',
       refreshLog: 'Обновить',
       logEmpty: '(лог пуст)',
@@ -41,8 +40,6 @@
       modeDndPriority: 'Не беспокоить: приоритетные',
       modeDndAlarms: 'Не беспокоить: только будильники',
       modeDndNone: 'Не беспокоить: полная тишина',
-      dndAction: 'Не беспокоить',
-      ringerAction: 'Звонок',
       dndOff: 'Не менять',
       dndPriority: 'Приоритетные',
       dndNone: 'Полная тишина',
@@ -83,7 +80,6 @@
       moduleOffToast: 'Module disabled',
       moduleOffStatus: 'Module disabled',
       oldModuleWarning: 'The old notifications_scheduler module is still installed. Remove it in the manager, otherwise DND may flip back and forth.',
-      dndOwnsRinger: 'DND controls the ringer: the ringer choice is ignored while DND is on.',
       logTitle: 'Log',
       refreshLog: 'Refresh',
       logEmpty: '(log is empty)',
@@ -113,8 +109,6 @@
       modeDndPriority: 'DND: Priority',
       modeDndAlarms: 'DND: Alarms only',
       modeDndNone: 'DND: Total silence',
-      dndAction: 'Do Not Disturb',
-      ringerAction: 'Ringer',
       dndOff: "Don't change",
       dndPriority: 'Priority',
       dndNone: 'Total silence',
@@ -545,16 +539,16 @@
     });
   }
 
+  function isActive() {
+    var panel = document.getElementById('panel-notifications');
+    return panel && !panel.hidden;
+  }
+
   function refreshStatus() {
-    if (!state.bridge || state.refreshing || document.hidden) return Promise.resolve();
+    if (!state.bridge || state.refreshing || document.hidden || !isActive()) return Promise.resolve();
     state.refreshing = true;
     return MM.run("sh '" + state.modDir + "/bin/notif-ctl.sh' status 2>&1").then(function (out) {
-      var status = {};
-      out.split(/\r?\n/).forEach(function (line) {
-        var at = line.indexOf('=');
-        if (at > 0) status[line.slice(0, at)] = line.slice(at + 1);
-      });
-      state.status = status;
+      state.status = MM.parseKV(out);
       state.statusError = false;
     }).catch(function () {
       state.status = null;

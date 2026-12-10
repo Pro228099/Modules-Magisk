@@ -11,6 +11,11 @@ MODDIR=$(cd "$MODDIR" 2>/dev/null && pwd)
 DATA_DIR=/data/adb/modules_magisk
 mkdir -p "$DATA_DIR/notifications" "$DATA_DIR/dns" 2>/dev/null
 
+# --- Bluetooth: применить настройку сразу, не дожидаясь DNS-ожидания ---
+if [ -f "$MODDIR/bin/btctl" ]; then
+  sh "$MODDIR/bin/btctl" apply --no-restart >/dev/null 2>&1
+fi
+
 # --- Уведомления: планировщик тихого режима ---
 if [ -f "$MODDIR/bin/notif-lib.sh" ]; then
   (
@@ -53,9 +58,4 @@ if [ -f "$MODDIR/bin/dns-common.sh" ]; then
       log_msg "service.sh: AUTO_START=false, private DNS watcher not started"
     fi
   )
-fi
-
-# --- Bluetooth: применить настройку (best effort, без перезапуска BT) ---
-if [ -f "$MODDIR/bin/btctl" ]; then
-  sh "$MODDIR/bin/btctl" apply --no-restart >/dev/null 2>&1
 fi

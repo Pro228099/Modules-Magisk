@@ -143,6 +143,10 @@ hasnt "$(cat "$file")" "drop.example.com" "remove-domain drops target host"
 ctl remove-domain keep.example.com >/dev/null
 if ctl remove-domain "not a domain" >/dev/null 2>&1; then bad "remove-domain invalid accepted"; else ok; fi
 has "$(ctl list-all)" "$(printf '127.0.0.1\tlocalhost')" "list-all shows base entry"
+printf '10.0.0.9   spaced.example.com\n' >> "$file"
+ctl remove-domain other.example.com >/dev/null
+has "$(cat "$file")" '10.0.0.9   spaced.example.com' "remove-domain preserves unrelated whitespace"
+ctl remove-domain spaced.example.com >/dev/null
 
 # --- raw / path ---
 has "$(ctl raw)" "127.0.0.1 localhost" "raw output"

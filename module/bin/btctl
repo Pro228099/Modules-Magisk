@@ -41,7 +41,15 @@ bt_log() {
 bt_load() {
   ENABLED=false
   AUTO_START=true
-  [ -f "$CONF" ] && . "$CONF"
+  if [ -f "$CONF" ]; then
+    # Parse KEY=value instead of sourcing: a hand-edited config must not run code.
+    while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+      case "$_k" in
+        ENABLED) case "$_v" in true|false) ENABLED=$_v ;; esac ;;
+        AUTO_START) case "$_v" in true|false) AUTO_START=$_v ;; esac ;;
+      esac
+    done <"$CONF"
+  fi
   case "$ENABLED" in true|false) ;; *) ENABLED=false ;; esac
   case "$AUTO_START" in true|false) ;; *) AUTO_START=true ;; esac
 }
@@ -156,18 +164,27 @@ cmd_status() {
 }
 
 cmd_enable() {
+  _cur=$(bt_getprop "$PROP_AVRCP")
+  _new=$(bt_getprop "$PROP_NEWAVRCP")
   bt_save_key ENABLED true
   bt_load
   bt_apply_props true 1
-  bt_restart_bt
+  # If the props were already false, Bluetooth already started with them.
+  if [ "$_cur" != false ] || [ "$_new" != false ]; then
+    bt_restart_bt
+  fi
   printf 'ok\n'
 }
 
 cmd_disable() {
+  _cur=$(bt_getprop "$PROP_AVRCP")
+  _new=$(bt_getprop "$PROP_NEWAVRCP")
   bt_save_key ENABLED false
   bt_load
   bt_apply_props false 1
-  bt_restart_bt
+  if [ "$_cur" = false ] || [ "$_new" = false ]; then
+    bt_restart_bt
+  fi
   printf 'ok\n'
 }
 

@@ -141,8 +141,8 @@ ensure_target() {
       printf 'name=Systemless Hosts\n'
       printf 'version=1.0\n'
       printf 'versionCode=1\n'
-      printf 'author=Magisk\n'
-      printf 'description=Magisk app built-in systemless hosts module\n'
+      printf 'author=Modules Magisk\n'
+      printf 'description=Systemless hosts (managed by Modules Magisk)\n'
     } > "$d/module.prop"
   fi
   f=$d/system/etc/hosts
@@ -690,6 +690,12 @@ cmd_remove_domain() {
     NF == 0 { print; next }
     NF < 2 { print; next }
     {
+      found = 0
+      for (i = 2; i <= NF; i++) {
+        if (tolower($i) == h) { found = 1; break }
+      }
+      # Leave unrelated lines byte-for-byte untouched (including whitespace).
+      if (!found) { print; next }
       out = $1
       kept = 0
       for (i = 2; i <= NF; i++) {

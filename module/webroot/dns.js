@@ -136,15 +136,6 @@
     });
   }
 
-  function parseStatus(out) {
-    var status = {};
-    String(out).split(/\r?\n/).forEach(function (line) {
-      var at = line.indexOf('=');
-      if (at > 0) status[line.slice(0, at)] = line.slice(at + 1);
-    });
-    return status;
-  }
-
   function populateForm(status) {
     var autoStart = $('d-auto-start');
     var eventMode = $('d-event-mode');
@@ -207,10 +198,15 @@
     if (versionEl) versionEl.textContent = t('version') + ' ' + (status.version || '—');
   }
 
+  function isActive() {
+    var panel = document.getElementById('panel-dns');
+    return panel && !panel.hidden;
+  }
+
   function refreshStatus() {
-    if (!state.bridge) return Promise.resolve();
-    return MM.run("sh '" + state.modDir + "/bin/dnsctl' status 2>&1").then(function (out) {
-      state.status = parseStatus(out);
+    if (!state.bridge || document.hidden || !isActive()) return Promise.resolve();
+    return MM.run("sh '" + state.modDir + "/bin/dnsctl' status fast 2>&1").then(function (out) {
+      state.status = MM.parseKV(out);
       renderStatus();
       if (!state.formLoaded) populateForm(state.status);
     }).catch(function () {
@@ -223,10 +219,7 @@
 
   function setBusy(value) {
     state.busy = value;
-    ['d-save', 'd-run', 'd-restart', 'd-log-refresh'].forEach(function (id) {
-      var el = $(id);
-      if (el) el.disabled = value;
-    });
+    MM.setDisabled(['d-save', 'd-run', 'd-restart', 'd-log-refresh'], value);
   }
 
   function ctl(args) {

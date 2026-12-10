@@ -127,5 +127,20 @@ else
   fail=$((fail + 1)); printf 'FAIL log missing disable event\n'
 fi
 
+# Config is parsed, not executed.
+printf 'ENABLED=true\nAUTO_START=false\nEVIL=$(touch "%s/pwned")\n' "$TMP" >"$BT_CONF"
+check 'bt config enabled' true "$(get enabled)"
+check 'bt config auto_start' false "$(get auto_start)"
+if [ -f "$TMP/pwned" ]; then
+  fail=$((fail + 1)); printf 'FAIL bt config executed shell code\n'
+else
+  pass=$((pass + 1)); printf 'PASS bt config not executed\n'
+fi
+
+# Already applied: enable must not restart Bluetooth.
+: >"$SVCLOG"
+BT_SKIP_RESTART=0 sh "$CTL" enable >/dev/null 2>&1
+check 'no restart when already applied' '' "$(cat "$SVCLOG")"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
