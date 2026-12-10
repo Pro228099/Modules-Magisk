@@ -11,6 +11,7 @@
       moduleOffToast: 'Модуль выключен',
       moduleOffStatus: 'Модуль выключен',
       oldModuleWarning: 'Найден старый модуль notifications_scheduler. Удалите его в менеджере, иначе DND может дёргаться.',
+      dndOwnsRinger: 'DND управляет звонком: выбор звонка игнорируется, пока включён DND.',
       logTitle: 'Лог',
       refreshLog: 'Обновить',
       logEmpty: '(лог пуст)',
@@ -74,6 +75,7 @@
       moduleOffToast: 'Module disabled',
       moduleOffStatus: 'Module disabled',
       oldModuleWarning: 'The old notifications_scheduler module is still installed. Remove it in the manager, otherwise DND may flip back and forth.',
+      dndOwnsRinger: 'DND controls the ringer: the ringer choice is ignored while DND is on.',
       logTitle: 'Log',
       refreshLog: 'Refresh',
       logEmpty: '(log is empty)',
@@ -315,8 +317,9 @@
         '</div>' +
         '<div class="actions-grid">' +
           '<label class="field"><span>' + esc(t('dndAction')) + '</span><select class="dnd">' + dndOptions(rule.dnd) + '</select></label>' +
-          '<label class="field"><span>' + esc(t('ringerAction')) + '</span><select class="ringer">' + ringerOptions(rule.ringer) + '</select></label>' +
-        '</div>';
+          '<label class="field"><span>' + esc(t('ringerAction')) + '</span><select class="ringer"' + (rule.dnd !== 0 ? ' disabled' : '') + '>' + ringerOptions(rule.ringer) + '</select></label>' +
+        '</div>' +
+        (rule.dnd !== 0 ? '<p class="hint">' + esc(t('dndOwnsRinger')) + '</p>' : '');
       wrap.appendChild(el);
     });
     var empty = document.getElementById('n-emptyState');
@@ -610,6 +613,10 @@
         rule.end = event.target.value;
       } else if (event.target.classList.contains('dnd')) {
         rule.dnd = Number(event.target.value);
+        markDirty();
+        renderRules();
+        renderStatus();
+        return;
       } else if (event.target.classList.contains('ringer')) {
         rule.ringer = Number(event.target.value);
       } else {

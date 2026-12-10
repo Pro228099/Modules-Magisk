@@ -403,6 +403,7 @@ nss_save_state() {
     printf 'saved_ringer=%s\n' "$cur_ringer"
     printf 'dnd_touched=0\n'
     printf 'ringer_touched=0\n'
+    printf 'ringer_ignored=0\n'
   } >"$NSS_STATE.tmp"
   chmod 600 "$NSS_STATE.tmp" 2>/dev/null
   mv "$NSS_STATE.tmp" "$NSS_STATE" 2>/dev/null
@@ -415,6 +416,7 @@ nss_load_state() {
   saved_ringer=""
   dnd_touched=0
   ringer_touched=0
+  ringer_ignored=0
   [ -f "$NSS_STATE" ] || return 0
   while IFS='=' read -r k v; do
     case "$k" in
@@ -423,6 +425,7 @@ nss_load_state() {
       saved_ringer) saved_ringer=$v ;;
       dnd_touched) dnd_touched=$v ;;
       ringer_touched) ringer_touched=$v ;;
+      ringer_ignored) ringer_ignored=$v ;;
     esac
   done <"$NSS_STATE"
   case "$state_active" in 0|1) ;; *) state_active=0 ;; esac
@@ -430,6 +433,7 @@ nss_load_state() {
   case "$saved_ringer" in 0|1|2|'') ;; *) saved_ringer="" ;; esac
   case "$dnd_touched" in 0|1) ;; *) dnd_touched=0 ;; esac
   case "$ringer_touched" in 0|1) ;; *) ringer_touched=0 ;; esac
+  case "$ringer_ignored" in 0|1) ;; *) ringer_ignored=0 ;; esac
 }
 
 nss_mark_touched() {
@@ -511,17 +515,8 @@ nss_sync_ringer() {
 nss_restore_state() {
   [ "$state_active" = 1 ] || return 0
   failed=0
-  if [ "$dnd_touched" = 1 ]; then
-    if [ "$restore" = 1 ]; then
-      if [ -n "$saved_dnd" ]; then
-        nss_apply_dnd "$saved_dnd" || failed=1
-      else
-        nss_apply_dnd 0 || failed=1
-      fi
-    else
-      nss_apply_dnd 0 || failed=1
-    fi
-  fi
+  # Restore the ringer before DND: DND is the authoritative final state and
+  # may itself set the ringer mode.
   if [ "$ringer_touched" = 1 ]; then
     if [ "$restore" = 1 ]; then
       if [ -n "$saved_ringer" ]; then
@@ -531,6 +526,17 @@ nss_restore_state() {
       fi
     else
       nss_apply_ringer_raw 2 || failed=1
+    fi
+  fi
+  if [ "$dnd_touched" = 1 ]; then
+    if [ "$restore" = 1 ]; then
+      if [ -n "$saved_dnd" ]; then
+        nss_apply_dnd "$saved_dnd" || failed=1
+      else
+        nss_apply_dnd 0 || failed=1
+      fi
+    else
+      nss_apply_dnd 0 || failed=1
     fi
   fi
   if [ "$failed" = 1 ]; then
@@ -656,8 +662,19 @@ nss_tick() {
       nss_save_state
       nss_load_state
     fi
-    nss_sync_dnd "$desired_dnd"
-    nss_sync_ringer "$desired_ringer"
+    if [ "$desired_dnd" != 0 ]; then
+      # DND and the ringer mode are not independent: changing one resets the
+      # other on many ROMs. Let DND own the ringer while it is active.
+      if [ "$desired_ringer" != 0 ] && [ "$ringer_ignored" = 0 ]; then
+        nss_log "DND=$desired_dnd controls the ringer; ringer action ignored"
+        ringer_ignored=1
+        nss_mark_touched ringer_ignored
+      fi
+      nss_sync_dnd "$desired_dnd"
+    else
+      nss_sync_dnd 0
+      nss_sync_ringer "$desired_ringer"
+    fi
   elif [ "$state_active" = 1 ]; then
     nss_restore_state
   fi
