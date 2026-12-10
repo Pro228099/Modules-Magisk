@@ -1,3 +1,7 @@
+## v2.0.9 (2026-12-10)
+
+- fix(notifications): keep a separate baseline across state loss
+
 ## v2.0.8 (2026-12-10)
 
 - chore: harden and optimize all subsystems
