@@ -1,3 +1,7 @@
+## v2.0.7 (2026-12-10)
+
+- feat(notifications): one Android mode per rule instead of DND+ringer
+
 ## v2.0.6 (2026-12-10)
 
 - fix(notifications): let DND own the ringer to stop the feedback loop
