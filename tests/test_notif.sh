@@ -249,5 +249,51 @@ check 'enabled is_enabled' '1' "$(nss_is_enabled)"
 nss_tick
 check 'enabled tick applies dnd' '2' "$NSS_TEST_DND"
 
+# 16. A ringer-only rule must not touch DND (manual DND changes are respected).
+reset_env
+write_config 'rule=1|1|09:00|17:00|0|1'
+NSS_TEST_DND=1
+NSS_TEST_RINGER=2
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'ringer-only keeps dnd' '1' "$NSS_TEST_DND"
+check 'ringer-only sets ringer' '0' "$NSS_TEST_RINGER"
+check 'dnd not touched' '0' "$(sed -n 's/^dnd_touched=//p' "$NSS_STATE")"
+check 'ringer touched' '1' "$(sed -n 's/^ringer_touched=//p' "$NSS_STATE")"
+NSS_TEST_DND=3
+nss_tick
+check 'manual dnd respected' '3' "$NSS_TEST_DND"
+NSS_TEST_NOW_MIN=1200
+nss_tick
+check 'end keeps manual dnd' '3' "$NSS_TEST_DND"
+check 'end restores ringer' '2' "$NSS_TEST_RINGER"
+
+# 17. A DND rule re-applies after an external change and restores the saved value.
+reset_env
+write_config 'rule=1|1|09:00|17:00|2|0'
+NSS_TEST_DND=1
+NSS_TEST_RINGER=2
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'dnd rule applies' '2' "$NSS_TEST_DND"
+check 'dnd touched' '1' "$(sed -n 's/^dnd_touched=//p' "$NSS_STATE")"
+check 'ringer untouched' '0' "$(sed -n 's/^ringer_touched=//p' "$NSS_STATE")"
+NSS_TEST_DND=0
+nss_tick
+check 'external dnd re-applied' '2' "$NSS_TEST_DND"
+check 'external change logged' '1' "$(grep -c 'changed externally' "$NSS_LOG")"
+NSS_TEST_NOW_MIN=1200
+nss_tick
+check 'dnd restored' '1' "$NSS_TEST_DND"
+check 'ringer untouched at end' '2' "$NSS_TEST_RINGER"
+
+# 18. Old separate module detection for the UI warning.
+mkdir -p "$TMP/oldmod"
+out=$(NSS_OLD_MODULE_DIR="$TMP/oldmod" sh "$ROOT/module/bin/notif-ctl.sh" status 2>/dev/null)
+check 'old module detected' '1' "$(printf '%s\n' "$out" | sed -n 's/^old_module=//p')"
+touch "$TMP/oldmod/disable"
+out=$(NSS_OLD_MODULE_DIR="$TMP/oldmod" sh "$ROOT/module/bin/notif-ctl.sh" status 2>/dev/null)
+check 'disabled old module ignored' '0' "$(printf '%s\n' "$out" | sed -n 's/^old_module=//p')"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -27,11 +27,14 @@ case "${1:-tick}" in
   set-enabled)
     nss_set_enabled "${2:-1}"
     ;;
+  log)
+    nss_log_tail "${2:-200}"
+    ;;
   version)
     nss_version
     ;;
   *)
-    printf 'usage: ctl.sh tick|status|restore|enable|disable|version\n' >&2
+    printf 'usage: ctl.sh tick|status|restore|enable|disable|log|version\n' >&2
     exit 2
     ;;
 esac

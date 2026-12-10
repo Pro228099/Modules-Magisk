@@ -401,6 +401,8 @@ nss_save_state() {
     printf 'active=1\n'
     printf 'saved_dnd=%s\n' "$cur_dnd"
     printf 'saved_ringer=%s\n' "$cur_ringer"
+    printf 'dnd_touched=0\n'
+    printf 'ringer_touched=0\n'
   } >"$NSS_STATE.tmp"
   chmod 600 "$NSS_STATE.tmp" 2>/dev/null
   mv "$NSS_STATE.tmp" "$NSS_STATE" 2>/dev/null
@@ -411,32 +413,65 @@ nss_load_state() {
   state_active=0
   saved_dnd=""
   saved_ringer=""
+  dnd_touched=0
+  ringer_touched=0
   [ -f "$NSS_STATE" ] || return 0
   while IFS='=' read -r k v; do
     case "$k" in
       active) state_active=$v ;;
       saved_dnd) saved_dnd=$v ;;
       saved_ringer) saved_ringer=$v ;;
+      dnd_touched) dnd_touched=$v ;;
+      ringer_touched) ringer_touched=$v ;;
     esac
   done <"$NSS_STATE"
   case "$state_active" in 0|1) ;; *) state_active=0 ;; esac
   case "$saved_dnd" in 0|1|2|3|'') ;; *) saved_dnd="" ;; esac
   case "$saved_ringer" in 0|1|2|'') ;; *) saved_ringer="" ;; esac
+  case "$dnd_touched" in 0|1) ;; *) dnd_touched=0 ;; esac
+  case "$ringer_touched" in 0|1) ;; *) ringer_touched=0 ;; esac
+}
+
+nss_mark_touched() {
+  _k=$1
+  [ -f "$NSS_STATE" ] || return 0
+  grep -q "^$_k=1$" "$NSS_STATE" 2>/dev/null && return 0
+  if grep -q "^$_k=" "$NSS_STATE" 2>/dev/null; then
+    sed -i "s/^$_k=.*/$_k=1/" "$NSS_STATE"
+  else
+    printf '%s=1\n' "$_k" >>"$NSS_STATE"
+  fi
+  return 0
 }
 
 nss_sync_dnd() {
   desired=$1
   if [ "$desired" != 0 ]; then
     target=$desired
-  elif [ "$restore" = 1 ]; then
-    target=$saved_dnd
-    [ -n "$target" ] || target=0
+  elif [ "$dnd_touched" = 1 ]; then
+    if [ "$restore" = 1 ]; then
+      target=$saved_dnd
+      [ -n "$target" ] || target=0
+    else
+      target=0
+    fi
   else
-    target=0
+    # This rule set does not manage DND; leave it alone.
+    return 0
   fi
   [ -n "$target" ] || return 0
   cur=$(nss_get_dnd)
-  [ "$cur" = "$target" ] || nss_apply_dnd "$target"
+  if [ "$cur" != "$target" ]; then
+    if [ "$desired" != 0 ] && [ "$dnd_touched" = 1 ]; then
+      nss_log "DND changed externally (cur=${cur:-?} target=$target); re-applying"
+    fi
+    if nss_apply_dnd "$target"; then
+      if [ "$desired" != 0 ]; then
+        dnd_touched=1
+        nss_mark_touched dnd_touched
+      fi
+    fi
+  fi
 }
 
 nss_sync_ringer() {
@@ -447,34 +482,56 @@ nss_sync_ringer() {
       2) target=1 ;;
       *) return 0 ;;
     esac
-  elif [ "$restore" = 1 ]; then
-    target=$saved_ringer
-    [ -n "$target" ] || target=2
+  elif [ "$ringer_touched" = 1 ]; then
+    if [ "$restore" = 1 ]; then
+      target=$saved_ringer
+      [ -n "$target" ] || target=2
+    else
+      target=2
+    fi
   else
-    target=2
+    # This rule set does not manage the ringer; leave it alone.
+    return 0
   fi
   [ -n "$target" ] || return 0
   cur=$(nss_get_ringer)
-  [ "$cur" = "$target" ] || nss_apply_ringer_raw "$target"
+  if [ "$cur" != "$target" ]; then
+    if [ "$desired" != 0 ] && [ "$ringer_touched" = 1 ]; then
+      nss_log "ringer changed externally (cur=${cur:-?} target=$target); re-applying"
+    fi
+    if nss_apply_ringer_raw "$target"; then
+      if [ "$desired" != 0 ]; then
+        ringer_touched=1
+        nss_mark_touched ringer_touched
+      fi
+    fi
+  fi
 }
 
 nss_restore_state() {
   [ "$state_active" = 1 ] || return 0
   failed=0
-  if [ "$restore" = 1 ]; then
-    if [ -n "$saved_dnd" ]; then
-      nss_apply_dnd "$saved_dnd" || failed=1
+  if [ "$dnd_touched" = 1 ]; then
+    if [ "$restore" = 1 ]; then
+      if [ -n "$saved_dnd" ]; then
+        nss_apply_dnd "$saved_dnd" || failed=1
+      else
+        nss_apply_dnd 0 || failed=1
+      fi
     else
       nss_apply_dnd 0 || failed=1
     fi
-    if [ -n "$saved_ringer" ]; then
-      nss_apply_ringer_raw "$saved_ringer" || failed=1
+  fi
+  if [ "$ringer_touched" = 1 ]; then
+    if [ "$restore" = 1 ]; then
+      if [ -n "$saved_ringer" ]; then
+        nss_apply_ringer_raw "$saved_ringer" || failed=1
+      else
+        nss_apply_ringer_raw 2 || failed=1
+      fi
     else
       nss_apply_ringer_raw 2 || failed=1
     fi
-  else
-    nss_apply_dnd 0 || failed=1
-    nss_apply_ringer_raw 2 || failed=1
   fi
   if [ "$failed" = 1 ]; then
     nss_log 'restore failed; will retry'
@@ -482,7 +539,7 @@ nss_restore_state() {
   fi
   rm -f "$NSS_STATE"
   state_active=0
-  nss_log "restored (restore=$restore saved_dnd=${saved_dnd:-?} saved_ringer=${saved_ringer:-?})"
+  nss_log "restored (restore=$restore touched dnd=$dnd_touched ringer=$ringer_touched saved_dnd=${saved_dnd:-?} saved_ringer=${saved_ringer:-?})"
   return 0
 }
 
@@ -644,4 +701,19 @@ nss_status() {
   printf 'saved_ringer=%s\n' "$saved_ringer"
   printf 'desired_dnd=%s\n' "$desired_dnd"
   printf 'desired_ringer=%s\n' "$desired_ringer"
+  printf 'dnd_touched=%s\n' "$dnd_touched"
+  printf 'ringer_touched=%s\n' "$ringer_touched"
+  _old=0
+  _old_dir=${NSS_OLD_MODULE_DIR:-/data/adb/modules/notifications_scheduler}
+  if [ -d "$_old_dir" ] && [ ! -f "$_old_dir/remove" ] && [ ! -f "$_old_dir/disable" ]; then
+    _old=1
+  fi
+  printf 'old_module=%s\n' "$_old"
+}
+
+nss_log_tail() {
+  _n=${1:-200}
+  case "$_n" in ''|*[!0-9]*) _n=200 ;; esac
+  [ -f "$NSS_LOG" ] && tail -n "$_n" "$NSS_LOG"
+  return 0
 }

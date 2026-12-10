@@ -10,6 +10,10 @@
       moduleOn: 'Модуль включён',
       moduleOffToast: 'Модуль выключен',
       moduleOffStatus: 'Модуль выключен',
+      oldModuleWarning: 'Найден старый модуль notifications_scheduler. Удалите его в менеджере, иначе DND может дёргаться.',
+      logTitle: 'Лог',
+      refreshLog: 'Обновить',
+      logEmpty: '(лог пуст)',
       status: 'Статус',
       active: 'Активно',
       inactive: 'Не активно',
@@ -69,6 +73,10 @@
       moduleOn: 'Module enabled',
       moduleOffToast: 'Module disabled',
       moduleOffStatus: 'Module disabled',
+      oldModuleWarning: 'The old notifications_scheduler module is still installed. Remove it in the manager, otherwise DND may flip back and forth.',
+      logTitle: 'Log',
+      refreshLog: 'Refresh',
+      logEmpty: '(log is empty)',
       status: 'Status',
       active: 'Active',
       inactive: 'Inactive',
@@ -409,6 +417,13 @@
       if (versionLine) versionLine.textContent = t('version') + ' ' + (status.version || '—');
     }
 
+    var oldWarn = document.getElementById('n-old-warning');
+    if (oldWarn) {
+      var oldModule = !!status && status.old_module === '1';
+      oldWarn.hidden = !oldModule;
+      oldWarn.textContent = oldModule ? t('oldModuleWarning') : '';
+    }
+
     if (!state.enabled) {
       if (statusValue) statusValue.textContent = t('moduleOffStatus');
       if (pill) { pill.textContent = t('inactive'); pill.className = 'pill off'; }
@@ -537,7 +552,19 @@
     }).then(function () { setBusy(false); });
   }
 
+  function loadLog() {
+    if (!state.bridge) return;
+    MM.run("sh '" + state.modDir + "/bin/notif-ctl.sh' log 200 2>&1").then(function (out) {
+      var el = document.getElementById('n-log');
+      if (el) el.textContent = out && out.trim() ? out : t('logEmpty');
+    }).catch(function (err) {
+      var el = document.getElementById('n-log');
+      if (el) el.textContent = err.message || String(err);
+    });
+  }
+
   function bindEvents() {
+    document.getElementById('n-log-refresh').addEventListener('click', loadLog);
     document.getElementById('n-enabled').addEventListener('change', function (event) {
       applyEnabled(event.target.checked);
     });

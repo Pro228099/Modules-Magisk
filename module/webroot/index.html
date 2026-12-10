@@ -122,6 +122,8 @@
 
     <!-- ===================== NOTIFICATIONS ===================== -->
     <section id="panel-notifications" class="mm-panel" hidden role="tabpanel">
+      <div id="n-old-warning" class="mm-warn" hidden></div>
+
       <section class="card options-card">
         <label class="switch-row">
           <span class="switch-text">
@@ -169,6 +171,14 @@
           <span class="switch" aria-hidden="true"></span>
         </label>
       </section>
+
+      <details class="bulk">
+        <summary data-i18n-n="logTitle">Лог</summary>
+        <div class="bulk-actions">
+          <button class="btn small" id="n-log-refresh" type="button" data-i18n-n="refreshLog">Обновить</button>
+        </div>
+        <pre class="raw" id="n-log">—</pre>
+      </details>
 
       <footer class="savebar">
         <span id="n-dirty" class="dirty" data-i18n-n="unsaved" hidden>Есть несохранённые изменения</span>
