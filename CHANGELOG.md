@@ -1,3 +1,7 @@
+## v2.0.6 (2026-12-10)
+
+- fix(notifications): let DND own the ringer to stop the feedback loop
+
 ## v2.0.5 (2026-12-10)
 
 - fix(notifications): stop DND flapping and add diagnostics
