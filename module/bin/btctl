@@ -1,0 +1,250 @@
+#!/system/bin/sh
+# btctl — блокировка медиа-управления Bluetooth (AVRCP Target).
+# Отключает право Bluetooth-устройств (наушников, гарнитур) управлять медиа:
+# пауза/плей, next/prev. Управление с телефона продолжает работать.
+set -u
+
+SELF_DIR=$(dirname "$0")
+SELF_DIR=$(cd "$SELF_DIR" 2>/dev/null && pwd)
+MODDIR=$(cd "$SELF_DIR/.." 2>/dev/null && pwd)
+export MODDIR
+
+DATA_DIR=${BT_DATA_DIR:-/data/adb/modules_magisk/bluetooth}
+CONF=${BT_CONF:-$DATA_DIR/bt.conf}
+LOG=${BT_LOG:-$DATA_DIR/bt.log}
+PROP_AVRCP=bluetooth.profile.avrcp.target.enabled
+PROP_NEWAVRCP=persist.bluetooth.enablenewavrcp
+
+SVC=${BT_SVC_BIN:-svc}
+CMD=${BT_CMD_BIN:-cmd}
+GETPROP=${BT_GETPROP_BIN:-getprop}
+SETTINGS=${BT_SETTINGS_BIN:-settings}
+SETPROP=${BT_SETPROP_BIN:-setprop}
+
+bt_init_dirs() {
+  mkdir -p "$DATA_DIR" 2>/dev/null
+  chmod 700 "$DATA_DIR" 2>/dev/null
+  return 0
+}
+
+bt_log() {
+  [ -n "$LOG" ] || return 0
+  printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG" 2>/dev/null
+  _sz=$(wc -c <"$LOG" 2>/dev/null | tr -d ' ')
+  case "$_sz" in ''|*[!0-9]*) _sz=0 ;; esac
+  if [ "$_sz" -gt 65536 ]; then
+    tail -c 32768 "$LOG" >"$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG" 2>/dev/null
+  fi
+  return 0
+}
+
+bt_load() {
+  ENABLED=false
+  AUTO_START=true
+  [ -f "$CONF" ] && . "$CONF"
+  case "$ENABLED" in true|false) ;; *) ENABLED=false ;; esac
+  case "$AUTO_START" in true|false) ;; *) AUTO_START=true ;; esac
+}
+
+bt_save_key() {
+  _key=$1
+  _val=$2
+  bt_init_dirs
+  if [ ! -f "$CONF" ]; then
+    printf '# Modules Magisk bluetooth\nENABLED=false\nAUTO_START=true\n' >"$CONF"
+  fi
+  if grep -q "^$_key=" "$CONF" 2>/dev/null; then
+    sed -i "s/^$_key=.*/$_key=$_val/" "$CONF"
+  else
+    printf '%s=%s\n' "$_key" "$_val" >>"$CONF"
+  fi
+  chmod 600 "$CONF" 2>/dev/null
+}
+
+bt_find_resetprop() {
+  if [ -n "${BT_RESETPROP_BIN:-}" ] && [ -x "${BT_RESETPROP_BIN}" ]; then
+    printf '%s\n' "$BT_RESETPROP_BIN"
+    return 0
+  fi
+  _rp=$(command -v resetprop 2>/dev/null)
+  if [ -n "$_rp" ]; then
+    printf '%s\n' "$_rp"
+    return 0
+  fi
+  for _p in /data/adb/magisk/resetprop /data/adb/ksu/bin/resetprop /data/adb/ap/bin/resetprop; do
+    if [ -x "$_p" ]; then
+      printf '%s\n' "$_p"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# bt_setprop KEY VALUE [allow_setprop]
+# resetprop -n is safe in post-fs-data; setprop there deadlocks boot, so the
+# boot path passes allow_setprop=0.
+bt_setprop() {
+  _k=$1
+  _v=$2
+  _allow=${3:-1}
+  _rp=$(bt_find_resetprop 2>/dev/null) || _rp=""
+  if [ -n "$_rp" ]; then
+    "$_rp" -n "$_k" "$_v" >/dev/null 2>&1 && return 0
+  fi
+  if [ "$_allow" = 1 ]; then
+    "$SETPROP" "$_k" "$_v" >/dev/null 2>&1 && return 0
+  fi
+  return 1
+}
+
+bt_getprop() {
+  "$GETPROP" "$1" 2>/dev/null | tr -d '\r'
+}
+
+bt_bt_state() {
+  _v=$("$SETTINGS" get global bluetooth_on 2>/dev/null | tr -d '\r')
+  case "$_v" in
+    1) printf 'on\n' ;;
+    0) printf 'off\n' ;;
+    *) printf 'unknown\n' ;;
+  esac
+}
+
+bt_restart_bt() {
+  [ "${BT_SKIP_RESTART:-0}" = 1 ] && return 0
+  "$SVC" bluetooth disable >/dev/null 2>&1 || "$CMD" bluetooth_manager disable >/dev/null 2>&1 || true
+  sleep "${BT_RESTART_DELAY:-2}"
+  "$SVC" bluetooth enable >/dev/null 2>&1 || "$CMD" bluetooth_manager enable >/dev/null 2>&1 || true
+  sleep 1
+  bt_log "Bluetooth restarted"
+}
+
+bt_apply_props() {
+  _enabled=$1
+  _allow=${2:-1}
+  if [ "$_enabled" = true ]; then
+    bt_setprop "$PROP_AVRCP" false "$_allow"
+    bt_setprop "$PROP_NEWAVRCP" false "$_allow"
+    bt_log "AVRCP target disabled (headset media control blocked)"
+  else
+    bt_setprop "$PROP_AVRCP" true "$_allow"
+    bt_setprop "$PROP_NEWAVRCP" true "$_allow"
+    bt_log "AVRCP target enabled (headset media control allowed)"
+  fi
+}
+
+cmd_status() {
+  bt_load
+  _cur=$(bt_getprop "$PROP_AVRCP")
+  _new=$(bt_getprop "$PROP_NEWAVRCP")
+  _rp=$(bt_find_resetprop 2>/dev/null) || _rp=""
+  _applied=0
+  if [ "$ENABLED" = true ]; then
+    [ "$_cur" = false ] && [ "$_new" = false ] && _applied=1
+  else
+    [ "$_cur" != false ] && [ "$_new" != false ] && _applied=1
+  fi
+  printf 'enabled=%s\n' "$ENABLED"
+  printf 'auto_start=%s\n' "$AUTO_START"
+  printf 'prop=%s\n' "$PROP_AVRCP"
+  printf 'prop_value=%s\n' "$_cur"
+  printf 'new_prop_value=%s\n' "$_new"
+  printf 'applied=%s\n' "$_applied"
+  printf 'resetprop=%s\n' "${_rp:-none}"
+  printf 'bt_state=%s\n' "$(bt_bt_state)"
+  printf 'version=%s\n' "$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1)"
+}
+
+cmd_enable() {
+  bt_save_key ENABLED true
+  bt_load
+  bt_apply_props true 1
+  bt_restart_bt
+  printf 'ok\n'
+}
+
+cmd_disable() {
+  bt_save_key ENABLED false
+  bt_load
+  bt_apply_props false 1
+  bt_restart_bt
+  printf 'ok\n'
+}
+
+cmd_apply() {
+  _mode=${1:-}
+  _allow=1
+  [ "$_mode" = "--no-restart" ] && _allow=0
+  bt_load
+  if [ "$ENABLED" = true ]; then
+    bt_apply_props true "$_allow"
+  elif [ "$_mode" != "--no-restart" ]; then
+    # Runtime disable restores AVRCP; at boot with the feature off we leave
+    # whatever the ROM configured untouched.
+    bt_apply_props false "$_allow"
+  fi
+  [ "$_mode" = "--no-restart" ] || bt_restart_bt
+  printf 'ok\n'
+}
+
+cmd_restart() {
+  bt_restart_bt
+  printf 'ok\n'
+}
+
+cmd_restore() {
+  bt_apply_props false 1
+  printf 'ok\n'
+}
+
+cmd_set() {
+  _key=${1:-}
+  _val=${2:-}
+  case "$_key" in
+    ENABLED|AUTO_START)
+      case "$_val" in true|false) ;; *) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;; esac
+      ;;
+    *)
+      printf 'unknown key: %s\n' "$_key" >&2
+      exit 2
+      ;;
+  esac
+  bt_save_key "$_key" "$_val"
+  printf 'ok\n'
+}
+
+cmd_log() {
+  _n=${1:-200}
+  case "$_n" in ''|*[!0-9]*) _n=200 ;; esac
+  [ -f "$LOG" ] && tail -n "$_n" "$LOG"
+  return 0
+}
+
+usage() {
+  cat <<'EOF'
+btctl — блокировка медиа-управления Bluetooth (AVRCP Target)
+
+  status              состояние (key=value)
+  enable              включить блокировку и перезапустить Bluetooth
+  disable             выключить блокировку и перезапустить Bluetooth
+  apply [--no-restart] применить конфиг (--no-restart для загрузки)
+  restart             перезапустить Bluetooth
+  set KEY VALUE       ENABLED/AUTO_START = true|false
+  log [N]             последние N строк лога
+  restore             вернуть медиа-управление (для удаления)
+EOF
+}
+
+case "${1:-status}" in
+  status) cmd_status ;;
+  enable) cmd_enable ;;
+  disable) cmd_disable ;;
+  apply) cmd_apply "${2:-}" ;;
+  restart) cmd_restart ;;
+  set) cmd_set "${2:-}" "${3:-}" ;;
+  log) cmd_log "${2:-200}" ;;
+  restore) cmd_restore ;;
+  version) sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1 ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

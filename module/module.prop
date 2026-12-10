@@ -4,6 +4,6 @@ version=v2.0.3
 versionCode=20003
 minApi=28
 author=Pro228099
-description=Три модуля в одном с WebUI для KsuWebUI: Hosts (блокировка доменов и перенаправление на IP), Уведомления (тихий режим и «Не беспокоить» по расписанию), Private DNS (авто-отключение при VPN). / Three modules in one: hosts editor, silent-mode scheduler and private DNS auto toggle, all in one KsuWebUI.
+description=Четыре инструмента в одном с WebUI для KsuWebUI: Hosts (блокировка доменов и перенаправление), Уведомления (тихий режим и DND по расписанию), Private DNS (авто-отключение при VPN), Bluetooth (блокировка медиа-сигналов наушников). / Four tools in one: hosts editor, silent-mode scheduler, private DNS toggle and Bluetooth media-control blocker.
 updateJson=https://raw.githubusercontent.com/Pro228099/Modules-Magisk/main/update.json
 support=https://github.com/Pro228099/Modules-Magisk/issues

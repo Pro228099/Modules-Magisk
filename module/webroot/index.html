@@ -28,6 +28,7 @@
     <button class="mm-tab active" data-panel="hosts" type="button" role="tab" data-i18n="tabHosts">Hosts</button>
     <button class="mm-tab" data-panel="notifications" type="button" role="tab" data-i18n="tabNotif">Уведомления</button>
     <button class="mm-tab" data-panel="dns" type="button" role="tab" data-i18n="tabDns">Private DNS</button>
+    <button class="mm-tab" data-panel="bluetooth" type="button" role="tab" data-i18n="tabBt">Bluetooth</button>
   </nav>
 
   <div id="mm-bridge-warning" class="mm-warn" hidden></div>
@@ -263,6 +264,61 @@
         <pre class="raw" id="d-log-view">—</pre>
       </details>
     </section>
+
+    <!-- ===================== BLUETOOTH ===================== -->
+    <section id="panel-bluetooth" class="mm-panel" hidden role="tabpanel">
+      <section class="card options-card">
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong data-i18n-b="moduleEnabled">Блокировать сигналы Bluetooth</strong>
+            <small data-i18n-b="moduleEnabledHint">Наушники не смогут ставить паузу и переключать треки. Управление с телефона работает.</small>
+          </span>
+          <input type="checkbox" id="b-enabled">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+      </section>
+
+      <section class="card status-card">
+        <div class="status-head">
+          <div>
+            <p class="label" data-i18n-b="status">Статус</p>
+            <p class="status-value" id="b-state">—</p>
+          </div>
+          <span class="pill" id="b-pill">—</span>
+        </div>
+        <div class="status-grid">
+          <div><span data-i18n-b="btState">Bluetooth</span><strong id="b-bt">—</strong></div>
+          <div><span data-i18n-b="avrcpState">AVRCP Target</span><strong id="b-avrcp">—</strong></div>
+          <div><span data-i18n-b="applied">Применено</span><strong id="b-applied">—</strong></div>
+        </div>
+        <p class="hint" id="b-hint"></p>
+        <p class="version" id="b-version">—</p>
+      </section>
+
+      <section class="card options-card">
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong data-i18n-b="autoStart">Применять при загрузке</strong>
+            <small data-i18n-b="autoStartHint">Включать блокировку до запуска Bluetooth после перезагрузки.</small>
+          </span>
+          <input type="checkbox" id="b-auto-start">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+      </section>
+
+      <div class="actions-row">
+        <button class="btn primary" id="b-apply" type="button" data-i18n-b="applyNow">Применить сейчас</button>
+        <button class="btn" id="b-restart" type="button" data-i18n-b="restartBt">Перезапустить Bluetooth</button>
+      </div>
+
+      <details class="bulk">
+        <summary data-i18n-b="logTitle">Лог</summary>
+        <div class="bulk-actions">
+          <button class="btn small" id="b-log-refresh" type="button" data-i18n-b="refreshLog">Обновить</button>
+        </div>
+        <pre class="raw" id="b-log">—</pre>
+      </details>
+    </section>
   </main>
 
   <footer class="mm-foot">
@@ -275,5 +331,6 @@
 <script src="hosts.js" defer></script>
 <script src="notifications.js" defer></script>
 <script src="dns.js" defer></script>
+<script src="bt.js" defer></script>
 </body>
 </html>

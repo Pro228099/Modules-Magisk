@@ -12,6 +12,7 @@
       tabHosts: 'Hosts',
       tabNotif: 'Уведомления',
       tabDns: 'Private DNS',
+      tabBt: 'Bluetooth',
       footer: 'Modules Magisk · v2.0.0 · MIT',
       noBridge: 'Откройте этот экран через KsuWebUI (или менеджер с KernelSU WebUI API) — без root-моста настройки не сохранятся.'
     },
@@ -20,6 +21,7 @@
       tabHosts: 'Hosts',
       tabNotif: 'Notifications',
       tabDns: 'Private DNS',
+      tabBt: 'Bluetooth',
       footer: 'Modules Magisk · v2.0.0 · MIT',
       noBridge: 'Open this page in KsuWebUI (or a manager with the KernelSU WebUI API). Without the root bridge settings cannot be saved.'
     }

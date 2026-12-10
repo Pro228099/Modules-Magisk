@@ -57,6 +57,7 @@ jobs:
         run: |
           sh tests/test_hostsctl.sh
           sh tests/test_notif.sh
+          sh tests/test_bt.sh
           node tests/test_ui.js
 
       - name: DNS test suite

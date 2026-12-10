@@ -20,9 +20,10 @@ if command -v set_perm >/dev/null 2>&1; then
     [ -f "$MODPATH/$f" ] && set_perm "$MODPATH/$f" 0 0 0755
   done
   set_perm "$MODPATH/dns.conf" 0 0 0644
+  set_perm "$MODPATH/bt.conf" 0 0 0644
 fi
 
-mkdir -p "$DATA_DIR" "$DATA_DIR/hosts" "$DATA_DIR/notifications" "$DATA_DIR/dns" 2>/dev/null
+mkdir -p "$DATA_DIR" "$DATA_DIR/hosts" "$DATA_DIR/notifications" "$DATA_DIR/dns" "$DATA_DIR/bluetooth" 2>/dev/null
 chmod 700 "$DATA_DIR" 2>/dev/null
 
 if [ ! -f "$DATA_DIR/dns/dns.conf" ]; then
@@ -31,6 +32,14 @@ if [ ! -f "$DATA_DIR/dns/dns.conf" ]; then
   ui_print "- Private DNS config: $DATA_DIR/dns/dns.conf"
 else
   ui_print "- Сохранён прежний конфиг Private DNS"
+fi
+
+if [ ! -f "$DATA_DIR/bluetooth/bt.conf" ]; then
+  cp "$MODPATH/bt.conf" "$DATA_DIR/bluetooth/bt.conf" 2>/dev/null
+  chmod 600 "$DATA_DIR/bluetooth/bt.conf" 2>/dev/null
+  ui_print "- Bluetooth config: $DATA_DIR/bluetooth/bt.conf"
+else
+  ui_print "- Сохранён прежний конфиг Bluetooth"
 fi
 
 if sh "$MODPATH/bin/hostsctl" ensure >/dev/null 2>&1; then

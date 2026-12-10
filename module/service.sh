@@ -54,3 +54,8 @@ if [ -f "$MODDIR/bin/dns-common.sh" ]; then
     fi
   )
 fi
+
+# --- Bluetooth: применить настройку (best effort, без перезапуска BT) ---
+if [ -f "$MODDIR/bin/btctl" ]; then
+  sh "$MODDIR/bin/btctl" apply --no-restart >/dev/null 2>&1
+fi

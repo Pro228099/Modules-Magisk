@@ -37,4 +37,9 @@ if [ -f "$MODDIR/bin/notif-lib.sh" ]; then
   nss_restore_all
 fi
 
+# Bluetooth: вернуть медиа-управление перед удалением.
+if [ -f "$MODDIR/bin/btctl" ]; then
+  sh "$MODDIR/bin/btctl" restore >/dev/null 2>&1
+fi
+
 rm -rf "$DATA_DIR"

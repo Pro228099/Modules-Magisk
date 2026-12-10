@@ -1,13 +1,13 @@
 # Modules Magisk
 
-Три моих Magisk-модуля в одном: **Hosts**, **Уведомления** и **Private DNS**.
+Четыре инструмента в одном: **Hosts**, **Уведомления**, **Private DNS** и **Bluetooth**.
 Один устанавливаемый модуль, один общий WebUI для **KsuWebUI** на русском и
 английском, одно автообновление через Magisk.
 
 Подходит для **Magisk**, **KernelSU** и **APatch**. Минимальная версия Android —
 9 (API 28), потому что это максимум из требований трёх прежних модулей.
 
-## Три вкладки
+## Четыре вкладки
 
 ### 1. Hosts — редактор systemless hosts
 
@@ -58,6 +58,26 @@
   DNS при удалении», выбор режима при VPN, кнопки «Проверить сейчас» и
   «Перезапустить демон», просмотр лога.
 
+### 4. Bluetooth — блокировка медиа-сигналов наушников
+
+Отключает **AVRCP Target**: Bluetooth-устройства (наушники, гарнитуры, авто)
+больше не могут управлять воспроизведением — ставить паузу, включать,
+переключать треки. Управление с телефона работает как обычно.
+
+- Работает через системные свойства
+  `bluetooth.profile.avrcp.target.enabled=false` и
+  `persist.bluetooth.enablenewavrcp=false` (через `resetprop`).
+- **Главный выключатель** — включает/выключает блокировку; при переключении
+  Bluetooth перезапускается, чтобы применить свойство.
+- **«Применять при загрузке»** — свойство выставляется в `post-fs-data` до
+  старта Bluetooth, поэтому после перезагрузки ничего делать не нужно.
+- В WebUI: статус (Bluetooth вкл/выкл, AVRCP заблокирован/разрешён, применено
+  ли), кнопки «Применить сейчас» и «Перезапустить Bluetooth», лог.
+
+Важно: AVRCP Target отключается **для всех** Bluetooth-устройств, а не только
+для одних наушников — это ограничение самого Android-свойства. Если наушники
+шлют кнопки не по AVRCP, а как HID-клавиатуру, это свойство их не остановит.
+
 ## Установка
 
 1. Скачайте `Modules-Magisk-*.zip` из [релизов](https://github.com/Pro228099/Modules-Magisk/releases).
@@ -66,7 +86,7 @@
    `Private_DNS_Auto_toggle-magisk`, если они установлены: иначе будут работать
    два демона сразу. Установщик выведет предупреждение, если найдёт их.
 4. Перезагрузите устройство.
-5. Откройте модуль в **KsuWebUI** — там три вкладки. Внизу показывается
+5. Откройте модуль в **KsuWebUI** — там четыре вкладки. Внизу показывается
    фактическая версия установленного модуля (читается из `module.prop`).
 
 ## Обновление
@@ -88,6 +108,7 @@ CI на каждый пуш в `main` поднимает patch-версию, с�
 | hosts (кэш/временные файлы) | `/data/adb/modules_magisk/hosts/` |
 | уведомления (config, state, log, lock) | `/data/adb/modules_magisk/notifications/` |
 | Private DNS (config, log, state, pid) | `/data/adb/modules_magisk/dns/` |
+| Bluetooth (config, log) | `/data/adb/modules_magisk/bluetooth/` |
 
 Сам systemless hosts, как и раньше, живёт в отдельном модуле
 `/data/adb/modules/hosts/system/etc/hosts` (его создаёт `hostsctl`).
@@ -97,7 +118,8 @@ CI на каждый пуш в `main` поднимает patch-версию, с�
 ```sh
 sh tests/test_hostsctl.sh     # логика hostsctl на временном дереве
 sh tests/test_notif.sh        # логика планировщика уведомлений
-sh tests/test_dns.sh          # 30 сценариев Private DNS (sh)
+sh tests/test_dns.sh          # сценарии Private DNS (sh)
+sh tests/test_bt.sh           # блокировка AVRCP
 SHELL_BIN=mksh sh tests/test_dns.sh
 node --check module/webroot/*.js
 node tests/test_ui.js         # чистые функции WebUI
@@ -115,19 +137,21 @@ module/
   module.prop          метаданные модуля
   customize.sh         установщик: права, каталоги, systemless hosts
   post-fs-data.sh      восстановление systemless hosts
-  service.sh           запуск планировщика уведомлений и DNS-демона
+  service.sh           запуск планировщика, DNS-демона, применение BT
   action.sh            статус + разовое применение
-  uninstall.sh         остановка демонов, возврат DNS/DND, очистка данных
+  uninstall.sh         остановка демонов, возврат DNS/DND/AVRCP, очистка
   bin/hostsctl         логика Hosts (POSIX sh)
   bin/notif-lib.sh     библиотека планировщика уведомлений
   bin/notif-ctl.sh     CLI уведомлений (tick/status/restore/version)
   bin/notif-scheduler.sh  минутный цикл планировщика
   bin/dns-common.sh    логика Private DNS (watcher/supervisor)
   bin/dnsctl           CLI Private DNS для WebUI
+  bin/btctl            CLI блокировки Bluetooth (AVRCP)
   dns.conf             шаблон конфига Private DNS
+  bt.conf              шаблон конфига Bluetooth
   webroot/             единый WebUI: index.html, style.css,
                        app.js (мост/вкладки/i18n), hosts.js,
-                       notifications.js, dns.js
+                       notifications.js, dns.js, bt.js
 tests/                 shell- и JS-тесты
 scripts/build.sh       сборка zip
 update.json            апдейтер Magisk
@@ -142,6 +166,9 @@ update.json            апдейтер Magisk
   пробует несколько способов и пишет ошибку в лог.
 - Private DNS и встроенное расписание DND Android могут переопределять друг
   друга — не включайте оба одновременно.
+- Bluetooth-блокировка отключает AVRCP Target глобально (для всех
+  BT-устройств) и не перехватывает HID-кнопки, если наушники шлют их как
+  клавиатуру.
 
 ## Лицензия
 
@@ -149,10 +176,12 @@ MIT — см. [LICENSE](LICENSE).
 
 ---
 
-**English.** One Magisk module that bundles three tools with a single KsuWebUI
+**English.** One Magisk module that bundles four tools with a single KsuWebUI
 (RU/EN): a systemless **hosts** editor (block/redirect domains), a silent-mode /
-Do Not Disturb **scheduler** by weekday and time, and a **Private DNS** auto
-toggle that turns Private DNS off while a VPN is active and restores it after.
+Do Not Disturb **scheduler** by weekday and time, a **Private DNS** auto toggle
+that turns Private DNS off while a VPN is active and restores it after, and a
+**Bluetooth** media-control blocker (disables AVRCP Target so headphones cannot
+pause or skip tracks).
 Works on Magisk, KernelSU and APatch; Android 9+ (API 28). Auto-updates through
 `updateJson`. Data lives under `/data/adb/modules_magisk/`. Remove the old
 separate modules before installing this one.

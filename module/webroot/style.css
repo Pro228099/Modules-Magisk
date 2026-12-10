@@ -170,7 +170,7 @@ button {
   top: calc(6px + env(safe-area-inset-top));
   z-index: 5;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   padding: 5px;
   border: 1px solid var(--line);
@@ -941,6 +941,12 @@ ul.list > .empty {
 
 .mm-toast.err {
   background: var(--danger);
+}
+
+@media (max-width: 520px) {
+  .mm-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 440px) {
