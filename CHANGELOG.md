@@ -1,3 +1,7 @@
+## v2.0.8 (2026-12-10)
+
+- chore: harden and optimize all subsystems
+
 ## v2.0.7 (2026-12-10)
 
 - feat(notifications): one Android mode per rule instead of DND+ringer

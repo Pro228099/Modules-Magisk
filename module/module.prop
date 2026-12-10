@@ -1,7 +1,7 @@
 id=modules_magisk
 name=Modules Magisk
-version=v2.0.7
-versionCode=20007
+version=v2.0.8
+versionCode=20008
 minApi=28
 author=Pro228099
 description=Четыре инструмента в одном с WebUI для KsuWebUI: Hosts (блокировка доменов и перенаправление), Уведомления (тихий режим и DND по расписанию), Private DNS (авто-отключение при VPN), Bluetooth (блокировка медиа-сигналов наушников). / Four tools in one: hosts editor, silent-mode scheduler, private DNS toggle and Bluetooth media-control blocker.
