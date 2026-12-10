@@ -1,3 +1,7 @@
+## v2.0.5 (2026-12-10)
+
+- fix(notifications): stop DND flapping and add diagnostics
+
 ## v2.0.4 (2026-12-10)
 
 - feat: Bluetooth tab to block AVRCP media control
