@@ -1,3 +1,7 @@
+## v2.0.4 (2026-12-10)
+
+- feat: Bluetooth tab to block AVRCP media control
+
 ## v2.0.3 (2026-12-09)
 
 - feat(hosts): remove a domain from the hosts file
