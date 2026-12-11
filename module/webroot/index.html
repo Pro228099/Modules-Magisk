@@ -27,7 +27,7 @@
   <nav class="mm-tabs" role="tablist">
     <button class="mm-tab active" data-panel="hosts" type="button" role="tab" data-i18n="tabHosts">Hosts</button>
     <button class="mm-tab" data-panel="notifications" type="button" role="tab" data-i18n="tabNotif">Уведомления</button>
-    <button class="mm-tab" data-panel="dns" type="button" role="tab" data-i18n="tabDns">Private DNS</button>
+    <button class="mm-tab" data-panel="tasks" type="button" role="tab" data-i18n="tabTasks">Задачи</button>
     <button class="mm-tab" data-panel="bluetooth" type="button" role="tab" data-i18n="tabBt">Bluetooth</button>
   </nav>
 
@@ -187,92 +187,64 @@
     </section>
 
     <!-- ===================== PRIVATE DNS ===================== -->
-    <section id="panel-dns" class="mm-panel" hidden role="tabpanel">
-      <section class="card options-card">
-        <label class="switch-row">
-          <span class="switch-text">
-            <strong data-i18n-d="moduleEnabled">Модуль включён</strong>
-            <small data-i18n-d="moduleEnabledHint">Выключите, чтобы демон не трогал Private DNS.</small>
-          </span>
-          <input type="checkbox" id="d-enabled">
-          <span class="switch" aria-hidden="true"></span>
-        </label>
-      </section>
-
-      <section class="card status-card">
-        <div class="status-head">
-          <div>
-            <p class="label" data-i18n-d="status">Статус</p>
-            <p class="status-value" id="d-vpn">—</p>
+    <!-- ===================== TASKS ===================== -->
+    <section id="panel-tasks" class="mm-panel" hidden role="tabpanel">
+      <div id="t-main">
+        <section class="card status-card">
+          <div class="status-head">
+            <div>
+              <p class="label" data-i18n-t="summary">Память приложений</p>
+              <p class="status-value" id="t-summary">—</p>
+            </div>
+            <button class="btn small" id="t-refresh" type="button" data-i18n-t="refresh">Обновить</button>
           </div>
-          <span class="pill" id="d-pill">—</span>
-        </div>
-        <div class="status-grid">
-          <div><span data-i18n-d="dnsMode">Private DNS</span><strong id="d-mode">—</strong></div>
-          <div><span data-i18n-d="daemon">Демон</span><strong id="d-daemon">—</strong></div>
-          <div><span data-i18n-d="held">Удерживается</span><strong id="d-held">—</strong></div>
-        </div>
-        <p class="hint" id="d-reason"></p>
-        <p class="version" id="d-versionLine">—</p>
-      </section>
+          <p class="hint" data-i18n-t="refreshHint">Список обновляется только по кнопке — без фонового опроса.</p>
+          <p class="version" id="t-updated">—</p>
+        </section>
 
-      <section class="card options-card">
-        <h2 data-i18n-d="settings">Настройки</h2>
-        <label class="switch-row">
-          <span class="switch-text">
-            <strong data-i18n-d="autoStart">Запускать при загрузке</strong>
-            <small data-i18n-d="autoStartHint">Поднимать демон автоматически после перезагрузки.</small>
-          </span>
-          <input type="checkbox" id="d-auto-start">
-          <span class="switch" aria-hidden="true"></span>
-        </label>
-        <label class="switch-row">
-          <span class="switch-text">
-            <strong data-i18n-d="eventMode">Реагировать на события VPN</strong>
-            <small data-i18n-d="eventModeHint">Следить за системным логом вместо опроса.</small>
-          </span>
-          <input type="checkbox" id="d-event-mode">
-          <span class="switch" aria-hidden="true"></span>
-        </label>
-        <label class="switch-row">
-          <span class="switch-text">
-            <strong data-i18n-d="logTitle">Писать лог</strong>
-            <small data-i18n-d="logHint">Файл dns.log в каталоге данных модуля.</small>
-          </span>
-          <input type="checkbox" id="d-log">
-          <span class="switch" aria-hidden="true"></span>
-        </label>
-        <label class="switch-row">
-          <span class="switch-text">
-            <strong data-i18n-d="restoreOnExit">Возвращать DNS при удалении</strong>
-            <small data-i18n-d="restoreOnExitHint">Восстановить настройку, если модуль её выключил.</small>
-          </span>
-          <input type="checkbox" id="d-restore-on-exit">
-          <span class="switch" aria-hidden="true"></span>
-        </label>
-        <label class="field">
-          <span data-i18n-d="vpnMode">Режим Private DNS при активном VPN</span>
-          <select id="d-mode-select">
-            <option value="off">off</option>
-            <option value="opportunistic">opportunistic</option>
-            <option value="hostname">hostname</option>
-          </select>
-        </label>
-      </section>
+        <section class="card options-card">
+          <div class="t-toolbar">
+            <input id="t-search" type="search" class="t-search" data-ph-t="searchPlaceholder" autocomplete="off">
+            <select id="t-sort" class="t-sort">
+              <option value="mem" data-i18n-t="sortMem">По памяти</option>
+              <option value="name" data-i18n-t="sortName">По имени</option>
+            </select>
+          </div>
+          <div class="t-filters" role="group">
+            <button class="chip" data-filter="all" type="button" data-i18n-t="filterAll">Все</button>
+            <button class="chip" data-filter="user" type="button" data-i18n-t="filterUser">Пользовательские</button>
+            <button class="chip" data-filter="system" type="button" data-i18n-t="filterSystem">Системные</button>
+            <button class="chip" data-filter="background" type="button" data-i18n-t="filterBackground">Фоновые</button>
+            <button class="chip active" data-filter="userbg" type="button" data-i18n-t="filterUserBg">Пользовательские в фоне</button>
+          </div>
+        </section>
 
-      <div class="actions-row">
-        <button class="btn primary" id="d-save" type="button" data-i18n-d="save">Сохранить</button>
-        <button class="btn" id="d-run" type="button" data-i18n-d="runNow">Проверить сейчас</button>
-        <button class="btn" id="d-restart" type="button" data-i18n-d="restart">Перезапустить демон</button>
+        <div id="t-empty" class="card" hidden></div>
+        <ul id="t-list" class="t-list"></ul>
       </div>
 
-      <details class="bulk">
-        <summary data-i18n-d="logTitle2">Лог</summary>
-        <div class="bulk-actions">
-          <button class="btn small" id="d-log-refresh" type="button" data-i18n-d="refreshLog">Обновить</button>
+      <section id="t-details" class="t-details" hidden>
+        <div class="t-details-head">
+          <button class="btn small" id="t-back" type="button" data-i18n-t="back">Назад</button>
+          <div class="t-details-title">
+            <strong id="t-app-name">—</strong>
+            <code id="t-app-pkg">—</code>
+          </div>
         </div>
-        <pre class="raw" id="d-log-view">—</pre>
-      </details>
+        <div class="t-details-stats">
+          <div><span data-i18n-t="pss">PSS</span><strong id="t-app-pss">—</strong></div>
+          <div><span data-i18n-t="processes">Процессы</span><strong id="t-app-procs">—</strong></div>
+          <div><span data-i18n-t="state">Статус</span><strong id="t-app-state">—</strong></div>
+        </div>
+        <div class="t-actions">
+          <button class="btn" id="t-open" type="button" data-i18n-t="open">Открыть</button>
+          <button class="btn" id="t-appinfo" type="button" data-i18n-t="appInfo">Настройки приложения</button>
+          <button class="btn danger" id="t-force" type="button" data-i18n-t="forceStop">Остановить</button>
+          <button class="btn" id="t-copy" type="button" data-i18n-t="copyPkg">Копировать пакет</button>
+        </div>
+        <p class="hint" id="t-protected-hint" hidden data-i18n-t="protectedHint">Критический системный пакет: действия заблокированы.</p>
+        <ul id="t-procs" class="t-procs"></ul>
+      </section>
     </section>
 
     <!-- ===================== BLUETOOTH ===================== -->
@@ -341,7 +313,7 @@
 <script src="app.js" defer></script>
 <script src="hosts.js" defer></script>
 <script src="notifications.js" defer></script>
-<script src="dns.js" defer></script>
+<script src="tasks.js" defer></script>
 <script src="bt.js" defer></script>
 </body>
 </html>

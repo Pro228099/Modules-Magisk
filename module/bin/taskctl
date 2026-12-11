@@ -1,0 +1,297 @@
+#!/system/bin/sh
+# Task manager: list apps by PSS, show their processes and allow safe actions.
+set -u
+
+SELF_DIR=$(dirname "$0")
+SELF_DIR=$(cd "$SELF_DIR" 2>/dev/null && pwd)
+MODDIR=$(cd "$SELF_DIR/.." 2>/dev/null && pwd)
+[ -n "$MODDIR" ] || MODDIR=/data/adb/modules/modules_magisk
+
+PROC_DIR=${TASK_PROC_DIR:-/proc}
+UPTIME_FILE=${TASK_UPTIME_FILE:-/proc/uptime}
+MEMINFO_BIN=${TASK_MEMINFO_BIN:-dumpsys}
+PS_BIN=${TASK_PS_BIN:-ps}
+AM_BIN=${TASK_AM_BIN:-am}
+MONKEY_BIN=${TASK_MONKEY_BIN:-monkey}
+KILL_BIN=${TASK_KILL_BIN:-kill}
+HZ=${TASK_HZ:-100}
+PROTECTED=${TASK_PROTECTED:-"android com.android.systemui com.android.phone com.android.bluetooth com.android.providers.settings com.android.server.telecom com.android.shell"}
+
+tmp=$(mktemp -d "${TMPDIR:-/data/local/tmp}/taskctl.XXXXXX" 2>/dev/null) || tmp=/data/local/tmp/taskctl.$$
+mkdir -p "$tmp" 2>/dev/null
+trap 'rm -rf "$tmp"' EXIT
+
+die() { printf '%s\n' "$*" >&2; exit 2; }
+
+is_protected() {
+  case " $PROTECTED " in
+    *" $1 "*) return 0 ;;
+  esac
+  return 1
+}
+
+pkg_of() {
+  case "$1" in
+    *:*) printf '%s\n' "${1%%:*}" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+uid_of() {
+  awk '/^Uid:/{print $2; exit}' "$PROC_DIR/$1/status" 2>/dev/null
+}
+
+adj_of() {
+  cat "$PROC_DIR/$1/oom_score_adj" 2>/dev/null
+}
+
+rss_of() {
+  _pages=$(awk '{print $2}' "$PROC_DIR/$1/statm" 2>/dev/null)
+  _page=$(getconf PAGESIZE 2>/dev/null)
+  case "$_page" in ''|*[!0-9]*) _page=4096 ;; esac
+  case "$_pages" in ''|*[!0-9]*) printf '\n'; return 0 ;; esac
+  printf '%s\n' $((_pages * _page / 1024))
+}
+
+uptime_of() {
+  _boot=$(cut -d' ' -f1 "$UPTIME_FILE" 2>/dev/null | cut -d. -f1)
+  _start=$(awk '{ line=$0; sub(/^[0-9]+ \([^)]*\) /, "", line); split(line, a, " "); print a[20] }' "$PROC_DIR/$1/stat" 2>/dev/null)
+  case "$_boot" in ''|*[!0-9]*) printf '\n'; return 0 ;; esac
+  case "$_start" in ''|*[!0-9]*) printf '\n'; return 0 ;; esac
+  _up=$((_boot - _start / HZ))
+  [ "$_up" -lt 0 ] && _up=0
+  printf '%s\n' "$_up"
+}
+
+state_of() {
+  _type=$1
+  _adj=$2
+  case "$_type" in
+    activities) printf 'foreground\n'; return 0 ;;
+    service) printf 'service\n'; return 0 ;;
+    system|persistent) printf 'system\n'; return 0 ;;
+  esac
+  case "$_adj" in
+    ''|*[!0-9-]*) printf 'unknown\n'; return 0 ;;
+  esac
+  if [ "$_adj" -le -700 ]; then
+    printf 'foreground\n'
+  elif [ "$_adj" -lt 0 ]; then
+    printf 'service\n'
+  elif [ "$_adj" -ge 900 ]; then
+    printf 'cached\n'
+  else
+    printf 'background\n'
+  fi
+}
+
+extract_meminfo() {
+  "$MEMINFO_BIN" meminfo 2>/dev/null | awk '
+    /^Total PSS by process:/ { inproc=1; next }
+    inproc && /^Total PSS by / { inproc=0 }
+    inproc && /^[[:space:]]*[0-9,]+K: / {
+      line=$0
+      sub(/^[[:space:]]+/, "", line)
+      colon=index(line, ":")
+      pss=substr(line, 1, colon-1)
+      gsub(/,/, "", pss)
+      sub(/K$/, "", pss)
+      rest=substr(line, colon+1)
+      sub(/^[[:space:]]+/, "", rest)
+      pid=""; type=""
+      if (match(rest, /\(pid [0-9]+/)) pid=substr(rest, RSTART+5, RLENGTH-5)
+      if (match(rest, /\/ [A-Za-z0-9_.-]+\)/)) type=substr(rest, RSTART+2, RLENGTH-3)
+      name=rest
+      sub(/ \(pid .*/, "", name)
+      print pss "|" name "|" pid "|" type
+    }
+  '
+}
+
+extract_ps() {
+  "$PS_BIN" -A -o PID,NAME,RSS 2>/dev/null | awk '
+    NR==1 { next }
+    $1 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ { print $3 "|" $2 "|" $1 "|" }
+  '
+}
+
+extract_ps_default() {
+  # Very old toybox builds may not support -o; use the default table.
+  "$PS_BIN" -A 2>/dev/null | awk '
+    NR==1 { next }
+    $2 ~ /^[0-9]+$/ && $5 ~ /^[0-9]+$/ { print $5 "|" $9 "|" $2 "|" }
+  '
+}
+
+build_raw() {
+  extract_meminfo >"$tmp/memraw"
+  if [ -s "$tmp/memraw" ]; then
+    metric=pss
+    cp "$tmp/memraw" "$tmp/raw"
+  else
+    metric=rss
+    extract_ps >"$tmp/psraw"
+    [ -s "$tmp/psraw" ] || extract_ps_default >"$tmp/psraw"
+    cp "$tmp/psraw" "$tmp/raw"
+  fi
+  [ -s "$tmp/raw" ] || return 1
+  : >"$tmp/procs"
+  while IFS='|' read -r _pss _name _pid _type; do
+    [ -n "$_pid" ] || continue
+    _uid=$(uid_of "$_pid")
+    [ -n "$_uid" ] || continue
+    _adj=$(adj_of "$_pid")
+    _st=$(state_of "$_type" "$_adj")
+    _pkg=$(pkg_of "$_name")
+    printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$_pkg" "$_pss" "$_pid" "$_name" "$_uid" "$_adj" "$_st" "$metric" >>"$tmp/procs"
+  done <"$tmp/raw"
+  [ -s "$tmp/procs" ]
+}
+
+group_apps() {
+  awk -F'|' -v protected="$PROTECTED" '
+    function isprot(p,   a,i) { split(protected, a, " "); for (i in a) if (p == a[i]) return 1; return 0 }
+    BEGIN { prio["foreground"]=5; prio["service"]=4; prio["background"]=3; prio["cached"]=2; prio["system"]=1; prio["unknown"]=0 }
+    {
+      pkg=$1; pss=$2+0; pid=$3; name=$4; uid=$5+0; st=$7; metric=$8
+      if (!(pkg in seen)) {
+        seen[pkg]=1; order[++n]=pkg
+        sum[pkg]=0; count[pkg]=0; user[pkg]=0
+        state[pkg]="cached"; basepid[pkg]=""; maxpid[pkg]=""; maxpss[pkg]=-1
+        metricpkg[pkg]=metric
+      }
+      sum[pkg]+=pss; count[pkg]++
+      if (uid >= 10000) user[pkg]=1
+      if (prio[st] > prio[state[pkg]]) state[pkg]=st
+      if (name == pkg) basepid[pkg]=pid
+      if (pss > maxpss[pkg]) { maxpss[pkg]=pss; maxpid[pkg]=pid }
+    }
+    END {
+      for (i=1; i<=n; i++) {
+        p=order[i]
+        pid=basepid[p] != "" ? basepid[p] : maxpid[p]
+        printf "A|%s|%d|%d|%d|%s|%d|%s|%s\n", p, sum[p], count[p], user[p], state[p], isprot(p), pid, metricpkg[p]
+      }
+    }
+  ' "$tmp/procs"
+}
+
+cmd_list() {
+  build_raw || die "cannot read process list"
+  group_apps
+}
+
+cmd_details() {
+  want_pkg=${1:-}
+  [ -n "$want_pkg" ] || die "package required"
+  build_raw || die "cannot read process list"
+  awk -F'|' -v want="$want_pkg" -v protected="$PROTECTED" '
+    function isprot(p,   a,i) { split(protected, a, " "); for (i in a) if (p == a[i]) return 1; return 0 }
+    BEGIN { prio["foreground"]=5; prio["service"]=4; prio["background"]=3; prio["cached"]=2; prio["system"]=1; prio["unknown"]=0 }
+    {
+      if ($1 != want) next
+      pss=$2+0; uid=$5+0; st=$7
+      sum+=pss; count++
+      if (uid >= 10000) user=1
+      if (prio[st] > prio[state]) state=st
+      if ($4 == want) main=$3
+      if (pss > maxpss) { maxpss=pss; maxpid=$3 }
+      print "P|" $3 "|" $4 "|" $2 "|" $6 "|" $7 "|" $5
+    }
+    END {
+      if (!count) exit 1
+      if (main == "") main=maxpid
+      printf "A|%s|%d|%d|%d|%s|%d|%s\n", want, sum, count, user, state, isprot(want), main
+    }
+  ' "$tmp/procs" >"$tmp/details" || die "app not found"
+  # Enrich process lines with RSS and uptime (cheap /proc reads).
+  while IFS='|' read -r kind a b c d e f g; do
+    case "$kind" in
+      A) printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$kind" "$a" "$b" "$c" "$d" "$e" "$f" "$g" ;;
+      P)
+        rss=$(rss_of "$a")
+        up=$(uptime_of "$a")
+        printf 'P|%s|%s|%s|%s|%s|%s|%s|%s\n' "$a" "$b" "$c" "$rss" "$d" "$up" "$e" "$f"
+        ;;
+    esac
+  done <"$tmp/details"
+}
+
+validate_pkg() {
+  case "$1" in
+    ''|*[!A-Za-z0-9._]*) die "invalid package: $1" ;;
+  esac
+}
+
+cmd_force_stop() {
+  pkg=${1:-}
+  validate_pkg "$pkg"
+  is_protected "$pkg" && die "protected package: $pkg"
+  "$AM_BIN" force-stop "$pkg" >/dev/null 2>&1 || die "force-stop failed: $pkg"
+  printf 'ok\n'
+}
+
+cmd_kill() {
+  pid=${1:-}
+  case "$pid" in
+    ''|*[!0-9]*) die "invalid pid: $pid" ;;
+  esac
+  [ -r "$PROC_DIR/$pid/cmdline" ] || die "process not found: $pid"
+  name=$(tr '\000' ' ' <"$PROC_DIR/$pid/cmdline" 2>/dev/null)
+  name=${name%% *}
+  [ -n "$name" ] || name=$(cat "$PROC_DIR/$pid/comm" 2>/dev/null)
+  pkg=$(pkg_of "$name")
+  is_protected "$pkg" && die "protected package: $pkg"
+  uid=$(uid_of "$pid")
+  case "$uid" in
+    ''|*[!0-9]*) die "cannot read uid for pid $pid" ;;
+  esac
+  [ "$uid" -ge 10000 ] || die "only user apps can be killed (uid $uid)"
+  "$KILL_BIN" -9 "$pid" >/dev/null 2>&1 || die "kill failed: $pid"
+  printf 'ok\n'
+}
+
+cmd_open() {
+  pkg=${1:-}
+  validate_pkg "$pkg"
+  "$MONKEY_BIN" -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 && { printf 'ok\n'; return 0; }
+  "$AM_BIN" start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg" >/dev/null 2>&1 || die "open failed: $pkg"
+  printf 'ok\n'
+}
+
+cmd_appinfo() {
+  pkg=${1:-}
+  validate_pkg "$pkg"
+  "$AM_BIN" start -a android.settings.APPLICATION_DETAILS_SETTINGS -d "package:$pkg" >/dev/null 2>&1 || die "appinfo failed: $pkg"
+  printf 'ok\n'
+}
+
+cmd_version() {
+  sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1
+}
+
+usage() {
+  cat <<'EOF'
+taskctl — task manager
+
+  list                 apps: A|package|pss_kb|procs|user|state|protected|pid|metric
+  details <package>    app + process lines
+  force-stop <package> am force-stop (protected packages refused)
+  kill <pid>           kill -9 a user-app process (protected/system refused)
+  open <package>       launch the app
+  appinfo <package>    open Android app info
+  version
+EOF
+}
+
+case "${1:-list}" in
+  list) cmd_list ;;
+  details) cmd_details "${2:-}" ;;
+  force-stop) cmd_force_stop "${2:-}" ;;
+  kill) cmd_kill "${2:-}" ;;
+  open) cmd_open "${2:-}" ;;
+  appinfo) cmd_appinfo "${2:-}" ;;
+  version) cmd_version ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

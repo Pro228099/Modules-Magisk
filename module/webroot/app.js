@@ -11,7 +11,7 @@
       subtitle: 'Четыре инструмента в одном',
       tabHosts: 'Hosts',
       tabNotif: 'Уведомления',
-      tabDns: 'Private DNS',
+      tabTasks: 'Задачи',
       tabBt: 'Bluetooth',
       noBridge: 'Откройте этот экран через KsuWebUI (или менеджер с KernelSU WebUI API) — без root-моста настройки не сохранятся.'
     },
@@ -19,7 +19,7 @@
       subtitle: 'Four tools in one',
       tabHosts: 'Hosts',
       tabNotif: 'Notifications',
-      tabDns: 'Private DNS',
+      tabTasks: 'Tasks',
       tabBt: 'Bluetooth',
       noBridge: 'Open this page in KsuWebUI (or a manager with the KernelSU WebUI API). Without the root bridge settings cannot be saved.'
     }

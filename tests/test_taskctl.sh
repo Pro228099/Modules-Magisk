@@ -1,0 +1,156 @@
+#!/bin/sh
+# Tests for taskctl: PSS grouping, process details, uptime, protection, actions.
+set -u
+
+ROOT=$(cd -- "$(dirname -- "$0")/.." && pwd)
+CTL=$ROOT/module/bin/taskctl
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+BIN=$TMP/bin
+PROC=$TMP/proc
+FIX=$TMP/fix
+mkdir -p "$BIN" "$PROC" "$FIX"
+
+# --- fake /proc ---
+mk_proc() {
+  pid=$1; name=$2; uid=$3; adj=$4; pages=$5; start=$6
+  mkdir -p "$PROC/$pid"
+  printf 'Uid:\t%s\t%s\t%s\t%s\n' "$uid" "$uid" "$uid" "$uid" >"$PROC/$pid/status"
+  printf '%s\n' "$adj" >"$PROC/$pid/oom_score_adj"
+  printf '100 %s 0 0 0 0 0\n' "$pages" >"$PROC/$pid/statm"
+  printf '%s (%s) S 1 %s %s 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 %s 0 0\n' \
+    "$pid" "$name" "$pid" "$pid" "$start" >"$PROC/$pid/stat"
+  printf '%s\000' "$name" >"$PROC/$pid/cmdline"
+  printf '%s\n' "$name" >"$PROC/$pid/comm"
+}
+
+mk_proc 100 com.app 10100 -800 10 1000
+mk_proc 101 com.app:remote 10100 100 20 2000
+mk_proc 200 com.android.systemui 1000 -900 5 3000
+mk_proc 300 com.other 10200 900 5 4000
+
+printf '10000.00 0.00\n' >"$FIX/uptime"
+
+cat >"$FIX/meminfo.txt" <<'EOF'
+Total PSS by process:
+    100,000K: com.app (pid 100 / activities)
+     50,000K: com.app:remote (pid 101 / service)
+     20,000K: com.android.systemui (pid 200 / activities)
+     10,000K: com.other (pid 300 / service)
+Total PSS by OOM adjustment:
+     90,000K: Foreground
+EOF
+
+cat >"$FIX/ps.txt" <<'EOF'
+PID NAME RSS
+100 com.app 40
+101 com.app:remote 80
+200 com.android.systemui 20
+300 com.other 20
+EOF
+
+cat >"$BIN/dumpsys" <<'EOF'
+#!/bin/sh
+if [ "$1" = meminfo ] && [ $# -eq 1 ]; then cat "$TASK_TEST_FIX/meminfo.txt"; exit 0; fi
+if [ "$1" = meminfo ] && [ $# -eq 2 ]; then exit 0; fi
+exit 1
+EOF
+cat >"$BIN/false" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+cat >"$BIN/ps" <<'EOF'
+#!/bin/sh
+cat "$TASK_TEST_FIX/ps.txt"
+EOF
+cat >"$BIN/am" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$TASK_TEST_FIX/am.log"
+EOF
+cat >"$BIN/monkey" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$TASK_TEST_FIX/monkey.log"
+EOF
+cat >"$BIN/kill" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$TASK_TEST_FIX/kill.log"
+EOF
+chmod +x "$BIN"/*
+
+export TMPDIR="$TMP"
+export TASK_TEST_FIX="$FIX"
+export TASK_PROC_DIR="$PROC"
+export TASK_UPTIME_FILE="$FIX/uptime"
+export TASK_MEMINFO_BIN="$BIN/dumpsys"
+export TASK_PS_BIN="$BIN/ps"
+export TASK_AM_BIN="$BIN/am"
+export TASK_MONKEY_BIN="$BIN/monkey"
+export TASK_KILL_BIN="$BIN/kill"
+export TASK_HZ=100
+export TASK_PROTECTED="android com.android.systemui"
+
+pass=0
+fail=0
+check() {
+  desc=$1
+  expected=$2
+  actual=$3
+  if [ "$actual" = "$expected" ]; then
+    pass=$((pass + 1)); printf 'PASS %s\n' "$desc"
+  else
+    fail=$((fail + 1)); printf 'FAIL %s: expected [%s], got [%s]\n' "$desc" "$expected" "$actual"
+  fi
+}
+has() {
+  desc=$1
+  needle=$2
+  hay=$3
+  case "$hay" in
+    *"$needle"*) pass=$((pass + 1)); printf 'PASS %s\n' "$desc" ;;
+    *) fail=$((fail + 1)); printf 'FAIL %s: missing [%s]\n' "$desc" "$needle" ;;
+  esac
+}
+
+out=$(sh "$CTL" list 2>&1)
+has 'list: com.app grouped' 'A|com.app|150000|2|1|foreground|0|100|pss' "$out"
+has 'list: systemui protected' 'A|com.android.systemui|20000|1|0|foreground|1|200|pss' "$out"
+has 'list: com.other service' 'A|com.other|10000|1|1|service|0|300|pss' "$out"
+
+out=$(sh "$CTL" details com.app 2>&1)
+has 'details: app summary' 'A|com.app|150000|2|1|foreground|0|100' "$out"
+has 'details: process pss/rss/adj/uptime' 'P|100|com.app|100000|40|-800|9990|foreground|10100' "$out"
+has 'details: remote process' 'P|101|com.app:remote|50000|80|100|9980|service|10100' "$out"
+
+check 'force-stop ok' 'ok' "$(sh "$CTL" force-stop com.app 2>&1)"
+has 'force-stop called am' 'force-stop com.app' "$(cat "$FIX/am.log" 2>/dev/null)"
+if sh "$CTL" force-stop com.android.systemui >/dev/null 2>&1; then
+  fail=$((fail + 1)); printf 'FAIL protected force-stop accepted\n'
+else
+  pass=$((pass + 1)); printf 'PASS protected force-stop refused\n'
+fi
+
+check 'kill user process' 'ok' "$(sh "$CTL" kill 100 2>&1)"
+has 'kill called' '-9 100' "$(cat "$FIX/kill.log" 2>/dev/null)"
+if sh "$CTL" kill 200 >/dev/null 2>&1; then
+  fail=$((fail + 1)); printf 'FAIL system kill accepted\n'
+else
+  pass=$((pass + 1)); printf 'PASS system kill refused\n'
+fi
+if sh "$CTL" kill 300 >/dev/null 2>&1; then
+  pass=$((pass + 1)); printf 'PASS user background kill accepted\n'
+else
+  fail=$((fail + 1)); printf 'FAIL user background kill refused\n'
+fi
+
+check 'open ok' 'ok' "$(sh "$CTL" open com.app 2>&1)"
+has 'open called monkey' '-p com.app' "$(cat "$FIX/monkey.log" 2>/dev/null)"
+check 'appinfo ok' 'ok' "$(sh "$CTL" appinfo com.app 2>&1)"
+has 'appinfo called am' 'APPLICATION_DETAILS_SETTINGS' "$(cat "$FIX/am.log" 2>/dev/null)"
+
+# Fallback to ps when dumpsys meminfo is unavailable.
+out=$(TASK_MEMINFO_BIN="$BIN/false" sh "$CTL" list 2>&1)
+has 'ps fallback: metric rss' 'A|com.app|120|2|1|foreground|0|100|rss' "$out"
+
+printf '\n%d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

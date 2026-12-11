@@ -18,7 +18,7 @@ mv "$STAGE/module.prop.tmp" "$STAGE/module.prop"
 
 find "$STAGE" -type d -exec chmod 0755 {} +
 find "$STAGE" -type f -exec chmod 0644 {} +
-chmod 0755 "$STAGE"/*.sh "$STAGE/bin/hostsctl" "$STAGE/bin/dnsctl" \
+chmod 0755 "$STAGE"/*.sh "$STAGE/bin/hostsctl" "$STAGE/bin/taskctl" "$STAGE/bin/dns-cleanup.sh" \
   "$STAGE/bin/notif-ctl.sh" "$STAGE/bin/notif-scheduler.sh" "$STAGE/bin/notif-supervisor.sh" "$STAGE/bin/btctl" 2>/dev/null || true
 
 mkdir -p "$ROOT/dist"

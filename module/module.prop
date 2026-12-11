@@ -1,9 +1,9 @@
 id=modules_magisk
 name=Modules Magisk
-version=v2.0.9
-versionCode=20009
-minApi=28
+version=v2.1.0
+versionCode=20100
+minApi=26
 author=Pro228099
-description=Четыре инструмента в одном с WebUI для KsuWebUI: Hosts (блокировка доменов и перенаправление), Уведомления (тихий режим и DND по расписанию), Private DNS (авто-отключение при VPN), Bluetooth (блокировка медиа-сигналов наушников). / Four tools in one: hosts editor, silent-mode scheduler, private DNS toggle and Bluetooth media-control blocker.
+description=Четыре инструмента в одном с WebUI для KsuWebUI: Hosts (блокировка доменов и перенаправление), Уведомления (тихий режим и DND по расписанию), Bluetooth (блокировка медиа-сигналов наушников), Задачи (фоновые приложения и потребление памяти). / Four tools in one: hosts editor, silent-mode scheduler, Bluetooth media-control blocker and a task manager (background apps and memory use).
 updateJson=https://raw.githubusercontent.com/Pro228099/Modules-Magisk/main/update.json
 support=https://github.com/Pro228099/Modules-Magisk/issues

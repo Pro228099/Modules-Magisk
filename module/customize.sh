@@ -19,19 +19,14 @@ if command -v set_perm >/dev/null 2>&1; then
   for f in action.sh service.sh post-fs-data.sh uninstall.sh customize.sh; do
     [ -f "$MODPATH/$f" ] && set_perm "$MODPATH/$f" 0 0 0755
   done
-  set_perm "$MODPATH/dns.conf" 0 0 0644
   set_perm "$MODPATH/bt.conf" 0 0 0644
 fi
 
-mkdir -p "$DATA_DIR" "$DATA_DIR/hosts" "$DATA_DIR/notifications" "$DATA_DIR/dns" "$DATA_DIR/bluetooth" 2>/dev/null
+mkdir -p "$DATA_DIR" "$DATA_DIR/hosts" "$DATA_DIR/notifications" "$DATA_DIR/bluetooth" 2>/dev/null
 chmod 700 "$DATA_DIR" 2>/dev/null
 
-if [ ! -f "$DATA_DIR/dns/dns.conf" ]; then
-  cp "$MODPATH/dns.conf" "$DATA_DIR/dns/dns.conf" 2>/dev/null
-  chmod 600 "$DATA_DIR/dns/dns.conf" 2>/dev/null
-  ui_print "- Private DNS config: $DATA_DIR/dns/dns.conf"
-else
-  ui_print "- Сохранён прежний конфиг Private DNS"
+if [ -f "$MODPATH/bin/dns-cleanup.sh" ]; then
+  sh "$MODPATH/bin/dns-cleanup.sh" >/dev/null 2>&1
 fi
 
 if [ ! -f "$DATA_DIR/bluetooth/bt.conf" ]; then
@@ -55,5 +50,5 @@ for old in hosts_magisk notifications_scheduler private_dns_auto_toggle; do
   fi
 done
 
-ui_print "- Откройте модуль в KsuWebUI (три вкладки)"
+ui_print "- Откройте модуль в KsuWebUI (четыре вкладки: Hosts, Уведомления, Bluetooth, Задачи)"
 ui_print "- Перезагрузите устройство"

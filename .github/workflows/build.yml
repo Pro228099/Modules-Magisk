@@ -32,9 +32,6 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y shellcheck
           fi
-          if ! command -v mksh >/dev/null 2>&1; then
-            sudo apt-get install -y mksh || true
-          fi
 
       - name: Shell syntax
         run: |
@@ -59,15 +56,8 @@ jobs:
           sh tests/test_notif.sh
           sh tests/test_bt.sh
           sh tests/test_config.sh
+          sh tests/test_taskctl.sh
           node tests/test_ui.js
-
-      - name: DNS test suite
-        run: |
-          if command -v mksh >/dev/null 2>&1; then
-            SHELL_BIN=mksh sh tests/test_dns.sh
-          else
-            sh tests/test_dns.sh
-          fi
 
       - name: update.json matches module.prop
         run: python3 scripts/check_update.py
@@ -105,6 +95,15 @@ jobs:
             PATCH=$((PATCH + 1))
             VERSION="v$MAJOR.$MINOR.$PATCH"
             VERSION_CODE=$(code_of "$VERSION")
+          fi
+
+          # A manual minor/major bump in module.prop wins over the patch bump.
+          MANUAL_VERSION=$(sed -n 's/^version=//p' module/module.prop)
+          MANUAL_CODE=$(sed -n 's/^versionCode=//p' module/module.prop)
+          case "$MANUAL_CODE" in ''|*[!0-9]*) MANUAL_CODE=0 ;; esac
+          if [ -n "$MANUAL_VERSION" ] && [ "$MANUAL_CODE" -gt "$VERSION_CODE" ]; then
+            VERSION="$MANUAL_VERSION"
+            VERSION_CODE="$MANUAL_CODE"
           fi
 
           NOTES="$RUNNER_TEMP/notes.md"

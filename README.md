@@ -1,11 +1,12 @@
 # Modules Magisk
 
-Четыре инструмента в одном: **Hosts**, **Уведомления**, **Private DNS** и **Bluetooth**.
+Четыре инструмента в одном: **Hosts**, **Уведомления**, **Bluetooth** и **Задачи**.
 Один устанавливаемый модуль, один общий WebUI для **KsuWebUI** на русском и
 английском, одно автообновление через Magisk.
 
 Подходит для **Magisk**, **KernelSU** и **APatch**. Минимальная версия Android —
-9 (API 28), потому что это максимум из требований трёх прежних модулей.
+8 (API 26). Некоторые функции (DND через `cmd`, AVRCP) могут требовать более
+новых прошивок.
 
 ## Четыре вкладки
 
@@ -53,23 +54,24 @@
   `notifications_scheduler`, и показывает лог — по нему видно, кто меняет DND.
 - Проверка раз в минуту; демон переживает перезагрузку.
 
-### 3. Private DNS — авто-отключение при VPN
+### 3. Задачи — фоновые приложения и память
 
-Выключает «Приватный DNS» на время работы VPN и возвращает прежнюю настройку
-после отключения — чтобы DNS-запросы не уходили мимо VPN.
+Диспетчер задач: показывает приложения и их процессы, сколько памяти они
+занимают, и позволяет безопасно их остановить.
 
-- **Событийный watcher** слушает `logcat -s Vpn`.
-- **Интерфейсный сторож** замечает `tun*`/`ppp*`/`wg*`/… за ~1 секунду даже при
-  молчащем логе.
-- **Страховочный опрос** ловит VPN без видимого интерфейса.
-- Сохраняет и восстанавливает именно вашу настройку (`off`/`opportunistic`/
-  `hostname` и адрес сервера).
-- **Главный выключатель «Модуль включён»** — останавливает демон и возвращает
-  прежнюю настройку Private DNS.
-- В WebUI: статус (VPN, режим, демон, удерживается ли DNS), переключатели
-  «запускать при загрузке», «реагировать на события», «писать лог», «возвращать
-  DNS при удалении», выбор режима при VPN, кнопки «Проверить сейчас» и
-  «Перезапустить демон», просмотр лога.
+- Список **по приложениям** (пакетам) с суммарным **PSS** по всем процессам.
+- Фильтры: все / пользовательские / системные / фоновые / пользовательские в фоне.
+- Поиск по имени/пакету, сортировка по памяти или имени.
+- **Обновление только по кнопке** — никакого фонового опроса и лишнего нагрева.
+- По нажатию на приложение — его процессы: PID, PSS, RSS, `oom_adj`, время
+  работы и статус (активно / сервис / фон / кэш / система).
+- Действия: «Открыть», «Настройки приложения», «Остановить» (`am force-stop`),
+  «Убить» процесс (только пользовательские приложения), «Копировать пакет».
+- Критические системные пакеты (`android`, `com.android.systemui`,
+  `com.android.phone`, `com.android.bluetooth`, `com.android.providers.settings`,
+  `com.android.server.telecom`, `com.android.shell`) защищены от остановки.
+- Показываются имена пакетов: разворачивать локализованные названия всех
+  приложений через shell дорого и ненадёжно на разных прошивках.
 
 ### 4. Bluetooth — блокировка медиа-сигналов наушников
 
@@ -97,7 +99,8 @@
 2. Установите zip в Magisk / KernelSU / APatch.
 3. **Удалите старые отдельные модули** `Hosts-Magisk`, `Notifications-magisk`,
    `Private_DNS_Auto_toggle-magisk`, если они установлены: иначе будут работать
-   два демона сразу. Установщик выведет предупреждение, если найдёт их.
+   два демона сразу. Старый Private DNS-демон останавливается, а настройка
+   Private DNS восстанавливается автоматически при обновлении/удалении.
 4. Перезагрузите устройство.
 5. Откройте модуль в **KsuWebUI** — там четыре вкладки. Внизу показывается
    фактическая версия установленного модуля (читается из `module.prop`).
@@ -120,21 +123,21 @@ CI на каждый пуш в `main` поднимает patch-версию, с�
 |-----|------|
 | hosts (кэш/временные файлы) | `/data/adb/modules_magisk/hosts/` |
 | уведомления (config, state, log, lock) | `/data/adb/modules_magisk/notifications/` |
-| Private DNS (config, log, state, pid) | `/data/adb/modules_magisk/dns/` |
 | Bluetooth (config, log) | `/data/adb/modules_magisk/bluetooth/` |
 
 Сам systemless hosts, как и раньше, живёт в отдельном модуле
 `/data/adb/modules/hosts/system/etc/hosts` (его создаёт `hostsctl`).
+Диспетчер задач не хранит данных: он читает `/proc` и `dumpsys meminfo` по
+запросу.
 
 ## Сборка и тесты
 
 ```sh
 sh tests/test_hostsctl.sh     # логика hostsctl на временном дереве
 sh tests/test_notif.sh        # логика планировщика уведомлений
-sh tests/test_dns.sh          # сценарии Private DNS (sh)
 sh tests/test_bt.sh           # блокировка AVRCP
 sh tests/test_config.sh       # безопасный разбор конфигов
-SHELL_BIN=mksh sh tests/test_dns.sh
+sh tests/test_taskctl.sh      # диспетчер задач
 node --check module/webroot/*.js
 node tests/test_ui.js         # чистые функции WebUI
 shellcheck -s sh module/bin/* module/*.sh tests/*.sh scripts/build.sh
@@ -151,21 +154,20 @@ module/
   module.prop          метаданные модуля
   customize.sh         установщик: права, каталоги, systemless hosts
   post-fs-data.sh      восстановление systemless hosts
-  service.sh           запуск планировщика, DNS-демона, применение BT
+  service.sh           планировщик, применение BT, миграция DNS
   action.sh            статус + разовое применение
-  uninstall.sh         остановка демонов, возврат DNS/DND/AVRCP, очистка
+  uninstall.sh         остановка демонов, возврат DND/AVRCP, миграция DNS
   bin/hostsctl         логика Hosts (POSIX sh)
   bin/notif-lib.sh     библиотека планировщика уведомлений
   bin/notif-ctl.sh     CLI уведомлений (tick/status/restore/version)
   bin/notif-scheduler.sh  минутный цикл планировщика
-  bin/dns-common.sh    логика Private DNS (watcher/supervisor)
-  bin/dnsctl           CLI Private DNS для WebUI
+  bin/taskctl          диспетчер задач (PSS, процессы, действия)
+  bin/dns-cleanup.sh   миграция: остановить старый DNS-демон
   bin/btctl            CLI блокировки Bluetooth (AVRCP)
-  dns.conf             шаблон конфига Private DNS
   bt.conf              шаблон конфига Bluetooth
   webroot/             единый WebUI: index.html, style.css,
                        app.js (мост/вкладки/i18n), hosts.js,
-                       notifications.js, dns.js, bt.js
+                       notifications.js, tasks.js, bt.js
 tests/                 shell- и JS-тесты
 scripts/build.sh       сборка zip
 update.json            апдейтер Magisk
@@ -178,8 +180,6 @@ update.json            апдейтер Magisk
   DNS-прокси — это другой модуль.
 - Смена DND/звонка из shell ограничена на некоторых OEM-прошивках; модуль
   пробует несколько способов и пишет ошибку в лог.
-- Private DNS и встроенное расписание DND Android могут переопределять друг
-  друга — не включайте оба одновременно.
 - Если DND «дёргается» туда-обратно, почти всегда есть второй контроллер:
   встроенное расписание Android, старый модуль `notifications_scheduler` или
   ручное переключение. Модуль пишет в лог `changed externally`, когда видит
@@ -187,6 +187,13 @@ update.json            апдейтер Magisk
 - Bluetooth-блокировка отключает AVRCP Target глобально (для всех
   BT-устройств) и не перехватывает HID-кнопки, если наушники шлют их как
   клавиатуру.
+- Диспетчер задач показывает имена пакетов, а не локализованные названия:
+  разворачивание label всех приложений через shell дорого и ненадёжно.
+- PSS берётся из `dumpsys meminfo`; на старых/кастомных прошивках формат может
+  отличаться — тогда используется RSS из `ps`.
+- `am force-stop` может быть перезапущен системой, а `kill` убивает только
+  процесс — приложение может подняться снова. Критичные системные пакеты
+  защищены.
 
 ## Лицензия
 
@@ -196,10 +203,9 @@ MIT — см. [LICENSE](LICENSE).
 
 **English.** One Magisk module that bundles four tools with a single KsuWebUI
 (RU/EN): a systemless **hosts** editor (block/redirect domains), a silent-mode /
-Do Not Disturb **scheduler** by weekday and time, a **Private DNS** auto toggle
-that turns Private DNS off while a VPN is active and restores it after, and a
-**Bluetooth** media-control blocker (disables AVRCP Target so headphones cannot
-pause or skip tracks).
-Works on Magisk, KernelSU and APatch; Android 9+ (API 28). Auto-updates through
-`updateJson`. Data lives under `/data/adb/modules_magisk/`. Remove the old
-separate modules before installing this one.
+Do Not Disturb **scheduler** by weekday and time, a **Bluetooth** media-control
+blocker (disables AVRCP Target so headphones cannot pause or skip tracks), and a
+**task manager** (apps by PSS, processes, uptime, force-stop/kill with critical
+packages protected). Works on Magisk, KernelSU and APatch; Android 8+ (API 26).
+Auto-updates through `updateJson`. Data lives under `/data/adb/modules_magisk/`.
+Remove the old separate modules before installing this one.

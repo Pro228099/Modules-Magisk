@@ -10,15 +10,9 @@ MODDIR=$(cd "$MODDIR" 2>/dev/null && pwd)
 
 DATA_DIR=/data/adb/modules_magisk
 
-# Private DNS: остановить демон и вернуть прежнюю настройку.
-if [ -f "$MODDIR/bin/dns-common.sh" ]; then
-  # shellcheck disable=SC1091
-  . "$MODDIR/bin/dns-common.sh"
-  stop_daemon
-  load_config
-  if [ "$RESTORE_ON_EXIT" = true ]; then
-    restore_dns
-  fi
+# Private DNS (removed subsystem): stop the old daemon and restore its setting.
+if [ -f "$MODDIR/bin/dns-cleanup.sh" ]; then
+  sh "$MODDIR/bin/dns-cleanup.sh" >/dev/null 2>&1
 fi
 
 # Уведомления: остановить планировщик и вернуть DND/звонок.
