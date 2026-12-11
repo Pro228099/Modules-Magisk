@@ -1,3 +1,7 @@
+## v2.1.0 (2026-12-11)
+
+- feat: replace Private DNS with a task manager
+
 ## v2.0.9 (2026-12-10)
 
 - fix(notifications): keep a separate baseline across state loss
