@@ -1,3 +1,7 @@
+## v2.1.1 (2026-12-11)
+
+- feat(tasks): copy the whole app/memory list
+
 ## v2.1.0 (2026-12-11)
 
 - feat: replace Private DNS with a task manager
