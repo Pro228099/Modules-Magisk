@@ -990,6 +990,7 @@ ul.list > .empty {
 
 
 /* --- Task manager --- */
+.t-head-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .t-toolbar { display: flex; gap: 8px; margin-bottom: 10px; }
 .t-search {
   flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--card-2);

@@ -5,6 +5,17 @@
     ru: {
       summary: 'Память приложений',
       refresh: 'Обновить',
+      copyList: 'Копировать список',
+      copiedList: 'Скопировано приложений: {n}',
+      colPss: 'PSS',
+      colProcs: 'Процессы',
+      colState: 'Статус',
+      colPkg: 'Пакет',
+      listTitle: 'Modules Magisk — задачи',
+      listUpdated: 'Обновлено: {time}',
+      listFilter: 'Фильтр: {filter}',
+      listApps: 'Приложений: {n} · {mem}',
+      listTotal: 'ИТОГО\t{mem}\t{n}',
       refreshHint: 'Список обновляется только по кнопке — без фонового опроса.',
       updated: 'Обновлено: {time}',
       searchPlaceholder: 'поиск по имени или пакету',
@@ -59,6 +70,17 @@
     en: {
       summary: 'App memory',
       refresh: 'Refresh',
+      copyList: 'Copy list',
+      copiedList: 'Copied apps: {n}',
+      colPss: 'PSS',
+      colProcs: 'Processes',
+      colState: 'State',
+      colPkg: 'Package',
+      listTitle: 'Modules Magisk — tasks',
+      listUpdated: 'Updated: {time}',
+      listFilter: 'Filter: {filter}',
+      listApps: 'Apps: {n} · {mem}',
+      listTotal: 'TOTAL\t{mem}\t{n}',
       refreshHint: 'The list refreshes only on demand — no background polling.',
       updated: 'Updated: {time}',
       searchPlaceholder: 'search by name or package',
@@ -268,7 +290,7 @@
 
   function setBusy(value) {
     state.busy = value;
-    MM.setDisabled(['t-refresh', 't-open', 't-appinfo', 't-force', 't-copy', 't-back'], value);
+    MM.setDisabled(['t-refresh', 't-copy-list', 't-open', 't-appinfo', 't-force', 't-copy', 't-back'], value);
   }
 
   function renderList() {
@@ -416,8 +438,45 @@
     });
   }
 
+  function filterName() {
+    switch (state.filter) {
+      case 'user': return t('filterUser');
+      case 'system': return t('filterSystem');
+      case 'background': return t('filterBackground');
+      case 'userbg': return t('filterUserBg');
+      default: return t('filterAll');
+    }
+  }
+
+  function copyList() {
+    var apps = filteredApps();
+    if (!apps.length) { MM.toast(t('empty')); return; }
+    var metric = state.apps.length ? state.apps[0].metric : 'pss';
+    var total = 0;
+    apps.forEach(function (app) { total += app.pss; });
+    var mem = fmtMem(total) + ' ' + (metric === 'rss' ? t('metricRss') : t('metricPss'));
+    var lines = [];
+    lines.push(t('listTitle'));
+    lines.push(t('listUpdated', { time: state.updated ? state.updated.toLocaleString() : '—' }));
+    lines.push(t('listFilter', { filter: filterName() }));
+    lines.push(t('listApps', { n: apps.length, mem: mem }));
+    lines.push('');
+    lines.push([t('colPss'), t('colProcs'), t('colState'), t('colPkg')].join('\t'));
+    apps.forEach(function (app) {
+      lines.push([fmtMem(app.pss), String(app.count), stateLabel(app.state), app.pkg].join('\t'));
+    });
+    lines.push('');
+    lines.push(t('listTotal', { mem: mem, n: apps.length }));
+    MM.copyText(lines.join('\n')).then(function () {
+      MM.toast(t('copiedList', { n: apps.length }));
+    }).catch(function (err) {
+      MM.toast(err.message || String(err), 'err');
+    });
+  }
+
   function bindEvents() {
     $('t-refresh').addEventListener('click', loadList);
+    $('t-copy-list').addEventListener('click', copyList);
     $('t-search').addEventListener('input', function (event) {
       state.query = event.target.value;
       renderList();
