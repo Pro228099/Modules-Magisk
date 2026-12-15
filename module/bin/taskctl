@@ -191,6 +191,10 @@ build_raw() {
   build_uid_map
   awk -F'|' 'FILENAME == ARGV[1] { u[$1] = $2; next } { print $0 "|" (u[$3] != "" ? u[$3] : "") }' \
     "$tmp/uids" "$tmp/raw" >"$tmp/raw2"
+  _page=$(getconf PAGESIZE 2>/dev/null)
+  case "$_page" in ''|*[!0-9]*) _page=4096 ;; esac
+  _boot=$(cut -d' ' -f1 "$UPTIME_FILE" 2>/dev/null | cut -d. -f1)
+  case "$_boot" in ''|*[!0-9]*) _boot=0 ;; esac
   : >"$tmp/procs"
   while IFS='|' read -r _pss _name _pid _type _uid; do
     [ -n "$_pid" ] || continue
@@ -200,9 +204,27 @@ build_raw() {
     if [ -r "$PROC_DIR/$_pid/oom_score_adj" ]; then
       IFS= read -r _adj <"$PROC_DIR/$_pid/oom_score_adj" || _adj=""
     fi
+    _rss=""
+    if IFS= read -r _statm <"$PROC_DIR/$_pid/statm" 2>/dev/null; then
+      set -- $_statm
+      _pages=${2:-}
+      case "$_pages" in ''|*[!0-9]*) _pages=0 ;; esac
+      _rss=$((_pages * _page / 1024))
+    fi
+    _up=""
+    if IFS= read -r _stat <"$PROC_DIR/$_pid/stat" 2>/dev/null; then
+      _rest=${_stat#*) }
+      set -- $_rest
+      _start=${20:-}
+      case "$_start" in ''|*[!0-9]*) _start=0 ;; esac
+      if [ "$_boot" -gt 0 ] && [ "$_start" -gt 0 ]; then
+        _up=$((_boot - _start / HZ))
+        [ "$_up" -lt 0 ] && _up=0
+      fi
+    fi
     _st=$(state_of "$_type" "$_adj")
     _pkg=$(pkg_of "$_name")
-    printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$_pkg" "$_pss" "$_pid" "$_name" "$_uid" "$_adj" "$_st" "$metric" >>"$tmp/procs"
+    printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$_pkg" "$_pss" "$_pid" "$_name" "$_uid" "$_adj" "$_st" "$metric" "$_rss" "$_up" >>"$tmp/procs"
   done <"$tmp/raw2"
   [ -s "$tmp/procs" ]
 }
@@ -239,6 +261,11 @@ cmd_list() {
   ensure_icons
   build_raw || die "cannot read process list"
   group_apps
+  while IFS='|' read -r _pkg _pss _pid _name _uid _adj _st _metric _rss _up; do
+    [ -n "$_pid" ] || continue
+    printf 'Q|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
+      "$_pkg" "$_pid" "$_name" "$_pss" "$_rss" "$_adj" "$_up" "$_st" "$_uid"
+  done <"$tmp/procs"
 }
 
 cmd_details() {

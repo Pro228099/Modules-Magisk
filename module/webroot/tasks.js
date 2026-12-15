@@ -177,6 +177,7 @@
     bridge: false,
     modDir: '/data/adb/modules/modules_magisk',
     apps: [],
+    procs: {},
     details: null,
     activePkg: '',
     mode: 'processes',
@@ -262,22 +263,38 @@
 
   function parseList(out) {
     var apps = [];
+    var procs = {};
     String(out).split(/\r?\n/).forEach(function (line) {
-      if (line.indexOf('A|') !== 0) return;
-      var p = line.split('|');
-      if (p.length < 9) return;
-      apps.push({
-        pkg: p[1],
-        pss: Number(p[2]) || 0,
-        count: Number(p[3]) || 0,
-        user: p[4] === '1',
-        state: p[5],
-        protected: p[6] === '1',
-        pid: p[7],
-        metric: p[8]
-      });
+      if (line.indexOf('A|') === 0) {
+        var p = line.split('|');
+        if (p.length < 9) return;
+        apps.push({
+          pkg: p[1],
+          pss: Number(p[2]) || 0,
+          count: Number(p[3]) || 0,
+          user: p[4] === '1',
+          state: p[5],
+          protected: p[6] === '1',
+          pid: p[7],
+          metric: p[8]
+        });
+      } else if (line.indexOf('Q|') === 0) {
+        var q = line.split('|');
+        if (q.length < 10) return;
+        var pkg = q[1];
+        (procs[pkg] = procs[pkg] || []).push({
+          pid: q[2],
+          name: q[3],
+          pss: Number(q[4]) || 0,
+          rss: q[5],
+          adj: q[6],
+          uptime: q[7],
+          state: q[8],
+          uid: q[9]
+        });
+      }
     });
-    return apps;
+    return { apps: apps, procs: procs };
   }
 
   function parseAutostart(out) {
@@ -297,8 +314,8 @@
     return apps;
   }
 
-  var CACHE_PREFIX = 'modules_magisk_tasks_v1_';
-  var CACHE_TTL = 10 * 60 * 1000;
+  var CACHE_PREFIX = 'modules_magisk_tasks_v2_';
+  var CACHE_TTL = 60 * 60 * 1000;
 
   function readCache(mode) {
     try {
@@ -311,10 +328,10 @@
     } catch (e) { return null; }
   }
 
-  function writeCache(mode, apps, metric) {
+  function writeCache(mode, apps, metric, procs) {
     try {
       localStorage.setItem(CACHE_PREFIX + mode, JSON.stringify({
-        ts: Date.now(), apps: apps, metric: metric || ''
+        ts: Date.now(), apps: apps, metric: metric || '', procs: procs || {}
       }));
     } catch (e) { /* ignore */ }
   }
@@ -381,7 +398,7 @@
 
   function setBusy(value) {
     state.busy = value;
-    MM.setDisabled(['t-refresh', 't-copy-list', 't-open', 't-appinfo', 't-force', 't-copy', 't-back'], value);
+    MM.setDisabled(['t-refresh', 't-copy-list'], value);
   }
 
   function renderList() {
@@ -478,6 +495,7 @@
     var cached = readCache(mode);
     if (cached) {
       state.apps = cached.apps;
+      state.procs = cached.procs || {};
       state.metric = cached.metric || 'pss';
       state.loaded = true;
       state.updated = new Date(cached.ts);
@@ -494,12 +512,15 @@
     var cmd = mode === 'autostart' ? 'autostart' : 'list';
     return MM.run("sh '" + state.modDir + "/bin/taskctl' " + cmd + " 2>&1", 60000).then(function (out) {
       if (requestId !== state.requestId) return;
-      var apps = mode === 'autostart' ? parseAutostart(out) : parseList(out);
-      state.apps = apps;
-      state.metric = mode === 'autostart' ? '' : (apps.length ? apps[0].metric : 'pss');
+      var parsed = mode === 'autostart'
+        ? { apps: parseAutostart(out), procs: {} }
+        : parseList(out);
+      state.apps = parsed.apps;
+      state.procs = parsed.procs || {};
+      state.metric = mode === 'autostart' ? '' : (parsed.apps.length ? parsed.apps[0].metric : 'pss');
       state.loaded = true;
       state.updated = new Date();
-      writeCache(mode, apps, state.metric);
+      writeCache(mode, state.apps, state.metric, state.procs);
       setBusy(false);
       renderList();
     }).catch(function (err) {
@@ -510,6 +531,7 @@
         return;
       }
       state.apps = [];
+      state.procs = {};
       var msg = t('error', { e: err.message || String(err) });
       $('t-summary').textContent = msg;
       $('t-empty').hidden = false;
@@ -569,10 +591,36 @@
   }
 
   function showDetails(pkg) {
-    if (!state.bridge || state.busy) return Promise.resolve();
+    if (!state.bridge) return Promise.resolve();
+    var app = null;
+    state.apps.forEach(function (item) { if (item.pkg === pkg) app = item; });
+    var procs = state.procs[pkg];
+    if (app && procs) {
+      state.details = {
+        app: {
+          pkg: app.pkg,
+          pss: app.pss,
+          count: app.count,
+          user: app.user,
+          state: app.state,
+          protected: app.protected,
+          pid: app.pid
+        },
+        procs: procs
+      };
+      state.activePkg = pkg;
+      $('t-main').hidden = true;
+      $('t-details').hidden = false;
+      renderDetails();
+      return Promise.resolve();
+    }
+    if (state.busy) return Promise.resolve();
     setBusy(true);
     return MM.run("sh '" + state.modDir + "/bin/taskctl' details " + MM.shQuote(pkg) + " 2>&1", 60000).then(function (out) {
       state.details = parseDetails(out);
+      if (state.details && state.details.app) {
+        state.procs[pkg] = state.details.procs;
+      }
       state.activePkg = pkg;
       setBusy(false);
       $('t-main').hidden = true;
@@ -754,6 +802,7 @@
       MM.confirm(t('confirmForce', { app: pkg }), t('forceStop')).then(function (confirmed) {
         if (!confirmed) return;
         action('force-stop ' + MM.shQuote(pkg), 'forced').then(function () {
+          try { localStorage.removeItem(CACHE_PREFIX + 'processes'); } catch (e) { /* ignore */ }
           hideDetails();
           return loadList();
         });
@@ -771,7 +820,16 @@
       MM.confirm(t('confirmKill', { proc: proc || pid, pid: pid }), t('kill')).then(function (confirmed) {
         if (!confirmed) return;
         action('kill ' + pid, 'killed').then(function () {
-          return showDetails(state.activePkg);
+          var pkg = state.activePkg;
+          if (state.procs[pkg]) {
+            state.procs[pkg] = state.procs[pkg].filter(function (p) { return p.pid !== pid; });
+          }
+          if (state.details) {
+            state.details.procs = state.details.procs.filter(function (p) { return p.pid !== pid; });
+            if (state.details.app && state.details.app.count > 0) state.details.app.count -= 1;
+          }
+          try { localStorage.removeItem(CACHE_PREFIX + 'processes'); } catch (e) { /* ignore */ }
+          renderDetails();
         });
       });
     });

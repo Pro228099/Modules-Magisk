@@ -159,6 +159,7 @@ out=$(sh "$CTL" list 2>&1)
 has 'list: com.app grouped' 'A|com.app|150000|2|1|foreground|0|100|pss' "$out"
 has 'list: systemui protected' 'A|com.android.systemui|20000|1|0|foreground|1|200|pss' "$out"
 has 'list: com.other service' 'A|com.other|10000|1|1|service|0|300|pss' "$out"
+has 'list: process line' 'Q|com.app|100|com.app|100000|40|-800|9990|foreground|10100' "$out"
 
 out=$(sh "$CTL" details com.app 2>&1)
 has 'details: app summary' 'A|com.app|150000|2|1|foreground|0|100' "$out"
