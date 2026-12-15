@@ -45,8 +45,6 @@
       filterAll: 'Все',
       filterUser: 'Пользовательские',
       filterSystem: 'Системные',
-      filterBackground: 'Фоновые',
-      filterUserBg: 'Пользовательские в фоне',
       back: 'Назад',
       pss: 'PSS',
       rss: 'RSS',
@@ -131,8 +129,6 @@
       filterAll: 'All',
       filterUser: 'User apps',
       filterSystem: 'System',
-      filterBackground: 'Background',
-      filterUserBg: 'User background',
       back: 'Back',
       pss: 'PSS',
       rss: 'RSS',
@@ -187,7 +183,7 @@
     metric: 'pss',
     requestId: 0,
     iconsVersion: '1',
-    filter: 'userbg',
+    filter: 'user',
     query: '',
     sort: 'mem',
     busy: false,
@@ -362,8 +358,6 @@
     var list = state.apps.filter(function (app) {
       if (state.filter === 'user' && !app.user) return false;
       if (state.filter === 'system' && app.user) return false;
-      if (state.filter === 'background' && app.state === 'foreground') return false;
-      if (state.filter === 'userbg' && (!app.user || app.state === 'foreground')) return false;
       if (q && app.pkg.toLowerCase().indexOf(q) < 0 && MM.prettyName(app.pkg).toLowerCase().indexOf(q) < 0) return false;
       return true;
     });
@@ -615,8 +609,6 @@
     switch (state.filter) {
       case 'user': return t('filterUser');
       case 'system': return t('filterSystem');
-      case 'background': return t('filterBackground');
-      case 'userbg': return t('filterUserBg');
       default: return t('filterAll');
     }
   }

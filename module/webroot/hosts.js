@@ -167,6 +167,9 @@
       subsAdd: 'Добавить',
       subsUpdate: 'Обновить подписки',
       subsHint: 'Несколько списков, авто-дедупликация. Обновление — вручную.',
+      presetPlaceholder: 'Готовый список…',
+      addPreset: 'Добавить',
+      presetChoose: 'Выберите список',
       subsEmpty: 'Подписок пока нет',
       subsCount: 'доменов: {n}',
       subsAdded: 'Подписка добавлена',
@@ -245,6 +248,9 @@
       subsAdd: 'Add',
       subsUpdate: 'Update subscriptions',
       subsHint: 'Multiple lists, automatic deduplication. Updates are manual.',
+      presetPlaceholder: 'Ready-made list…',
+      addPreset: 'Add',
+      presetChoose: 'Choose a list',
       subsEmpty: 'No subscriptions yet',
       subsCount: 'domains: {n}',
       subsAdded: 'Subscription added',
@@ -608,10 +614,20 @@
         });
       });
     }
+    var presetAdd = $('h-subs-preset-add');
+    if (presetAdd) {
+      presetAdd.addEventListener('click', function () {
+        var url = $('h-subs-preset').value;
+        if (!url) { toast(t('presetChoose'), 'err'); return; }
+        run(function () { return ctl('subs-add ' + shQuote(url), 120000); }, t('subsAdded')).then(function () {
+          $('h-subs-preset').value = '';
+        });
+      });
+    }
     var subsUpdate = $('h-subs-update');
     if (subsUpdate) {
       subsUpdate.addEventListener('click', function () {
-        run(function () { return ctl('subs-update', 180000); }, t('subsUpdated'));
+        run(function () { return ctl('subs-update', 300000); }, t('subsUpdated'));
       });
     }
     var subsList = $('h-subs-list');

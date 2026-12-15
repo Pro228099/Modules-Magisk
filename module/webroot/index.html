@@ -107,7 +107,20 @@
         </details>
         <details class="bulk" id="h-subs">
           <summary data-i18n-h="subsTitle">Подписки</summary>
-          <div id="t-toolbar" class="t-toolbar">
+          <div class="t-toolbar">
+            <select id="h-subs-preset" class="t-sort">
+              <option value="" data-i18n-h="presetPlaceholder">Готовый список…</option>
+              <option value="https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts">StevenBlack Unified</option>
+              <option value="https://adaway.org/hosts.txt">AdAway</option>
+              <option value="https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt">AdGuard DNS</option>
+              <option value="https://small.oisd.nl/">OISD Small</option>
+              <option value="https://raw.githubusercontent.com/badmojr/1Hosts/master/Lite/hosts.txt">1Hosts Lite</option>
+              <option value="https://hblock.molinero.dev/hosts">hBlock</option>
+              <option value="https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext">Peter Lowe</option>
+            </select>
+            <button class="btn" id="h-subs-preset-add" type="button" data-i18n-h="addPreset">Добавить</button>
+          </div>
+          <div class="t-toolbar">
             <input id="h-subs-url" type="url" class="t-search" spellcheck="false" data-ph-h="subsUrl" autocomplete="off">
             <button class="btn" id="h-subs-add" type="button" data-i18n-h="subsAdd">Добавить</button>
           </div>
@@ -267,10 +280,8 @@
           </div>
           <div id="t-filters" class="t-filters" role="group">
             <button class="chip" data-filter="all" type="button" data-i18n-t="filterAll">Все</button>
-            <button class="chip" data-filter="user" type="button" data-i18n-t="filterUser">Пользовательские</button>
+            <button class="chip active" data-filter="user" type="button" data-i18n-t="filterUser">Пользовательские</button>
             <button class="chip" data-filter="system" type="button" data-i18n-t="filterSystem">Системные</button>
-            <button class="chip" data-filter="background" type="button" data-i18n-t="filterBackground">Фоновые</button>
-            <button class="chip active" data-filter="userbg" type="button" data-i18n-t="filterUserBg">Пользовательские в фоне</button>
           </div>
         </section>
 
