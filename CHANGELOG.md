@@ -1,3 +1,7 @@
+## v2.1.11 (2026-12-15)
+
+- feat: simplify task filters and add ready-made hosts blocklists
+
 ## v2.1.10 (2026-12-15)
 
 - fix(ui): use an in-page confirm modal; verify appops on autostart disable
