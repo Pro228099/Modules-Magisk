@@ -18,6 +18,12 @@
       listApps: 'Приложений: {n} · {mem}',
       listTotal: 'ИТОГО\t{mem}\t{n}',
       refreshHint: 'Список обновляется только по кнопке — без фонового опроса.',
+      modeProcesses: 'Процессы',
+      modeAutostart: 'Автозапуск',
+      autostartSummary: 'Приложений с автозапуском: {n}',
+      autostartBadge: 'автозапуск',
+      autostartEmpty: 'Приложения с автозапуском не найдены',
+      copyAutostartTitle: 'Modules Magisk — автозапуск',
       updated: 'Обновлено: {time}',
       searchPlaceholder: 'поиск по имени или пакету',
       sortMem: 'По памяти',
@@ -84,6 +90,12 @@
       listApps: 'Apps: {n} · {mem}',
       listTotal: 'TOTAL\t{mem}\t{n}',
       refreshHint: 'The list refreshes only on demand — no background polling.',
+      modeProcesses: 'Processes',
+      modeAutostart: 'Autostart',
+      autostartSummary: 'Autostart apps: {n}',
+      autostartBadge: 'autostart',
+      autostartEmpty: 'No autostart apps found',
+      copyAutostartTitle: 'Modules Magisk — autostart',
       updated: 'Updated: {time}',
       searchPlaceholder: 'search by name or package',
       sortMem: 'By memory',
@@ -143,6 +155,9 @@
     apps: [],
     details: null,
     activePkg: '',
+    mode: 'processes',
+    metric: 'pss',
+    requestId: 0,
     filter: 'userbg',
     query: '',
     sort: 'mem',
@@ -240,6 +255,39 @@
     return apps;
   }
 
+  function parseAutostart(out) {
+    var apps = [];
+    String(out).split(/\r?\n/).forEach(function (line) {
+      if (line.indexOf('P|') !== 0) return;
+      var p = line.split('|');
+      if (p.length < 2 || !p[1]) return;
+      apps.push({ pkg: p[1] });
+    });
+    return apps;
+  }
+
+  var CACHE_PREFIX = 'modules_magisk_tasks_v1_';
+  var CACHE_TTL = 10 * 60 * 1000;
+
+  function readCache(mode) {
+    try {
+      var raw = localStorage.getItem(CACHE_PREFIX + mode);
+      if (!raw) return null;
+      var data = JSON.parse(raw);
+      if (!data || !data.ts || !Array.isArray(data.apps)) return null;
+      if (Date.now() - data.ts > CACHE_TTL) return null;
+      return data;
+    } catch (e) { return null; }
+  }
+
+  function writeCache(mode, apps, metric) {
+    try {
+      localStorage.setItem(CACHE_PREFIX + mode, JSON.stringify({
+        ts: Date.now(), apps: apps, metric: metric || ''
+      }));
+    } catch (e) { /* ignore */ }
+  }
+
   function parseDetails(out) {
     var app = null;
     var procs = [];
@@ -291,17 +339,29 @@
     return list;
   }
 
+  function filteredAutostart() {
+    var q = state.query.trim().toLowerCase();
+    return state.apps.filter(function (app) {
+      if (!q) return true;
+      return app.pkg.toLowerCase().indexOf(q) >= 0 ||
+        MM.prettyName(app.pkg).toLowerCase().indexOf(q) >= 0;
+    }).sort(function (a, b) {
+      return MM.prettyName(a.pkg).localeCompare(MM.prettyName(b.pkg));
+    });
+  }
+
   function setBusy(value) {
     state.busy = value;
     MM.setDisabled(['t-refresh', 't-copy-list', 't-open', 't-appinfo', 't-force', 't-copy', 't-back'], value);
   }
 
   function renderList() {
+    if (state.mode === 'autostart') { renderAutostart(); return; }
     var list = $('t-list');
     if (!list) return;
     list.innerHTML = '';
     var apps = filteredApps();
-    var metric = state.apps.length ? state.apps[0].metric : 'pss';
+    var metric = state.metric || (state.apps.length ? state.apps[0].metric : 'pss');
     var total = 0;
     apps.forEach(function (app) { total += app.pss; });
     $('t-summary').textContent = t('total', {
@@ -320,7 +380,7 @@
       li.className = 't-row' + (app.protected ? ' protected' : '');
       li.setAttribute('data-pkg', app.pkg);
       li.innerHTML =
-        '<span class="t-avatar" style="background:' + MM.avatarColor(app.pkg) + '">' + esc(MM.avatarLetter(app.pkg)) + '</span>' +
+        MM.avatarHtml(app.pkg) +
         '<div class="t-row-main">' +
           '<strong>' + esc(MM.prettyName(app.pkg)) + '</strong>' +
           '<span class="t-sub">' + esc(app.pkg) + (app.pid ? ' · PID ' + esc(app.pid) : '') + '</span>' +
@@ -336,25 +396,75 @@
     list.appendChild(frag);
   }
 
+  function renderAutostart() {
+    var list = $('t-list');
+    if (!list) return;
+    list.innerHTML = '';
+    var apps = filteredAutostart();
+    $('t-summary').textContent = t('autostartSummary', { n: apps.length });
+    $('t-updated').textContent = state.updated
+      ? t('updated', { time: state.updated.toLocaleTimeString() })
+      : '—';
+    var empty = $('t-empty');
+    empty.hidden = apps.length > 0;
+    empty.textContent = state.loaded ? t('autostartEmpty') : t('loading');
+    var frag = document.createDocumentFragment();
+    apps.forEach(function (app) {
+      var li = document.createElement('li');
+      li.className = 't-row no-click';
+      li.innerHTML =
+        MM.avatarHtml(app.pkg) +
+        '<div class="t-row-main">' +
+          '<strong>' + esc(MM.prettyName(app.pkg)) + '</strong>' +
+          '<span class="t-sub">' + esc(app.pkg) + '</span>' +
+        '</div>' +
+        '<div class="t-row-meta"><span class="pill warn">' + esc(t('autostartBadge')) + '</span></div>';
+      frag.appendChild(li);
+    });
+    list.appendChild(frag);
+  }
+
   function loadList() {
+    var mode = state.mode;
     if (!state.bridge) {
       $('t-summary').textContent = t('noBridge');
       renderList();
       return Promise.resolve();
     }
+    var cached = readCache(mode);
+    if (cached) {
+      state.apps = cached.apps;
+      state.metric = cached.metric || 'pss';
+      state.loaded = true;
+      state.updated = new Date(cached.ts);
+      renderList();
+    }
     if (state.busy) return Promise.resolve();
+    var requestId = ++state.requestId;
     setBusy(true);
-    $('t-summary').textContent = t('loading');
-    $('t-empty').hidden = true;
-    $('t-list').innerHTML = '';
-    return MM.run("sh '" + state.modDir + "/bin/taskctl' list 2>&1", 60000).then(function (out) {
-      state.apps = parseList(out);
+    if (!cached) {
+      $('t-summary').textContent = t('loading');
+      $('t-empty').hidden = true;
+      $('t-list').innerHTML = '';
+    }
+    var cmd = mode === 'autostart' ? 'autostart' : 'list';
+    return MM.run("sh '" + state.modDir + "/bin/taskctl' " + cmd + " 2>&1", 60000).then(function (out) {
+      if (requestId !== state.requestId) return;
+      var apps = mode === 'autostart' ? parseAutostart(out) : parseList(out);
+      state.apps = apps;
+      state.metric = mode === 'autostart' ? '' : (apps.length ? apps[0].metric : 'pss');
       state.loaded = true;
       state.updated = new Date();
+      writeCache(mode, apps, state.metric);
       setBusy(false);
       renderList();
     }).catch(function (err) {
+      if (requestId !== state.requestId) return;
       setBusy(false);
+      if (cached) {
+        MM.toast(t('error', { e: err.message || String(err) }), 'err');
+        return;
+      }
       state.apps = [];
       var msg = t('error', { e: err.message || String(err) });
       $('t-summary').textContent = msg;
@@ -369,7 +479,7 @@
     var app = details.app;
     var avatar = $('t-app-avatar');
     if (avatar) {
-      avatar.textContent = MM.avatarLetter(app.pkg);
+      avatar.innerHTML = MM.avatarInner(app.pkg);
       avatar.style.background = MM.avatarColor(app.pkg);
     }
     $('t-app-name').textContent = MM.prettyName(app.pkg);
@@ -462,9 +572,10 @@
   }
 
   function copyList() {
+    if (state.mode === 'autostart') { copyAutostart(); return; }
     var apps = filteredApps();
     if (!apps.length) { MM.toast(t('empty')); return; }
-    var metric = state.apps.length ? state.apps[0].metric : 'pss';
+    var metric = state.metric || (state.apps.length ? state.apps[0].metric : 'pss');
     var total = 0;
     apps.forEach(function (app) { total += app.pss; });
     var mem = fmtMem(total) + ' ' + (metric === 'rss' ? t('metricRss') : t('metricPss'));
@@ -487,6 +598,27 @@
     });
   }
 
+  function copyAutostart() {
+    var apps = filteredAutostart();
+    if (!apps.length) { MM.toast(t('autostartEmpty')); return; }
+    var lines = [];
+    lines.push(t('copyAutostartTitle'));
+    lines.push(t('listUpdated', { time: state.updated ? state.updated.toLocaleString() : '—' }));
+    lines.push(t('autostartSummary', { n: apps.length }));
+    lines.push('');
+    lines.push([t('colApp'), t('colPkg')].join('\t'));
+    apps.forEach(function (app) {
+      lines.push([MM.prettyName(app.pkg), app.pkg].join('\t'));
+    });
+    lines.push('');
+    lines.push(t('autostartSummary', { n: apps.length }));
+    MM.copyText(lines.join('\n')).then(function () {
+      MM.toast(t('copiedList', { n: apps.length }));
+    }).catch(function (err) {
+      MM.toast(err.message || String(err), 'err');
+    });
+  }
+
   function bindEvents() {
     $('t-refresh').addEventListener('click', loadList);
     $('t-copy-list').addEventListener('click', copyList);
@@ -502,18 +634,40 @@
       state.sort = event.target.value;
       renderList();
     });
-    Array.prototype.forEach.call(document.querySelectorAll('#panel-tasks .chip'), function (chip) {
+    Array.prototype.forEach.call(document.querySelectorAll('#t-filters .chip'), function (chip) {
       chip.addEventListener('click', function () {
         state.filter = chip.getAttribute('data-filter');
-        Array.prototype.forEach.call(document.querySelectorAll('#panel-tasks .chip'), function (other) {
+        Array.prototype.forEach.call(document.querySelectorAll('#t-filters .chip'), function (other) {
           other.classList.toggle('active', other === chip);
         });
         renderList();
       });
     });
+    Array.prototype.forEach.call(document.querySelectorAll('#panel-tasks [data-mode]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var mode = btn.getAttribute('data-mode');
+        if (state.mode === mode) return;
+        state.mode = mode;
+        state.requestId++;
+        state.busy = false;
+        state.loaded = false;
+        state.apps = [];
+        state.updated = null;
+        setBusy(false);
+        Array.prototype.forEach.call(document.querySelectorAll('#panel-tasks [data-mode]'), function (other) {
+          other.classList.toggle('active', other === btn);
+        });
+        $('t-filters').hidden = (mode === 'autostart');
+        $('t-sort').hidden = (mode === 'autostart');
+        $('t-toolbar').classList.toggle('single', mode === 'autostart');
+        $('t-list').innerHTML = '';
+        $('t-empty').hidden = true;
+        loadList();
+      });
+    });
     $('t-list').addEventListener('click', function (event) {
       var row = event.target.closest('.t-row');
-      if (row) showDetails(row.getAttribute('data-pkg'));
+      if (row && row.getAttribute('data-pkg')) showDetails(row.getAttribute('data-pkg'));
     });
     $('t-back').addEventListener('click', hideDetails);
     $('t-open').addEventListener('click', function () {

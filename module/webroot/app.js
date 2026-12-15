@@ -421,6 +421,21 @@
     return palette[hash % palette.length];
   }
 
+  function escHtml(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+    });
+  }
+
+  function avatarInner(pkg) {
+    return '<span class="t-avatar-letter">' + escHtml(avatarLetter(pkg)) + '</span>' +
+      '<img class="t-icon" src="icons/' + encodeURIComponent(pkg) + '.png" alt="" loading="lazy" onerror="this.remove()">';
+  }
+
+  function avatarHtml(pkg) {
+    return '<span class="t-avatar" style="background:' + avatarColor(pkg) + '">' + avatarInner(pkg) + '</span>';
+  }
+
   window.MM = {
     register: register,
     run: run,
@@ -436,6 +451,8 @@
     prettyName: prettyName,
     avatarLetter: avatarLetter,
     avatarColor: avatarColor,
+    avatarHtml: avatarHtml,
+    avatarInner: avatarInner,
     lang: function () { return lang; },
     setLang: setLang
   };

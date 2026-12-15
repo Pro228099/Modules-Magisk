@@ -133,7 +133,7 @@
       var action = app.disabled ? 'enable' : 'disable';
       var label = app.disabled ? t('enable') : t('disable');
       li.innerHTML =
-        '<span class="t-avatar" style="background:' + MM.avatarColor(app.pkg) + '">' + esc(MM.avatarLetter(app.pkg)) + '</span>' +
+        MM.avatarHtml(app.pkg) +
         '<div class="t-row-main">' +
           '<strong>' + esc(MM.prettyName(app.pkg)) + '</strong>' +
           '<span class="t-sub">' + esc(app.pkg) + '</span>' +

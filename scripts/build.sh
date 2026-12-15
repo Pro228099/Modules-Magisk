@@ -21,6 +21,26 @@ find "$STAGE" -type f -exec chmod 0644 {} +
 chmod 0755 "$STAGE"/*.sh "$STAGE/bin/hostsctl" "$STAGE/bin/taskctl" "$STAGE/bin/diagctl" "$STAGE/bin/dns-cleanup.sh" \
   "$STAGE/bin/notif-ctl.sh" "$STAGE/bin/notif-scheduler.sh" "$STAGE/bin/notif-supervisor.sh" "$STAGE/bin/btctl" 2>/dev/null || true
 
+# --- real app icons helper (dex) ---
+SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}
+ANDROID_JAR=${ANDROID_JAR:-$(ls "$SDK"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -n 1)}
+D8_BIN=${D8_BIN:-$(ls "$SDK"/build-tools/*/d8 2>/dev/null | sort -V | tail -n 1)}
+if [ -n "$ANDROID_JAR" ] && [ -n "$D8_BIN" ] && command -v javac >/dev/null 2>&1; then
+  _dex=$(mktemp -d)
+  if javac -source 8 -target 8 -cp "$ANDROID_JAR" -d "$_dex/classes" "$ROOT/tools/AppIcons.java" >/dev/null 2>&1 \
+     && "$D8_BIN" --lib "$ANDROID_JAR" --output "$_dex" "$_dex/classes"/*.class >/dev/null 2>&1 \
+     && [ -f "$_dex/classes.dex" ]; then
+    cp "$_dex/classes.dex" "$STAGE/bin/appicons.dex"
+    chmod 0644 "$STAGE/bin/appicons.dex"
+    echo "appicons.dex: built"
+  else
+    echo "appicons.dex: skipped (compile failed)" >&2
+  fi
+  rm -rf "$_dex"
+else
+  echo "appicons.dex: skipped (no Android SDK/javac)" >&2
+fi
+
 mkdir -p "$ROOT/dist"
 OUT="$ROOT/dist/Modules-Magisk-$VERSION.zip"
 rm -f "$OUT"

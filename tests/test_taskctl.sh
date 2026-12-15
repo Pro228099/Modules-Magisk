@@ -62,7 +62,20 @@ exit 1
 EOF
 cat >"$BIN/ps" <<'EOF'
 #!/bin/sh
-cat "$TASK_TEST_FIX/ps.txt"
+case "$*" in
+  *"PID,UID"*) printf 'PID UID\n100 10100\n101 10100\n200 1000\n300 10200\n' ;;
+  *) cat "$TASK_TEST_FIX/ps.txt" ;;
+esac
+EOF
+cat >"$BIN/cmd" <<'EOF'
+#!/bin/sh
+if [ "$1" = package ] && [ "$2" = query-receivers ]; then
+  case "$*" in
+    *BOOT_COMPLETED*) printf 'com.app/.BootReceiver\ncom.other/.Boot\n' ;;
+    *LOCKED_BOOT_COMPLETED*) printf 'com.app/.LockedBoot\n' ;;
+  esac
+fi
+exit 0
 EOF
 cat >"$BIN/am" <<'EOF'
 #!/bin/sh
@@ -102,6 +115,7 @@ export TASK_HZ=100
 export TASK_PROTECTED="android com.android.systemui com.android.bluetooth"
 export TASK_PM_BIN="$BIN/pm"
 export TASK_DATA_DIR="$TMP/tasks"
+export TASK_CMD_BIN="$BIN/cmd"
 
 pass=0
 fail=0
@@ -188,6 +202,12 @@ sh "$CTL" disable com.other.system >/dev/null 2>&1
 check 'restore debloat' 'ok' "$(sh "$CTL" restore-debloat 2>&1)"
 has 'restore calls enable' 'enable com.other.system' "$(cat "$FIX/pm.log" 2>/dev/null)"
 check 'backup cleared after restore' '' "$(cat "$TMP/tasks/debloat.bak" 2>/dev/null)"
+
+# --- autostart ---
+out=$(sh "$CTL" autostart 2>&1)
+has 'autostart app' 'P|com.app' "$out"
+has 'autostart other' 'P|com.other' "$out"
+check 'autostart dedupe' '1' "$(printf '%s\n' "$out" | grep -c 'P|com.app')"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

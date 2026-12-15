@@ -107,7 +107,7 @@
         </details>
         <details class="bulk" id="h-subs">
           <summary data-i18n-h="subsTitle">Подписки</summary>
-          <div class="t-toolbar">
+          <div id="t-toolbar" class="t-toolbar">
             <input id="h-subs-url" type="url" class="t-search" spellcheck="false" data-ph-h="subsUrl" autocomplete="off">
             <button class="btn" id="h-subs-add" type="button" data-i18n-h="subsAdd">Добавить</button>
           </div>
@@ -254,14 +254,18 @@
         </section>
 
         <section class="card options-card">
-          <div class="t-toolbar">
+          <div class="t-modes" role="group">
+            <button class="chip active" data-mode="processes" type="button" data-i18n-t="modeProcesses">Процессы</button>
+            <button class="chip" data-mode="autostart" type="button" data-i18n-t="modeAutostart">Автозапуск</button>
+          </div>
+          <div id="t-toolbar" class="t-toolbar">
             <input id="t-search" type="search" class="t-search" data-ph-t="searchPlaceholder" autocomplete="off">
             <select id="t-sort" class="t-sort">
               <option value="mem" data-i18n-t="sortMem">По памяти</option>
               <option value="name" data-i18n-t="sortName">По имени</option>
             </select>
           </div>
-          <div class="t-filters" role="group">
+          <div id="t-filters" class="t-filters" role="group">
             <button class="chip" data-filter="all" type="button" data-i18n-t="filterAll">Все</button>
             <button class="chip" data-filter="user" type="button" data-i18n-t="filterUser">Пользовательские</button>
             <button class="chip" data-filter="system" type="button" data-i18n-t="filterSystem">Системные</button>

@@ -87,6 +87,17 @@
   этого нужен нативный helper, а не shell.
 - **«Копировать список»** — копирует текущий видимый список
   (фильтр/поиск/сортировка) как TSV: PSS, процессы, статус, приложение, пакет.
+- **Вкладка «Автозапуск»** — приложения с receivers для `BOOT_COMPLETED`,
+  `LOCKED_BOOT_COMPLETED`, `MY_PACKAGE_REPLACED` и `QUICKBOOT_POWERON`
+  (через `cmd package query-receivers`).
+- **Реальные иконки** — helper `appicons.dex` (Java,
+  `PackageManager.getApplicationIcon`) генерирует PNG в `webroot/icons` при
+  загрузке и в фоне; если helper недоступен/заблокирован, показывается
+  цветной буквенный аватар.
+- **Кэш списка** в `localStorage` на 10 минут: при открытии сразу показывается
+  прошлый список, затем он обновляется — это убирает ощущение зависания.
+- **Быстрый скан**: UID берётся одним `ps`-проходом, `oom_score_adj` читается
+  без fork на каждый процесс.
 
 ### 4. Bluetooth — блокировка медиа-сигналов наушников
 
@@ -196,12 +207,14 @@ module/
   bin/notif-scheduler.sh  минутный цикл планировщика
   bin/taskctl          диспетчер задач + деблоат
   bin/diagctl          сборка диагностики для копирования
+  bin/appicons.dex     helper реальных иконок (собирается CI)
   bin/dns-cleanup.sh   миграция: остановить старый DNS-демон
   bin/btctl            CLI блокировки Bluetooth (AVRCP)
   bt.conf              шаблон конфига Bluetooth
   webroot/             единый WebUI: index.html, style.css,
                        app.js (мост/навигация/i18n), hosts.js,
                        notifications.js, tasks.js, bt.js, debloat.js, logs.js
+tools/AppIcons.java    исходник helper-а иконок (javac + d8 в CI)
 tests/                 shell- и JS-тесты
 scripts/build.sh       сборка zip
 update.json            апдейтер Magisk
@@ -221,8 +234,10 @@ update.json            апдейтер Magisk
 - Bluetooth-блокировка отключает AVRCP Target глобально (для всех
   BT-устройств) и не перехватывает HID-кнопки, если наушники шлют их как
   клавиатуру.
-- Диспетчер задач показывает удобные названия и цветные буквенные аватары;
-  настоящие иконки APK не извлекаются (нужен нативный helper).
+- Реальные иконки извлекает `appicons.dex` через `app_process`; на прошивках,
+  где hidden API/`app_process` заблокированы, остаётся буквенный аватар.
+- «Автозапуск» использует `cmd package query-receivers`; на старых Android
+  команда может отсутствовать, тогда список пуст.
 - PSS берётся из `dumpsys meminfo`; на старых/кастомных прошивках формат может
   отличаться — тогда используется RSS из `ps`.
 - `am force-stop` может быть перезапущен системой, а `kill` убивает только
@@ -241,8 +256,8 @@ MIT — см. [LICENSE](LICENSE).
 (RU/EN): a systemless **hosts** editor (block/redirect, multiple subscriptions,
 pause), a silent-mode / Do Not Disturb **scheduler**, a **Bluetooth**
 media-control blocker, a **task manager** (apps by PSS, processes, uptime,
-force-stop/kill, copy list) and a **system-app debloater** with a backup and
-restore. A bottom **Logs** screen copies a diagnostics bundle. Works on Magisk,
+force-stop/kill, copy list, autostart tab, real icons with letter fallback) and
+a **system-app debloater** with a backup and restore. A bottom **Logs** screen copies a diagnostics bundle. Works on Magisk,
 KernelSU and APatch; Android 8+ (API 26). Auto-updates through `updateJson`.
 Data lives under `/data/adb/modules_magisk/`. Remove the old separate modules
 before installing this one.

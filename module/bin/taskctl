@@ -15,6 +15,9 @@ AM_BIN=${TASK_AM_BIN:-am}
 MONKEY_BIN=${TASK_MONKEY_BIN:-monkey}
 KILL_BIN=${TASK_KILL_BIN:-kill}
 PM_BIN=${TASK_PM_BIN:-pm}
+CMD_BIN=${TASK_CMD_BIN:-cmd}
+ICON_DIR=${TASK_ICON_DIR:-$MODDIR/webroot/icons}
+APPICONS_DEX=${TASK_APPICONS_DEX:-$MODDIR/bin/appicons.dex}
 TASK_DATA_DIR=${TASK_DATA_DIR:-/data/adb/modules_magisk/tasks}
 DEBLOAT_BAK=$TASK_DATA_DIR/debloat.bak
 HZ=${TASK_HZ:-100}
@@ -126,6 +129,45 @@ extract_ps_default() {
   '
 }
 
+ensure_icons() {
+  [ -f "$APPICONS_DEX" ] || return 0
+  _ap=$(command -v app_process 2>/dev/null || command -v app_process64 2>/dev/null)
+  [ -n "$_ap" ] || return 0
+  mkdir -p "$ICON_DIR" 2>/dev/null || return 0
+  _marker=$ICON_DIR/.last
+  _now=$(date +%s 2>/dev/null)
+  _last=$(cat "$_marker" 2>/dev/null)
+  case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
+  case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+  [ $((_now - _last)) -le 600 ] && return 0
+  printf '%s\n' "$_now" >"$_marker" 2>/dev/null
+  ( CLASSPATH="$APPICONS_DEX" "$_ap" /system/bin com.modulesmagisk.AppIcons "$ICON_DIR" >/dev/null 2>&1 ) &
+}
+
+build_uid_map() {
+  "$PS_BIN" -A -o PID,UID 2>/dev/null | awk '
+    NR == 1 { next }
+    $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { print $1 "|" $2 }
+  ' >"$tmp/uids"
+  if [ ! -s "$tmp/uids" ]; then
+    "$PS_BIN" -A -o PID,USER 2>/dev/null | awk '
+      NR == 1 { next }
+      $1 !~ /^[0-9]+$/ { next }
+      u=$2
+      if (u ~ /^[0-9]+$/) { print $1 "|" u; next }
+      if (u ~ /^u[0-9]+_a[0-9]+$/) {
+        split(u, p, "_"); sub(/^u/, "", p[1]); sub(/^a/, "", p[2]);
+        print $1 "|" (p[1] * 100000 + 10000 + p[2]); next
+      }
+      if (u ~ /^u[0-9]+_i[0-9]+$/) {
+        split(u, p, "_"); sub(/^u/, "", p[1]); sub(/^i/, "", p[2]);
+        print $1 "|" (p[1] * 100000 + 90000 + p[2]); next
+      }
+      if (u == "root" || u == "system") { print $1 "|0"; next }
+    ' >"$tmp/uids"
+  fi
+}
+
 build_raw() {
   extract_meminfo >"$tmp/memraw"
   if [ -s "$tmp/memraw" ]; then
@@ -138,16 +180,22 @@ build_raw() {
     cp "$tmp/psraw" "$tmp/raw"
   fi
   [ -s "$tmp/raw" ] || return 1
+  build_uid_map
+  awk -F'|' 'FILENAME == ARGV[1] { u[$1] = $2; next } { print $0 "|" (u[$3] != "" ? u[$3] : "") }' \
+    "$tmp/uids" "$tmp/raw" >"$tmp/raw2"
   : >"$tmp/procs"
-  while IFS='|' read -r _pss _name _pid _type; do
+  while IFS='|' read -r _pss _name _pid _type _uid; do
     [ -n "$_pid" ] || continue
-    _uid=$(uid_of "$_pid")
+    [ -n "$_uid" ] || _uid=$(uid_of "$_pid")
     [ -n "$_uid" ] || continue
-    _adj=$(adj_of "$_pid")
+    _adj=""
+    if [ -r "$PROC_DIR/$_pid/oom_score_adj" ]; then
+      IFS= read -r _adj <"$PROC_DIR/$_pid/oom_score_adj" || _adj=""
+    fi
     _st=$(state_of "$_type" "$_adj")
     _pkg=$(pkg_of "$_name")
     printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$_pkg" "$_pss" "$_pid" "$_name" "$_uid" "$_adj" "$_st" "$metric" >>"$tmp/procs"
-  done <"$tmp/raw"
+  done <"$tmp/raw2"
   [ -s "$tmp/procs" ]
 }
 
@@ -180,6 +228,7 @@ group_apps() {
 }
 
 cmd_list() {
+  ensure_icons
   build_raw || die "cannot read process list"
   group_apps
 }
@@ -187,6 +236,7 @@ cmd_list() {
 cmd_details() {
   want_pkg=${1:-}
   [ -n "$want_pkg" ] || die "package required"
+  ensure_icons
   build_raw || die "cannot read process list"
   awk -F'|' -v want="$want_pkg" -v protected="$PROTECTED" '
     function isprot(p,   a,i) { split(protected, a, " "); for (i in a) if (p == a[i]) return 1; return 0 }
@@ -270,6 +320,7 @@ cmd_appinfo() {
 }
 
 cmd_packages() {
+  ensure_icons
   "$PM_BIN" list packages -s 2>/dev/null | sed 's/^package://' >"$tmp/sys"
   "$PM_BIN" list packages -d 2>/dev/null | sed 's/^package://' >"$tmp/dis"
   awk -v protected="$PROTECTED" '
@@ -313,6 +364,24 @@ cmd_restore_debloat() {
   printf 'ok\n'
 }
 
+cmd_autostart() {
+  ensure_icons
+  : >"$tmp/autostart"
+  for _intent in \
+    android.intent.action.BOOT_COMPLETED \
+    android.intent.action.LOCKED_BOOT_COMPLETED \
+    android.intent.action.MY_PACKAGE_REPLACED \
+    android.intent.action.QUICKBOOT_POWERON; do
+    "$CMD_BIN" package query-receivers --brief -a "$_intent" 2>/dev/null \
+      | sed 's#/.*##' \
+      | grep -E '^[A-Za-z0-9._]+$' >>"$tmp/autostart" || true
+  done
+  sort -u "$tmp/autostart" | while IFS= read -r _pkg; do
+    [ -n "$_pkg" ] || continue
+    printf 'P|%s\n' "$_pkg"
+  done
+}
+
 cmd_version() {
   sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1
 }
@@ -331,6 +400,7 @@ taskctl — task manager
   disable <package>    pm disable-user (protected refused, backed up)
   enable <package>     pm enable
   restore-debloat      re-enable every package in the backup
+  autostart            apps with boot/self-start receivers: P|package
   version
 EOF
 }
@@ -346,6 +416,7 @@ case "${1:-list}" in
   disable) cmd_disable "${2:-}" ;;
   enable) cmd_enable "${2:-}" ;;
   restore-debloat) cmd_restore_debloat ;;
+  autostart) cmd_autostart ;;
   version) cmd_version ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;

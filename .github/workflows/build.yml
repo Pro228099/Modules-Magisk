@@ -125,6 +125,21 @@ jobs:
             printf 'code=%s\n' "$VERSION_CODE"
           } >>"$GITHUB_OUTPUT"
 
+      - name: Android tools for icon helper
+        run: |
+          if ! command -v javac >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y openjdk-17-jdk-headless
+          fi
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ -n "$SDK" ]; then
+            SDKMANAGER=$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -1)
+            if [ -n "$SDKMANAGER" ]; then
+              yes | timeout 120 "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+              yes | timeout 300 "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" >/dev/null 2>&1 || true
+            fi
+          fi
+
       - name: Build module zip
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
