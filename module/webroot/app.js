@@ -427,13 +427,14 @@
     });
   }
 
-  function avatarInner(pkg) {
+  function avatarInner(pkg, version) {
     return '<span class="t-avatar-letter">' + escHtml(avatarLetter(pkg)) + '</span>' +
-      '<img class="t-icon" src="icons/' + encodeURIComponent(pkg) + '.png" alt="" loading="lazy" onerror="this.remove()">';
+      '<img class="t-icon" src="icons/' + encodeURIComponent(pkg) + '.png?v=' +
+      encodeURIComponent(version || '1') + '" alt="" loading="lazy" onerror="this.remove()">';
   }
 
-  function avatarHtml(pkg) {
-    return '<span class="t-avatar" style="background:' + avatarColor(pkg) + '">' + avatarInner(pkg) + '</span>';
+  function avatarHtml(pkg, version) {
+    return '<span class="t-avatar" style="background:' + avatarColor(pkg) + '">' + avatarInner(pkg, version) + '</span>';
   }
 
   window.MM = {

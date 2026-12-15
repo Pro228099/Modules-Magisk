@@ -53,7 +53,8 @@
     busy: false,
     loaded: false,
     inited: false,
-    searchTimer: null
+    searchTimer: null,
+    iconsVersion: '1'
   };
 
   function t(key, params) {
@@ -133,7 +134,7 @@
       var action = app.disabled ? 'enable' : 'disable';
       var label = app.disabled ? t('enable') : t('disable');
       li.innerHTML =
-        MM.avatarHtml(app.pkg) +
+        MM.avatarHtml(app.pkg, state.iconsVersion) +
         '<div class="t-row-main">' +
           '<strong>' + esc(MM.prettyName(app.pkg)) + '</strong>' +
           '<span class="t-sub">' + esc(app.pkg) + '</span>' +
@@ -150,6 +151,7 @@
   }
 
   function load() {
+    state.iconsVersion = String(Date.now());
     if (!state.bridge) {
       $('db-summary').textContent = t('noBridge');
       render();

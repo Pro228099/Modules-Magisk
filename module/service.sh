@@ -22,26 +22,14 @@ if [ -f "$MODDIR/bin/dns-cleanup.sh" ]; then
 fi
 
 # --- App icons for the task manager / debloater (background, once per boot) ---
-if [ -f "$MODDIR/bin/appicons.dex" ]; then
-  (
-    i=0
-    while [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ] && [ "$i" -lt 90 ]; do
-      sleep 2
-      i=$((i + 1))
-    done
-    sleep 5
-    _ap=$(command -v app_process 2>/dev/null || command -v app_process64 2>/dev/null)
-    [ -n "$_ap" ] || exit 0
-    mkdir -p "$MODDIR/webroot/icons" 2>/dev/null || exit 0
-    _marker="$MODDIR/webroot/icons/.last"
-    _now=$(date +%s 2>/dev/null)
-    _last=$(cat "$_marker" 2>/dev/null)
-    case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
-    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-    [ $((_now - _last)) -le 600 ] && exit 0
-    printf '%s\n' "$_now" >"$_marker" 2>/dev/null
-    CLASSPATH="$MODDIR/bin/appicons.dex" "$_ap" /system/bin com.modulesmagisk.AppIcons "$MODDIR/webroot/icons" >/dev/null 2>&1
-  ) &
+if [ -f "$MODDIR/bin/appicons.dex" ] && [ -f "$MODDIR/bin/icon-boot.sh" ]; then
+  if command -v setsid >/dev/null 2>&1; then
+    setsid sh "$MODDIR/bin/icon-boot.sh" >/dev/null 2>&1 &
+  elif command -v nohup >/dev/null 2>&1; then
+    nohup sh "$MODDIR/bin/icon-boot.sh" >/dev/null 2>&1 &
+  else
+    sh "$MODDIR/bin/icon-boot.sh" >/dev/null 2>&1 &
+  fi
 fi
 
 # --- Уведомления: планировщик тихого режима ---

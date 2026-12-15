@@ -24,6 +24,12 @@
       autostartBadge: 'автозапуск',
       autostartEmpty: 'Приложения с автозапуском не найдены',
       copyAutostartTitle: 'Modules Magisk — автозапуск',
+      autostartBoot: 'boot',
+      autostartJob: 'job',
+      autostartAlarm: 'alarm',
+      colBoot: 'boot',
+      colJob: 'job',
+      colAlarm: 'alarm',
       updated: 'Обновлено: {time}',
       searchPlaceholder: 'поиск по имени или пакету',
       sortMem: 'По памяти',
@@ -96,6 +102,12 @@
       autostartBadge: 'autostart',
       autostartEmpty: 'No autostart apps found',
       copyAutostartTitle: 'Modules Magisk — autostart',
+      autostartBoot: 'boot',
+      autostartJob: 'job',
+      autostartAlarm: 'alarm',
+      colBoot: 'boot',
+      colJob: 'job',
+      colAlarm: 'alarm',
       updated: 'Updated: {time}',
       searchPlaceholder: 'search by name or package',
       sortMem: 'By memory',
@@ -158,6 +170,7 @@
     mode: 'processes',
     metric: 'pss',
     requestId: 0,
+    iconsVersion: '1',
     filter: 'userbg',
     query: '',
     sort: 'mem',
@@ -261,7 +274,12 @@
       if (line.indexOf('P|') !== 0) return;
       var p = line.split('|');
       if (p.length < 2 || !p[1]) return;
-      apps.push({ pkg: p[1] });
+      apps.push({
+        pkg: p[1],
+        boot: p[2] === '1',
+        job: p[3] === '1',
+        alarm: p[4] === '1'
+      });
     });
     return apps;
   }
@@ -380,7 +398,7 @@
       li.className = 't-row' + (app.protected ? ' protected' : '');
       li.setAttribute('data-pkg', app.pkg);
       li.innerHTML =
-        MM.avatarHtml(app.pkg) +
+        MM.avatarHtml(app.pkg, state.iconsVersion) +
         '<div class="t-row-main">' +
           '<strong>' + esc(MM.prettyName(app.pkg)) + '</strong>' +
           '<span class="t-sub">' + esc(app.pkg) + (app.pid ? ' · PID ' + esc(app.pid) : '') + '</span>' +
@@ -412,13 +430,21 @@
     apps.forEach(function (app) {
       var li = document.createElement('li');
       li.className = 't-row no-click';
+      var badges = [];
+      if (app.boot) badges.push(t('autostartBoot'));
+      if (app.job) badges.push(t('autostartJob'));
+      if (app.alarm) badges.push(t('autostartAlarm'));
+      if (!badges.length) badges.push(t('autostartBadge'));
+      var badgeHtml = badges.map(function (badge) {
+        return '<span class="pill warn">' + esc(badge) + '</span>';
+      }).join(' ');
       li.innerHTML =
-        MM.avatarHtml(app.pkg) +
+        MM.avatarHtml(app.pkg, state.iconsVersion) +
         '<div class="t-row-main">' +
           '<strong>' + esc(MM.prettyName(app.pkg)) + '</strong>' +
           '<span class="t-sub">' + esc(app.pkg) + '</span>' +
         '</div>' +
-        '<div class="t-row-meta"><span class="pill warn">' + esc(t('autostartBadge')) + '</span></div>';
+        '<div class="t-row-meta">' + badgeHtml + '</div>';
       frag.appendChild(li);
     });
     list.appendChild(frag);
@@ -426,6 +452,7 @@
 
   function loadList() {
     var mode = state.mode;
+    state.iconsVersion = String(Date.now());
     if (!state.bridge) {
       $('t-summary').textContent = t('noBridge');
       renderList();
@@ -479,7 +506,7 @@
     var app = details.app;
     var avatar = $('t-app-avatar');
     if (avatar) {
-      avatar.innerHTML = MM.avatarInner(app.pkg);
+      avatar.innerHTML = MM.avatarInner(app.pkg, state.iconsVersion);
       avatar.style.background = MM.avatarColor(app.pkg);
     }
     $('t-app-name').textContent = MM.prettyName(app.pkg);
@@ -606,9 +633,12 @@
     lines.push(t('listUpdated', { time: state.updated ? state.updated.toLocaleString() : '—' }));
     lines.push(t('autostartSummary', { n: apps.length }));
     lines.push('');
-    lines.push([t('colApp'), t('colPkg')].join('\t'));
+    lines.push([t('colApp'), t('colPkg'), t('colBoot'), t('colJob'), t('colAlarm')].join('\t'));
     apps.forEach(function (app) {
-      lines.push([MM.prettyName(app.pkg), app.pkg].join('\t'));
+      lines.push([
+        MM.prettyName(app.pkg), app.pkg,
+        app.boot ? '1' : '0', app.job ? '1' : '0', app.alarm ? '1' : '0'
+      ].join('\t'));
     });
     lines.push('');
     lines.push(t('autostartSummary', { n: apps.length }));

@@ -54,6 +54,8 @@ cat >"$BIN/dumpsys" <<'EOF'
 #!/bin/sh
 if [ "$1" = meminfo ] && [ $# -eq 1 ]; then cat "$TASK_TEST_FIX/meminfo.txt"; exit 0; fi
 if [ "$1" = meminfo ] && [ $# -eq 2 ]; then exit 0; fi
+if [ "$1" = jobscheduler ]; then printf 'JOB #u0a101/1: com.other/.JobService\n'; exit 0; fi
+if [ "$1" = alarm ]; then printf 'RTC_WAKEUP #0: Alarm{... com.cached/.AlarmReceiver}\n'; exit 0; fi
 exit 1
 EOF
 cat >"$BIN/false" <<'EOF'
@@ -116,6 +118,7 @@ export TASK_PROTECTED="android com.android.systemui com.android.bluetooth"
 export TASK_PM_BIN="$BIN/pm"
 export TASK_DATA_DIR="$TMP/tasks"
 export TASK_CMD_BIN="$BIN/cmd"
+export TASK_DUMPSYS_BIN="$BIN/dumpsys"
 
 pass=0
 fail=0
@@ -205,9 +208,11 @@ check 'backup cleared after restore' '' "$(cat "$TMP/tasks/debloat.bak" 2>/dev/n
 
 # --- autostart ---
 out=$(sh "$CTL" autostart 2>&1)
-has 'autostart app' 'P|com.app' "$out"
-has 'autostart other' 'P|com.other' "$out"
+has 'autostart boot app' 'P|com.app|1|0|0' "$out"
+has 'autostart job' 'P|com.other|1|1|0' "$out"
+has 'autostart alarm' 'P|com.cached|0|0|1' "$out"
 check 'autostart dedupe' '1' "$(printf '%s\n' "$out" | grep -c 'P|com.app')"
+has 'icons status' 'count=0' "$(sh "$CTL" icons 2>&1)"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
