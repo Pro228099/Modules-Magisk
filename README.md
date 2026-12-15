@@ -1,6 +1,6 @@
 # Modules Magisk
 
-Четыре инструмента в одном: **Hosts**, **Уведомления**, **Bluetooth** и **Задачи**.
+Пять инструментов в одном: **Hosts**, **Уведомления**, **Bluetooth**, **Задачи** и **Деблоат**.
 Один устанавливаемый модуль, один общий WebUI для **KsuWebUI** на русском и
 английском, одно автообновление через Magisk.
 
@@ -8,7 +8,12 @@
 8 (API 26). Некоторые функции (DND через `cmd`, AVRCP) могут требовать более
 новых прошивок.
 
-## Четыре вкладки
+## Главный экран
+
+Сверху — карточки инструментов с иконками и кратким описанием. Внутри карточки
+открывается свой экран, кнопка «←» возвращает на главный. Внизу — небольшая
+кнопка «Логи».
+
 
 ### 1. Hosts — редактор systemless hosts
 
@@ -19,6 +24,13 @@
 - **Списки** — обе вкладки показывают текущие записи, их можно удалять.
 - **Массовый импорт** — вставка списка строками (`домен` или `ip домен`).
 - **Поддомены** — галочка добавляет частые поддомены (`www`, `m`, `api`…).
+- **Подписки** — несколько URL-списков (hosts/AdGuard/plain), кнопка
+  «Обновить подписки», авто-дедупликация при сохранении. Расписания нет:
+  обновление только вручную.
+- **Пауза** — выключатель «Блокировка включена» временно убирает блоки из
+  `hosts`, сохраняя список; повторное включение возвращает.
+- **Исключения** — `remove-domain` запоминает домен, чтобы подписка не вернула
+  его при следующем обновлении.
 - **Файл** — просмотр и копирование текущего `hosts`, а также удаление домена
   из файла целиком (включая записи вне маркеров). После удаления домен снова
   разрешается через DNS.
@@ -70,8 +82,11 @@
 - Критические системные пакеты (`android`, `com.android.systemui`,
   `com.android.phone`, `com.android.bluetooth`, `com.android.providers.settings`,
   `com.android.server.telecom`, `com.android.shell`) защищены от остановки.
-- Показываются имена пакетов: разворачивать локализованные названия всех
-  приложений через shell дорого и ненадёжно на разных прошивках.
+- Названия приложений показываются в удобном виде (например, `Spotify Music`),
+  рядом — цветной буквенный аватар. Настоящие иконки APK не извлекаются: для
+  этого нужен нативный helper, а не shell.
+- **«Копировать список»** — копирует текущий видимый список
+  (фильтр/поиск/сортировка) как TSV: PSS, процессы, статус, приложение, пакет.
 
 ### 4. Bluetooth — блокировка медиа-сигналов наушников
 
@@ -93,6 +108,23 @@
 для одних наушников — это ограничение самого Android-свойства. Если наушники
 шлют кнопки не по AVRCP, а как HID-клавиатуру, это свойство их не остановит.
 
+### 5. Деблоат — системные приложения
+
+- Список системных приложений; отключение (`pm disable-user --user 0`) и
+  включение (`pm enable`).
+- Критические пакеты защищены (тот же список, что в задачах).
+- Перед отключением пакет записывается в
+  `/data/adb/modules_magisk/tasks/debloat.bak`; кнопка «Восстановить все»
+  включает всё обратно.
+- Осторожно: отключение системных приложений может нарушить работу устройства.
+
+## Логи и диагностика
+
+Кнопка «Логи» внизу открывает экран с логами уведомлений и Bluetooth.
+«Копировать диагностику» собирает версию, модель/Android, статусы
+Hosts/Notifications/Bluetooth/Tasks и последние строки логов в один текст —
+удобно приложить к обращению.
+
 ## Установка
 
 1. Скачайте `Modules-Magisk-*.zip` из [релизов](https://github.com/Pro228099/Modules-Magisk/releases).
@@ -102,8 +134,8 @@
    два демона сразу. Старый Private DNS-демон останавливается, а настройка
    Private DNS восстанавливается автоматически при обновлении/удалении.
 4. Перезагрузите устройство.
-5. Откройте модуль в **KsuWebUI** — там четыре вкладки. Внизу показывается
-   фактическая версия установленного модуля (читается из `module.prop`).
+5. Откройте модуль в **KsuWebUI** — главный экран с пятью карточками; внизу
+   кнопка «Логи», а в футере — фактическая версия модуля.
 
 ## Обновление
 
@@ -121,14 +153,15 @@ CI на каждый пуш в `main` поднимает patch-версию, с�
 
 | Что | Путь |
 |-----|------|
-| hosts (кэш/временные файлы) | `/data/adb/modules_magisk/hosts/` |
+| hosts (config, подписки, кэш, пауза) | `/data/adb/modules_magisk/hosts/` |
 | уведомления (config, state, log, lock) | `/data/adb/modules_magisk/notifications/` |
 | Bluetooth (config, log) | `/data/adb/modules_magisk/bluetooth/` |
+| задачи (бэкап деблоата) | `/data/adb/modules_magisk/tasks/` |
 
 Сам systemless hosts, как и раньше, живёт в отдельном модуле
 `/data/adb/modules/hosts/system/etc/hosts` (его создаёт `hostsctl`).
-Диспетчер задач не хранит данных: он читает `/proc` и `dumpsys meminfo` по
-запросу.
+Диспетчер задач читает `/proc` и `dumpsys meminfo` по запросу; в `tasks/`
+хранится только бэкап отключённых системных приложений.
 
 ## Сборка и тесты
 
@@ -161,13 +194,14 @@ module/
   bin/notif-lib.sh     библиотека планировщика уведомлений
   bin/notif-ctl.sh     CLI уведомлений (tick/status/restore/version)
   bin/notif-scheduler.sh  минутный цикл планировщика
-  bin/taskctl          диспетчер задач (PSS, процессы, действия)
+  bin/taskctl          диспетчер задач + деблоат
+  bin/diagctl          сборка диагностики для копирования
   bin/dns-cleanup.sh   миграция: остановить старый DNS-демон
   bin/btctl            CLI блокировки Bluetooth (AVRCP)
   bt.conf              шаблон конфига Bluetooth
   webroot/             единый WebUI: index.html, style.css,
-                       app.js (мост/вкладки/i18n), hosts.js,
-                       notifications.js, tasks.js, bt.js
+                       app.js (мост/навигация/i18n), hosts.js,
+                       notifications.js, tasks.js, bt.js, debloat.js, logs.js
 tests/                 shell- и JS-тесты
 scripts/build.sh       сборка zip
 update.json            апдейтер Magisk
@@ -187,13 +221,15 @@ update.json            апдейтер Magisk
 - Bluetooth-блокировка отключает AVRCP Target глобально (для всех
   BT-устройств) и не перехватывает HID-кнопки, если наушники шлют их как
   клавиатуру.
-- Диспетчер задач показывает имена пакетов, а не локализованные названия:
-  разворачивание label всех приложений через shell дорого и ненадёжно.
+- Диспетчер задач показывает удобные названия и цветные буквенные аватары;
+  настоящие иконки APK не извлекаются (нужен нативный helper).
 - PSS берётся из `dumpsys meminfo`; на старых/кастомных прошивках формат может
   отличаться — тогда используется RSS из `ps`.
 - `am force-stop` может быть перезапущен системой, а `kill` убивает только
   процесс — приложение может подняться снова. Критичные системные пакеты
   защищены.
+- Деблоат может нарушить работу системы; критичные пакеты защищены, отключённые
+  сохраняются в бэкап, но перед отключением лучше понимать, что делает пакет.
 
 ## Лицензия
 
@@ -201,11 +237,12 @@ MIT — см. [LICENSE](LICENSE).
 
 ---
 
-**English.** One Magisk module that bundles four tools with a single KsuWebUI
-(RU/EN): a systemless **hosts** editor (block/redirect domains), a silent-mode /
-Do Not Disturb **scheduler** by weekday and time, a **Bluetooth** media-control
-blocker (disables AVRCP Target so headphones cannot pause or skip tracks), and a
-**task manager** (apps by PSS, processes, uptime, force-stop/kill with critical
-packages protected). Works on Magisk, KernelSU and APatch; Android 8+ (API 26).
-Auto-updates through `updateJson`. Data lives under `/data/adb/modules_magisk/`.
-Remove the old separate modules before installing this one.
+**English.** One Magisk module that bundles five tools with a single KsuWebUI
+(RU/EN): a systemless **hosts** editor (block/redirect, multiple subscriptions,
+pause), a silent-mode / Do Not Disturb **scheduler**, a **Bluetooth**
+media-control blocker, a **task manager** (apps by PSS, processes, uptime,
+force-stop/kill, copy list) and a **system-app debloater** with a backup and
+restore. A bottom **Logs** screen copies a diagnostics bundle. Works on Magisk,
+KernelSU and APatch; Android 8+ (API 26). Auto-updates through `updateJson`.
+Data lives under `/data/adb/modules_magisk/`. Remove the old separate modules
+before installing this one.

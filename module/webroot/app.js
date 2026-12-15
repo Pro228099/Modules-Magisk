@@ -8,19 +8,33 @@
 
   var SHELL_I18N = {
     ru: {
-      subtitle: 'Четыре инструмента в одном',
+      subtitle: 'Пять инструментов в одном',
       tabHosts: 'Hosts',
       tabNotif: 'Уведомления',
       tabTasks: 'Задачи',
       tabBt: 'Bluetooth',
+      tabDebloat: 'Деблоат',
+      homeHosts: 'Блокировка доменов и перенаправление',
+      homeNotif: 'Тихий режим и DND по расписанию',
+      homeTasks: 'Фоновые приложения и память',
+      homeBt: 'Блокировка медиа-сигналов наушников',
+      homeDebloat: 'Отключение системных приложений с бэкапом',
+      logs: 'Логи',
       noBridge: 'Откройте этот экран через KsuWebUI (или менеджер с KernelSU WebUI API) — без root-моста настройки не сохранятся.'
     },
     en: {
-      subtitle: 'Four tools in one',
+      subtitle: 'Five tools in one',
       tabHosts: 'Hosts',
       tabNotif: 'Notifications',
       tabTasks: 'Tasks',
       tabBt: 'Bluetooth',
+      tabDebloat: 'Debloat',
+      homeHosts: 'Block and redirect domains',
+      homeNotif: 'Silent mode and DND schedule',
+      homeTasks: 'Background apps and memory',
+      homeBt: 'Block headphone media buttons',
+      homeDebloat: 'Disable system apps with a backup',
+      logs: 'Logs',
       noBridge: 'Open this page in KsuWebUI (or a manager with the KernelSU WebUI API). Without the root bridge settings cannot be saved.'
     }
   };
@@ -280,22 +294,27 @@
     updateBridgeWarning();
   }
 
-  function initTabs() {
-    var tabs = Array.prototype.slice.call(document.querySelectorAll('.mm-tab'));
+  function showPanel(name) {
     var sections = Array.prototype.slice.call(document.querySelectorAll('.mm-panel'));
-    tabs.forEach(function (tab) {
-      tab.setAttribute('aria-selected', tab.classList.contains('active') ? 'true' : 'false');
-      tab.addEventListener('click', function () {
-        var name = tab.getAttribute('data-panel');
-        tabs.forEach(function (x) {
-          var on = x === tab;
-          x.classList.toggle('active', on);
-          x.setAttribute('aria-selected', on ? 'true' : 'false');
-        });
-        sections.forEach(function (sec) { sec.hidden = sec.id !== 'panel-' + name; });
-        panelShow(name);
+    sections.forEach(function (sec) { sec.hidden = sec.id !== 'panel-' + name; });
+    var back = document.getElementById('mm-back');
+    if (back) back.hidden = (name === 'home');
+    var bottom = document.getElementById('mm-bottom');
+    if (bottom) bottom.hidden = (name === 'logs');
+    panelShow(name);
+  }
+
+  function initNav() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-panel]'), function (el) {
+      el.addEventListener('click', function () {
+        showPanel(el.getAttribute('data-panel'));
       });
     });
+    var back = document.getElementById('mm-back');
+    if (back) back.addEventListener('click', function () { showPanel('home'); });
+    var logs = document.getElementById('mm-logs');
+    if (logs) logs.addEventListener('click', function () { showPanel('logs'); });
+    showPanel('home');
   }
 
   function setFooter(version) {
@@ -325,8 +344,6 @@
           try { panels[name].init(); } catch (e) { /* ignore */ }
         }
       });
-      var activeTab = document.querySelector('.mm-tab.active');
-      if (activeTab) panelShow(activeTab.getAttribute('data-panel'));
       booted = true;
     });
   }
@@ -336,7 +353,7 @@
       var saved = localStorage.getItem(LANG_KEY);
       if (saved === 'ru' || saved === 'en') lang = saved;
     } catch (e) { /* ignore */ }
-    initTabs();
+    initNav();
     var langButtons = document.querySelectorAll('[data-lang]');
     Array.prototype.forEach.call(langButtons, function (b) {
       b.addEventListener('click', function () { setLang(b.getAttribute('data-lang')); });
@@ -380,6 +397,30 @@
     return legacyCopy(text);
   }
 
+  function prettyName(pkg) {
+    var parts = String(pkg || '').split('.');
+    var dropFirst = { com: 1, org: 1, net: 1, io: 1, me: 1, co: 1, app: 1, apps: 1 };
+    if (parts.length > 1 && dropFirst[parts[0]]) parts.shift();
+    parts = parts.filter(function (part) { return part && part !== 'android'; });
+    var out = parts.map(function (part) {
+      return part.charAt(0).toUpperCase() + part.slice(1);
+    }).join(' ');
+    return out || pkg;
+  }
+
+  function avatarLetter(pkg) {
+    var name = prettyName(pkg).replace(/[^A-Za-z0-9А-Яа-я]/g, '');
+    return (name.charAt(0) || '?').toUpperCase();
+  }
+
+  function avatarColor(pkg) {
+    var palette = ['#5b8def', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#06b6d4', '#ef4444', '#64748b'];
+    var hash = 0;
+    var text = String(pkg || '');
+    for (var i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
+    return palette[hash % palette.length];
+  }
+
   window.MM = {
     register: register,
     run: run,
@@ -392,6 +433,9 @@
     parseKV: parseKV,
     setDisabled: setDisabled,
     copyText: copyText,
+    prettyName: prettyName,
+    avatarLetter: avatarLetter,
+    avatarColor: avatarColor,
     lang: function () { return lang; },
     setLang: setLang
   };

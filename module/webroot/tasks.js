@@ -10,6 +10,7 @@
       colPss: 'PSS',
       colProcs: 'Процессы',
       colState: 'Статус',
+      colApp: 'Приложение',
       colPkg: 'Пакет',
       listTitle: 'Modules Magisk — задачи',
       listUpdated: 'Обновлено: {time}',
@@ -75,6 +76,7 @@
       colPss: 'PSS',
       colProcs: 'Processes',
       colState: 'State',
+      colApp: 'App',
       colPkg: 'Package',
       listTitle: 'Modules Magisk — tasks',
       listUpdated: 'Updated: {time}',
@@ -147,6 +149,7 @@
     busy: false,
     loaded: false,
     updated: null,
+    searchTimer: null,
     inited: false
   };
 
@@ -278,12 +281,12 @@
       if (state.filter === 'system' && app.user) return false;
       if (state.filter === 'background' && app.state === 'foreground') return false;
       if (state.filter === 'userbg' && (!app.user || app.state === 'foreground')) return false;
-      if (q && app.pkg.toLowerCase().indexOf(q) < 0) return false;
+      if (q && app.pkg.toLowerCase().indexOf(q) < 0 && MM.prettyName(app.pkg).toLowerCase().indexOf(q) < 0) return false;
       return true;
     });
     list.sort(function (a, b) {
-      if (state.sort === 'name') return a.pkg.localeCompare(b.pkg);
-      return b.pss - a.pss || a.pkg.localeCompare(b.pkg);
+      if (state.sort === 'name') return MM.prettyName(a.pkg).localeCompare(MM.prettyName(b.pkg));
+      return b.pss - a.pss || MM.prettyName(a.pkg).localeCompare(MM.prettyName(b.pkg));
     });
     return list;
   }
@@ -311,14 +314,16 @@
     var empty = $('t-empty');
     empty.hidden = apps.length > 0;
     empty.textContent = state.loaded ? t('empty') : t('refreshHint');
+    var frag = document.createDocumentFragment();
     apps.forEach(function (app) {
       var li = document.createElement('li');
       li.className = 't-row' + (app.protected ? ' protected' : '');
       li.setAttribute('data-pkg', app.pkg);
       li.innerHTML =
+        '<span class="t-avatar" style="background:' + MM.avatarColor(app.pkg) + '">' + esc(MM.avatarLetter(app.pkg)) + '</span>' +
         '<div class="t-row-main">' +
-          '<strong>' + esc(app.pkg) + '</strong>' +
-          '<span class="t-sub">' + (app.pid ? 'PID ' + esc(app.pid) : '') + '</span>' +
+          '<strong>' + esc(MM.prettyName(app.pkg)) + '</strong>' +
+          '<span class="t-sub">' + esc(app.pkg) + (app.pid ? ' · PID ' + esc(app.pid) : '') + '</span>' +
         '</div>' +
         '<div class="t-row-meta">' +
           '<span class="t-mem">' + esc(fmtMem(app.pss)) + '</span>' +
@@ -326,8 +331,9 @@
           '<span class="t-count">' + esc(t('procCount', { n: app.count })) + '</span>' +
           (app.protected ? '<span class="t-lock">' + esc(t('protectedBadge')) + '</span>' : '') +
         '</div>';
-      list.appendChild(li);
+      frag.appendChild(li);
     });
+    list.appendChild(frag);
   }
 
   function loadList() {
@@ -341,7 +347,7 @@
     $('t-summary').textContent = t('loading');
     $('t-empty').hidden = true;
     $('t-list').innerHTML = '';
-    return MM.run("sh '" + state.modDir + "/bin/taskctl' list 2>&1").then(function (out) {
+    return MM.run("sh '" + state.modDir + "/bin/taskctl' list 2>&1", 60000).then(function (out) {
       state.apps = parseList(out);
       state.loaded = true;
       state.updated = new Date();
@@ -361,8 +367,13 @@
     var details = state.details;
     if (!details || !details.app) return;
     var app = details.app;
-    $('t-app-name').textContent = app.pkg;
-    $('t-app-pkg').textContent = app.pid ? 'PID ' + app.pid : '';
+    var avatar = $('t-app-avatar');
+    if (avatar) {
+      avatar.textContent = MM.avatarLetter(app.pkg);
+      avatar.style.background = MM.avatarColor(app.pkg);
+    }
+    $('t-app-name').textContent = MM.prettyName(app.pkg);
+    $('t-app-pkg').textContent = app.pkg + (app.pid ? ' · PID ' + app.pid : '');
     $('t-app-pss').textContent = fmtMem(app.pss);
     $('t-app-procs').textContent = String(app.count);
     $('t-app-state').textContent = stateLabel(app.state);
@@ -377,6 +388,7 @@
       ul.appendChild(empty);
       return;
     }
+    var procFrag = document.createDocumentFragment();
     details.procs.forEach(function (proc) {
       var canKill = Number(proc.uid) >= 10000 && !app.protected;
       var li = document.createElement('li');
@@ -397,14 +409,15 @@
             esc(t('kill')) +
           '</button>' +
         '</div>';
-      ul.appendChild(li);
+      procFrag.appendChild(li);
     });
+    ul.appendChild(procFrag);
   }
 
   function showDetails(pkg) {
     if (!state.bridge || state.busy) return Promise.resolve();
     setBusy(true);
-    return MM.run("sh '" + state.modDir + "/bin/taskctl' details " + MM.shQuote(pkg) + " 2>&1").then(function (out) {
+    return MM.run("sh '" + state.modDir + "/bin/taskctl' details " + MM.shQuote(pkg) + " 2>&1", 60000).then(function (out) {
       state.details = parseDetails(out);
       state.activePkg = pkg;
       setBusy(false);
@@ -461,9 +474,9 @@
     lines.push(t('listFilter', { filter: filterName() }));
     lines.push(t('listApps', { n: apps.length, mem: mem }));
     lines.push('');
-    lines.push([t('colPss'), t('colProcs'), t('colState'), t('colPkg')].join('\t'));
+    lines.push([t('colPss'), t('colProcs'), t('colState'), t('colApp'), t('colPkg')].join('\t'));
     apps.forEach(function (app) {
-      lines.push([fmtMem(app.pss), String(app.count), stateLabel(app.state), app.pkg].join('\t'));
+      lines.push([fmtMem(app.pss), String(app.count), stateLabel(app.state), MM.prettyName(app.pkg), app.pkg].join('\t'));
     });
     lines.push('');
     lines.push(t('listTotal', { mem: mem, n: apps.length }));
@@ -478,8 +491,12 @@
     $('t-refresh').addEventListener('click', loadList);
     $('t-copy-list').addEventListener('click', copyList);
     $('t-search').addEventListener('input', function (event) {
-      state.query = event.target.value;
-      renderList();
+      var value = event.target.value;
+      clearTimeout(state.searchTimer);
+      state.searchTimer = setTimeout(function () {
+        state.query = value;
+        renderList();
+      }, 150);
     });
     $('t-sort').addEventListener('change', function (event) {
       state.sort = event.target.value;

@@ -268,12 +268,7 @@
     bindEvents();
     MM.modDir().then(function (md) {
       state.modDir = md;
-      if (state.bridge) {
-        refreshStatus();
-        setInterval(refreshStatus, 30000);
-      } else {
-        renderStatus();
-      }
+      if (!state.bridge) renderStatus();
     });
   }
 

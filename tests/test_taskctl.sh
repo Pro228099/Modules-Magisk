@@ -76,6 +76,17 @@ cat >"$BIN/kill" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >>"$TASK_TEST_FIX/kill.log"
 EOF
+cat >"$BIN/pm" <<'EOF'
+#!/bin/sh
+if [ "$1" = list ] && [ "$2" = packages ] && [ "$3" = -s ]; then
+  printf 'package:com.android.systemui\npackage:com.other.system\npackage:com.android.bluetooth\n'
+elif [ "$1" = list ] && [ "$2" = packages ] && [ "$3" = -d ]; then
+  printf 'package:com.other.system\n'
+elif [ "$1" = disable-user ] || [ "$1" = enable ]; then
+  printf '%s\n' "$*" >>"$TASK_TEST_FIX/pm.log"
+fi
+exit 0
+EOF
 chmod +x "$BIN"/*
 
 export TMPDIR="$TMP"
@@ -88,7 +99,9 @@ export TASK_AM_BIN="$BIN/am"
 export TASK_MONKEY_BIN="$BIN/monkey"
 export TASK_KILL_BIN="$BIN/kill"
 export TASK_HZ=100
-export TASK_PROTECTED="android com.android.systemui"
+export TASK_PROTECTED="android com.android.systemui com.android.bluetooth"
+export TASK_PM_BIN="$BIN/pm"
+export TASK_DATA_DIR="$TMP/tasks"
 
 pass=0
 fail=0
@@ -151,6 +164,30 @@ has 'appinfo called am' 'APPLICATION_DETAILS_SETTINGS' "$(cat "$FIX/am.log" 2>/d
 # Fallback to ps when dumpsys meminfo is unavailable.
 out=$(TASK_MEMINFO_BIN="$BIN/false" sh "$CTL" list 2>&1)
 has 'ps fallback: metric rss' 'A|com.app|120|2|1|foreground|0|100|rss' "$out"
+
+# --- debloat ---
+out=$(sh "$CTL" packages 2>&1)
+has 'packages: protected systemui' 'P|com.android.systemui|1|0|1' "$out"
+has 'packages: disabled system app' 'P|com.other.system|1|1|0' "$out"
+has 'packages: protected bluetooth' 'P|com.android.bluetooth|1|0|1' "$out"
+
+check 'disable system app' 'ok' "$(sh "$CTL" disable com.other.system 2>&1)"
+has 'disable called pm' 'disable-user --user 0 com.other.system' "$(cat "$FIX/pm.log" 2>/dev/null)"
+has 'disable backed up' 'com.other.system' "$(cat "$TMP/tasks/debloat.bak" 2>/dev/null)"
+if sh "$CTL" disable com.android.systemui >/dev/null 2>&1; then
+  fail=$((fail + 1)); printf 'FAIL protected disable accepted\n'
+else
+  pass=$((pass + 1)); printf 'PASS protected disable refused\n'
+fi
+
+check 'enable system app' 'ok' "$(sh "$CTL" enable com.other.system 2>&1)"
+has 'enable called pm' 'enable com.other.system' "$(cat "$FIX/pm.log" 2>/dev/null)"
+check 'backup cleared after enable' '' "$(cat "$TMP/tasks/debloat.bak" 2>/dev/null)"
+
+sh "$CTL" disable com.other.system >/dev/null 2>&1
+check 'restore debloat' 'ok' "$(sh "$CTL" restore-debloat 2>&1)"
+has 'restore calls enable' 'enable com.other.system' "$(cat "$FIX/pm.log" 2>/dev/null)"
+check 'backup cleared after restore' '' "$(cat "$TMP/tasks/debloat.bak" 2>/dev/null)"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

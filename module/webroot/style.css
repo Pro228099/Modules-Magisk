@@ -1047,3 +1047,53 @@ ul.list > .empty {
   .t-row { flex-direction: column; }
   .t-row-meta { justify-content: flex-start; }
 }
+
+
+/* ---------- home / navigation ---------- */
+.mm-back {
+  flex: none; width: 36px; height: 36px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--card); color: var(--text);
+  font-size: 18px; cursor: pointer;
+}
+.mm-back[hidden] { display: none; }
+.mm-app { padding-bottom: 56px; }
+.home-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.home-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  text-align: left; padding: 14px; background: var(--card);
+  border: 1px solid var(--line); border-radius: 14px; color: var(--text); cursor: pointer;
+}
+.home-card:hover { border-color: var(--accent); }
+.home-card:last-child { grid-column: 1 / -1; }
+.home-icon { color: var(--accent); display: flex; }
+.home-icon svg { display: block; }
+.home-card strong { font-size: 15px; }
+.home-card small { color: var(--muted); font-size: 11px; line-height: 1.35; }
+.mm-bottom {
+  position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom));
+  transform: translateX(-50%); z-index: 20;
+}
+.mm-bottom[hidden] { display: none; }
+.mm-toast { bottom: calc(72px + env(safe-area-inset-bottom)); }
+@media (max-width: 440px) {
+  .home-grid { grid-template-columns: 1fr; }
+  .home-card:last-child { grid-column: auto; }
+}
+
+/* ---------- avatars / subscriptions / debloat ---------- */
+.t-avatar {
+  flex: none; width: 28px; height: 28px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; font-weight: 700; font-size: 13px;
+}
+.t-row-main { flex: 1; }
+.t-details-head .t-avatar { width: 34px; height: 34px; font-size: 15px; }
+.subs-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.subs-item {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--card-2);
+}
+.subs-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.subs-count { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.subs-item.muted { color: var(--muted); font-size: 12px; }
+.card h3 { margin: 0 0 8px; font-size: 14px; }

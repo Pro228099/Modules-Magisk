@@ -14,6 +14,9 @@ PS_BIN=${TASK_PS_BIN:-ps}
 AM_BIN=${TASK_AM_BIN:-am}
 MONKEY_BIN=${TASK_MONKEY_BIN:-monkey}
 KILL_BIN=${TASK_KILL_BIN:-kill}
+PM_BIN=${TASK_PM_BIN:-pm}
+TASK_DATA_DIR=${TASK_DATA_DIR:-/data/adb/modules_magisk/tasks}
+DEBLOAT_BAK=$TASK_DATA_DIR/debloat.bak
 HZ=${TASK_HZ:-100}
 PROTECTED=${TASK_PROTECTED:-"android com.android.systemui com.android.phone com.android.bluetooth com.android.providers.settings com.android.server.telecom com.android.shell"}
 
@@ -266,6 +269,50 @@ cmd_appinfo() {
   printf 'ok\n'
 }
 
+cmd_packages() {
+  "$PM_BIN" list packages -s 2>/dev/null | sed 's/^package://' >"$tmp/sys"
+  "$PM_BIN" list packages -d 2>/dev/null | sed 's/^package://' >"$tmp/dis"
+  awk -v protected="$PROTECTED" '
+    function isprot(p,   a,i) { split(protected, a, " "); for (i in a) if (p == a[i]) return 1; return 0 }
+    FILENAME == ARGV[1] { dis[$0] = 1; next }
+    $0 != "" { printf "P|%s|1|%d|%d\n", $0, (($0 in dis) ? 1 : 0), isprot($0) }
+  ' "$tmp/dis" "$tmp/sys" | sort -t'|' -k2,2
+}
+
+cmd_disable() {
+  pkg=${1:-}
+  validate_pkg "$pkg"
+  is_protected "$pkg" && die "protected package: $pkg"
+  "$PM_BIN" disable-user --user 0 "$pkg" >/dev/null 2>&1 || die "disable failed: $pkg"
+  mkdir -p "$TASK_DATA_DIR" 2>/dev/null || true
+  if [ ! -f "$DEBLOAT_BAK" ] || ! grep -qxF "$pkg" "$DEBLOAT_BAK" 2>/dev/null; then
+    printf '%s\n' "$pkg" >>"$DEBLOAT_BAK"
+  fi
+  printf 'ok\n'
+}
+
+cmd_enable() {
+  pkg=${1:-}
+  validate_pkg "$pkg"
+  "$PM_BIN" enable "$pkg" >/dev/null 2>&1 || die "enable failed: $pkg"
+  if [ -f "$DEBLOAT_BAK" ]; then
+    grep -vxF "$pkg" "$DEBLOAT_BAK" >"$DEBLOAT_BAK.tmp" 2>/dev/null || :
+    mv "$DEBLOAT_BAK.tmp" "$DEBLOAT_BAK" 2>/dev/null || true
+  fi
+  printf 'ok\n'
+}
+
+cmd_restore_debloat() {
+  if [ -f "$DEBLOAT_BAK" ]; then
+    while IFS= read -r pkg || [ -n "$pkg" ]; do
+      [ -n "$pkg" ] || continue
+      "$PM_BIN" enable "$pkg" >/dev/null 2>&1 || true
+    done <"$DEBLOAT_BAK"
+    : >"$DEBLOAT_BAK"
+  fi
+  printf 'ok\n'
+}
+
 cmd_version() {
   sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1
 }
@@ -280,6 +327,10 @@ taskctl — task manager
   kill <pid>           kill -9 a user-app process (protected/system refused)
   open <package>       launch the app
   appinfo <package>    open Android app info
+  packages             system packages: P|package|system|disabled|protected
+  disable <package>    pm disable-user (protected refused, backed up)
+  enable <package>     pm enable
+  restore-debloat      re-enable every package in the backup
   version
 EOF
 }
@@ -291,6 +342,10 @@ case "${1:-list}" in
   kill) cmd_kill "${2:-}" ;;
   open) cmd_open "${2:-}" ;;
   appinfo) cmd_appinfo "${2:-}" ;;
+  packages) cmd_packages ;;
+  disable) cmd_disable "${2:-}" ;;
+  enable) cmd_enable "${2:-}" ;;
+  restore-debloat) cmd_restore_debloat ;;
   version) cmd_version ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;

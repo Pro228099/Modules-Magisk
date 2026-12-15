@@ -11,6 +11,13 @@ TARGET_CACHE=$CONF_DIR/target
 MODULES_DIR=$ADB_DIR/modules
 BEGIN_MARK='# >>> modules_magisk >>>'
 END_MARK='# <<< modules_magisk <<<'
+SUBS_BEGIN_MARK='# >>> modules_magisk subs >>>'
+SUBS_END_MARK='# <<< modules_magisk subs <<<'
+SUBS_CONF=$CONF_DIR/subs.conf
+SUBS_CACHE=$CONF_DIR/subs.cache
+EXCLUDE_FILE=$CONF_DIR/exclude
+PAUSE_FLAG=$CONF_DIR/paused
+PAUSE_FILE=$CONF_DIR/paused.blocks
 UPDATE_JSON_URL=${HOSTS_UPDATE_JSON:-https://raw.githubusercontent.com/Pro228099/Modules-Magisk/main/update.json}
 RELEASES_URL=${HOSTS_RELEASES_URL:-https://github.com/Pro228099/Modules-Magisk/releases/latest}
 SUBDOMAIN_PREFIXES='www m mobile wap api cdn static img images media assets app ads ad adsrv adserver tracking tracker analytics telemetry beacon beacons pixel stats metrics secure login account auth sso mail smtp imap pop webmail files download downloads upload uploads store shop pay payment checkout blog news forum support help docs wiki dev test staging beta admin panel dashboard portal video stream live tv music play search maps chat ws socket push notify gateway edge origin proxy vpn remote ns1 ns2 dns mx'
@@ -37,6 +44,12 @@ hostsctl — управление systemless hosts
   ensure                     создать hosts-модуль, если его нет
   enable                     снять флаг disable с hosts-модуля
   apply                      применить сейчас (bind mount), если нужно
+  pause                      временно отключить блокировку, сохранив список
+  resume                     включить блокировку обратно
+  subs-list                  подписки: url<TAB>доменов<TAB>cached
+  subs-add <url>             добавить подписку и загрузить
+  subs-remove <url>          удалить подписку
+  subs-update                обновить все подписки
   version                    текущая версия модуля
   install-zip <path>         установить модуль из zip
   update-action              проверить и установить обновление (Action)
@@ -171,10 +184,12 @@ target_or_create() {
   printf '%s\n' "$t"
 }
 
-list_entries() {
+list_block() {
   f=${1:-}
+  b=${2:-}
+  e=${3:-}
   [ -f "$f" ] || return 0
-  awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
+  awk -v b="$b" -v e="$e" '
     $0 == b { inside = 1; next }
     $0 == e { inside = 0; next }
     inside {
@@ -186,6 +201,29 @@ list_entries() {
   ' "$f"
 }
 
+list_entries() {
+  list_block "${1:-}" "$BEGIN_MARK" "$END_MARK"
+}
+
+list_subs() {
+  list_block "${1:-}" "$SUBS_BEGIN_MARK" "$SUBS_END_MARK"
+}
+
+list_entries_all() {
+  {
+    list_entries "${1:-}"
+    list_subs "${1:-}"
+  } | awk -F'\t' '!seen[$2]++'
+}
+
+active_blocks_file() {
+  if [ -f "$PAUSE_FLAG" ] && [ -f "$PAUSE_FILE" ]; then
+    printf '%s\n' "$PAUSE_FILE"
+  else
+    target_or_create
+  fi
+}
+
 is_block_ip() {
   case "$1" in
     0.0.0.0|::) return 0 ;;
@@ -193,20 +231,32 @@ is_block_ip() {
   return 1
 }
 
-write_entries() {
+write_blocks() {
   f=$1
-  src=$2
+  manual=$2
+  subs=$3
+  src=$4
   tmp=$src/hosts.new
-  awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
-    $0 == b { skip = 1; next }
-    $0 == e { skip = 0; next }
+  awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v sb="$SUBS_BEGIN_MARK" -v se="$SUBS_END_MARK" '
+    $0 == b || $0 == sb { skip = 1; next }
+    $0 == e || $0 == se { skip = 0; next }
     !skip { print }
   ' "$f" > "$tmp" || die "не удалось прочитать $f"
-  if [ -s "$src/entries" ]; then
+  if [ -s "$manual" ]; then
     {
       printf '%s\n' "$BEGIN_MARK"
-      cat "$src/entries"
+      awk -F'[ \t]+' 'NF >= 2 { h = tolower($2); if (!seen[h]++) print $1 " " $2 }' "$manual"
       printf '%s\n' "$END_MARK"
+    } >> "$tmp"
+  fi
+  if [ -s "$subs" ]; then
+    {
+      printf '%s\n' "$SUBS_BEGIN_MARK"
+      awk -F'[ \t]+' -v mf="$manual" '
+        FILENAME == mf { seen[tolower($2)] = 1; next }
+        { h = tolower($1); if (!(h in seen) && !out[h]) { print "0.0.0.0 " h; out[h] = 1 } }
+      ' "$manual" "$subs"
+      printf '%s\n' "$SUBS_END_MARK"
     } >> "$tmp"
   fi
   # Пишем через cat, а не mv: inode файла должен сохраниться, иначе
@@ -215,6 +265,52 @@ write_entries() {
   rm -f "$tmp"
   chmod 644 "$f" 2>/dev/null || true
   chown 0:0 "$f" 2>/dev/null || true
+}
+
+write_entries() {
+  f=$1
+  src=$2
+  list_subs "$f" | awk -F'\t' '{ print $2 }' > "$src/subs"
+  write_blocks "$f" "$src/entries" "$src/subs" "$src"
+}
+
+cmd_pause() {
+  t=$(target_or_create)
+  if [ -f "$PAUSE_FLAG" ]; then
+    printf 'already\n'
+    return 0
+  fi
+  mkdir -p "$CONF_DIR" 2>/dev/null || true
+  awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v sb="$SUBS_BEGIN_MARK" -v se="$SUBS_END_MARK" '
+    $0 == b || $0 == sb { inblock = 1; print; next }
+    $0 == e || $0 == se { inblock = 0; print; next }
+    inblock { print }
+  ' "$t" > "$PAUSE_FILE" || die "не удалось сохранить блоки"
+  awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v sb="$SUBS_BEGIN_MARK" -v se="$SUBS_END_MARK" '
+    $0 == b || $0 == sb { skip = 1; next }
+    $0 == e || $0 == se { skip = 0; next }
+    !skip { print }
+  ' "$t" > "$CONF_DIR/paused.tmp" || die "не удалось прочитать $t"
+  cat "$CONF_DIR/paused.tmp" > "$t" || die "не удалось записать $t"
+  rm -f "$CONF_DIR/paused.tmp"
+  : > "$PAUSE_FLAG"
+  chmod 600 "$PAUSE_FLAG" "$PAUSE_FILE" 2>/dev/null || true
+  printf 'ok\n'
+}
+
+cmd_resume() {
+  if [ ! -f "$PAUSE_FLAG" ]; then
+    printf 'not-paused\n'
+    return 0
+  fi
+  t=$(target_or_create)
+  d=$(make_tmpdir)
+  list_entries "$PAUSE_FILE" > "$d/manual"
+  list_subs "$PAUSE_FILE" | awk -F'\t' '{ print $2 }' > "$d/subs"
+  write_blocks "$t" "$d/manual" "$d/subs" "$d"
+  rm -rf "$d"
+  rm -f "$PAUSE_FLAG" "$PAUSE_FILE"
+  printf 'ok\n'
 }
 
 make_tmpdir() {
@@ -301,19 +397,31 @@ cmd_status() {
   t=$(find_existing_target 2>/dev/null) || t=""
   exists=0
   [ -n "$t" ] && [ -f "$t" ] && exists=1
+  active=""
+  if [ "$exists" = 1 ]; then
+    if [ -f "$PAUSE_FLAG" ] && [ -f "$PAUSE_FILE" ]; then
+      active=$PAUSE_FILE
+    else
+      active=$t
+    fi
+  fi
   blocked=0
   mapped=0
   live=0
   disabled=0
   provider=none
+  paused=0
+  [ -f "$PAUSE_FLAG" ] && paused=1
   ver=$(current_version)
   if [ "$exists" = 1 ]; then
     cache_target "$t"
-    counts=$(list_entries "$t" | awk -F'\t' '
-      { if ($1 == "0.0.0.0" || $1 == "::") b++; else m++ }
-      END { printf "%d %d", b + 0, m + 0 }')
-    blocked=${counts%% *}
-    mapped=${counts##* }
+    if [ -n "$active" ] && [ -f "$active" ]; then
+      counts=$(list_entries_all "$active" | awk -F'\t' '
+        { if ($1 == "0.0.0.0" || $1 == "::") b++; else m++ }
+        END { printf "%d %d", b + 0, m + 0 }')
+      blocked=${counts%% *}
+      mapped=${counts##* }
+    fi
     if [ "$t" = "$SYS_HOSTS" ]; then
       live=1
     elif [ -f "$SYS_HOSTS" ] && cmp -s "$t" "$SYS_HOSTS" 2>/dev/null; then
@@ -334,12 +442,23 @@ cmd_status() {
         ;;
     esac
   fi
-  printf '{"ok":true,"path":"%s","exists":%s,"live":%s,"disabled":%s,"blocked":%s,"mapped":%s,"provider":"%s","version":"%s"}\n' \
-    "$t" "$exists" "$live" "$disabled" "$blocked" "$mapped" "$provider" "$ver"
+  subs=0
+  [ -f "$SUBS_CONF" ] && subs=$(wc -l < "$SUBS_CONF" 2>/dev/null | tr -d ' ')
+  case "$subs" in ''|*[!0-9]*) subs=0 ;; esac
+  subs_domains=0
+  if [ -n "$active" ] && [ -f "$active" ]; then
+    subs_domains=$(list_subs "$active" | wc -l 2>/dev/null | tr -d ' ')
+  fi
+  case "$subs_domains" in ''|*[!0-9]*) subs_domains=0 ;; esac
+  printf '{"ok":true,"path":"%s","exists":%s,"live":%s,"disabled":%s,"blocked":%s,"mapped":%s,"provider":"%s","version":"%s","paused":%s,"subs":%s,"subs_domains":%s}\n' \
+    "$t" "$exists" "$live" "$disabled" "$blocked" "$mapped" "$provider" "$ver" "$paused" "$subs" "$subs_domains"
 }
 
 cmd_list() {
   t=$(find_existing_target 2>/dev/null) || t=""
+  if [ -f "$PAUSE_FLAG" ] && [ -f "$PAUSE_FILE" ]; then
+    t=$PAUSE_FILE
+  fi
   if [ -z "$t" ] || [ ! -f "$t" ]; then
     return 0
   fi
@@ -358,7 +477,13 @@ cmd_add_block() {
   [ -n "$raw" ] || die "введите домен"
   dom=$(normalize_domain "$raw")
   valid_domain "$dom" || die "некорректный домен: $raw"
-  t=$(target_or_create)
+  mkdir -p "$CONF_DIR" 2>/dev/null || true
+  if [ -f "$EXCLUDE_FILE" ] && grep -qxF "$dom" "$EXCLUDE_FILE" 2>/dev/null; then
+    :
+  else
+    printf '%s\n' "$dom" >> "$EXCLUDE_FILE"
+  fi
+  t=$(active_blocks_file)
   d=$(make_tmpdir)
   list_entries "$t" | awk -F'\t' -v h="$dom" '$2 != h' > "$d/entries"
   printf '0.0.0.0 %s\n' "$dom" >> "$d/entries"
@@ -372,7 +497,13 @@ cmd_add_block_subs() {
   [ -n "$raw" ] || die "введите домен"
   dom=$(normalize_domain "$raw")
   valid_domain "$dom" || die "некорректный домен: $raw"
-  t=$(target_or_create)
+  mkdir -p "$CONF_DIR" 2>/dev/null || true
+  if [ -f "$EXCLUDE_FILE" ] && grep -qxF "$dom" "$EXCLUDE_FILE" 2>/dev/null; then
+    :
+  else
+    printf '%s\n' "$dom" >> "$EXCLUDE_FILE"
+  fi
+  t=$(active_blocks_file)
   d=$(make_tmpdir)
   list_entries "$t" > "$d/entries"
   awk -v dom="$dom" -v subs="$SUBDOMAIN_PREFIXES" '
@@ -399,7 +530,13 @@ cmd_add_map() {
   valid_ip "$ip" || die "некорректный IP: $ip"
   dom=$(normalize_domain "$raw")
   valid_domain "$dom" || die "некорректный домен: $raw"
-  t=$(target_or_create)
+  mkdir -p "$CONF_DIR" 2>/dev/null || true
+  if [ -f "$EXCLUDE_FILE" ] && grep -qxF "$dom" "$EXCLUDE_FILE" 2>/dev/null; then
+    :
+  else
+    printf '%s\n' "$dom" >> "$EXCLUDE_FILE"
+  fi
+  t=$(active_blocks_file)
   d=$(make_tmpdir)
   list_entries "$t" | awk -F'\t' -v h="$dom" '$2 != h' > "$d/entries"
   printf '%s %s\n' "$ip" "$dom" >> "$d/entries"
@@ -412,7 +549,13 @@ cmd_remove() {
   raw=${1:-}
   dom=$(normalize_domain "$raw")
   valid_domain "$dom" || die "некорректный домен: $raw"
-  t=$(target_or_create)
+  mkdir -p "$CONF_DIR" 2>/dev/null || true
+  if [ -f "$EXCLUDE_FILE" ] && grep -qxF "$dom" "$EXCLUDE_FILE" 2>/dev/null; then
+    :
+  else
+    printf '%s\n' "$dom" >> "$EXCLUDE_FILE"
+  fi
+  t=$(active_blocks_file)
   d=$(make_tmpdir)
   list_entries "$t" | awk -F'\t' -v h="$dom" '$2 != h' > "$d/entries"
   write_entries "$t" "$d"
@@ -422,25 +565,186 @@ cmd_remove() {
 
 cmd_clear() {
   mode=${1:-all}
-  t=$(target_or_create)
+  t=$(active_blocks_file)
   d=$(make_tmpdir)
   case "$mode" in
     block)
       list_entries "$t" | awk -F'\t' '$1 != "0.0.0.0" && $1 != "::"' > "$d/entries"
+      write_entries "$t" "$d"
       ;;
     map)
       list_entries "$t" | awk -F'\t' '$1 == "0.0.0.0" || $1 == "::"' > "$d/entries"
+      write_entries "$t" "$d"
       ;;
     all)
       : > "$d/entries"
+      : > "$d/subs"
+      write_blocks "$t" "$d/entries" "$d/subs" "$d"
       ;;
     *)
       rm -rf "$d"
       die "clear block|map|all"
       ;;
   esac
-  write_entries "$t" "$d"
   rm -rf "$d"
+  printf 'ok\n'
+}
+
+subs_conf_init() {
+  mkdir -p "$CONF_DIR" 2>/dev/null || true
+  [ -f "$SUBS_CONF" ] || : > "$SUBS_CONF"
+}
+
+subs_cache_section() {
+  _u=${1:-}
+  [ -f "$SUBS_CACHE" ] || return 0
+  awk -v u="$_u" '
+    $0 == "#URL " u { insec = 1; next }
+    /^#URL / { insec = 0 }
+    insec && NF { print }
+  ' "$SUBS_CACHE"
+}
+
+subs_cache_count() {
+  subs_cache_section "${1:-}" | wc -l 2>/dev/null | tr -d ' '
+}
+
+subs_extract_domains() {
+  awk '
+    function validd(h) { return h ~ /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/ }
+    {
+      line=$0
+      sub(/\r$/, "", line)
+      sub(/^[ \t]+/, "", line)
+      sub(/[ \t]+$/, "", line)
+      if (line == "" || line ~ /^#/) next
+      if (line ~ /^\|\|/) {
+        sub(/^\|\|/, "", line)
+        sub(/[\^\/].*$/, "", line)
+        h=tolower(line)
+        if (validd(h)) print h
+        next
+      }
+      if (line ~ /^[0-9a-fA-F:.]+[ \t]+/) {
+        n=split(line, a, /[ \t]+/)
+        for (i=2; i<=n; i++) { h=tolower(a[i]); if (validd(h)) print h }
+        next
+      }
+      if (line ~ /^[A-Za-z0-9_.-]+$/) { h=tolower(line); if (validd(h)) print h }
+    }
+  '
+}
+
+subs_fetch_one() {
+  _url=${1:-}
+  [ -n "$_url" ] || return 1
+  _tmp=$(make_tmpdir)
+  if ! http_get "$_url" "$_tmp/raw"; then
+    rm -rf "$_tmp"
+    return 1
+  fi
+  subs_extract_domains < "$_tmp/raw" | sort -u > "$_tmp/domains"
+  if [ ! -s "$_tmp/domains" ]; then
+    rm -rf "$_tmp"
+    return 1
+  fi
+  [ -f "$SUBS_CACHE" ] || : > "$SUBS_CACHE"
+  awk -v u="$_url" '
+    $0 == "#URL " u { skip = 1; next }
+    /^#URL / { skip = 0 }
+    !skip { print }
+  ' "$SUBS_CACHE" > "$_tmp/cache"
+  {
+    printf '#URL %s\n' "$_url"
+    cat "$_tmp/domains"
+  } >> "$_tmp/cache"
+  mv "$_tmp/cache" "$SUBS_CACHE"
+  rm -rf "$_tmp"
+  return 0
+}
+
+subs_rebuild() {
+  t=$(active_blocks_file)
+  d=$(make_tmpdir)
+  list_entries "$t" > "$d/manual"
+  : > "$d/subs"
+  if [ -f "$SUBS_CONF" ]; then
+    while IFS= read -r _url || [ -n "$_url" ]; do
+      [ -n "$_url" ] || continue
+      subs_cache_section "$_url" >> "$d/subs"
+    done < "$SUBS_CONF"
+  fi
+  if [ -s "$d/subs" ]; then
+    sort -u "$d/subs" > "$d/subs.u"
+    mv "$d/subs.u" "$d/subs"
+  fi
+  if [ -f "$EXCLUDE_FILE" ] && [ -s "$EXCLUDE_FILE" ] && [ -s "$d/subs" ]; then
+    awk 'NR == FNR { ex[tolower($1)] = 1; next } { h = tolower($1); if (!(h in ex)) print }' \
+      "$EXCLUDE_FILE" "$d/subs" > "$d/subs.x"
+    mv "$d/subs.x" "$d/subs"
+  fi
+  write_blocks "$t" "$d/manual" "$d/subs" "$d"
+  rm -rf "$d"
+}
+
+cmd_subs_list() {
+  [ -f "$SUBS_CONF" ] || return 0
+  while IFS= read -r _url || [ -n "$_url" ]; do
+    [ -n "$_url" ] || continue
+    _count=$(subs_cache_count "$_url")
+    case "$_count" in ''|*[!0-9]*) _count=0 ;; esac
+    _cached=0
+    [ "$_count" -gt 0 ] && _cached=1
+    printf '%s\t%s\t%s\n' "$_url" "$_count" "$_cached"
+  done < "$SUBS_CONF"
+}
+
+cmd_subs_add() {
+  _url=${1:-}
+  case "$_url" in
+    http://*|https://*|file://*) ;;
+    *) die "некорректный URL" ;;
+  esac
+  case "$_url" in
+    *[[:space:]]*) die "некорректный URL" ;;
+  esac
+  subs_conf_init
+  if grep -qxF "$_url" "$SUBS_CONF" 2>/dev/null; then
+    printf 'exists\n'
+    return 0
+  fi
+  printf '%s\n' "$_url" >> "$SUBS_CONF"
+  subs_fetch_one "$_url" || true
+  subs_rebuild
+  printf 'ok\n'
+}
+
+cmd_subs_remove() {
+  _url=${1:-}
+  [ -n "$_url" ] || die "URL required"
+  if [ -f "$SUBS_CONF" ]; then
+    grep -vxF "$_url" "$SUBS_CONF" > "$SUBS_CONF.tmp" 2>/dev/null || :
+    mv "$SUBS_CONF.tmp" "$SUBS_CONF"
+  fi
+  if [ -f "$SUBS_CACHE" ]; then
+    awk -v u="$_url" '
+      $0 == "#URL " u { skip = 1; next }
+      /^#URL / { skip = 0 }
+      !skip { print }
+    ' "$SUBS_CACHE" > "$SUBS_CACHE.tmp"
+    mv "$SUBS_CACHE.tmp" "$SUBS_CACHE"
+  fi
+  subs_rebuild
+  printf 'ok\n'
+}
+
+cmd_subs_update() {
+  [ -f "$SUBS_CONF" ] || { printf 'ok\n'; return 0; }
+  while IFS= read -r _url || [ -n "$_url" ]; do
+    [ -n "$_url" ] || continue
+    subs_fetch_one "$_url" || true
+  done < "$SUBS_CONF"
+  subs_rebuild
   printf 'ok\n'
 }
 
@@ -452,7 +756,7 @@ cmd_import() {
     *) die "import block|map <base64>" ;;
   esac
   [ -n "$payload" ] || die "пустой список"
-  t=$(target_or_create)
+  t=$(active_blocks_file)
   d=$(make_tmpdir)
   if ! printf '%s' "$payload" | decode_b64 > "$d/in" 2>/dev/null; then
     rm -rf "$d"
@@ -502,7 +806,15 @@ cmd_import() {
 }
 
 cmd_raw() {
-  cat "$(target_or_create)"
+  t=$(target_or_create)
+  n=$(wc -l < "$t" 2>/dev/null | tr -d ' ')
+  case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  if [ "$n" -gt 5000 ]; then
+    head -n 5000 "$t"
+    printf '# ... показаны первые 5000 строк из %s\n' "$n"
+  else
+    cat "$t"
+  fi
 }
 
 cmd_path() {
@@ -683,7 +995,13 @@ cmd_remove_domain() {
   [ -n "$raw" ] || die "введите домен"
   dom=$(normalize_domain "$raw")
   valid_domain "$dom" || die "некорректный домен: $raw"
-  t=$(target_or_create)
+  mkdir -p "$CONF_DIR" 2>/dev/null || true
+  if [ -f "$EXCLUDE_FILE" ] && grep -qxF "$dom" "$EXCLUDE_FILE" 2>/dev/null; then
+    :
+  else
+    printf '%s\n' "$dom" >> "$EXCLUDE_FILE"
+  fi
+  t=$(active_blocks_file)
   d=$(make_tmpdir)
   awk -v h="$dom" '
     /^[ \t]*#/ { print; next }
@@ -762,6 +1080,12 @@ case "$cmd" in
   ensure) cmd_ensure ;;
   enable) cmd_enable ;;
   apply) cmd_apply ;;
+  pause) cmd_pause ;;
+  resume) cmd_resume ;;
+  subs-list) cmd_subs_list ;;
+  subs-add) cmd_subs_add "${1:-}" ;;
+  subs-remove) cmd_subs_remove "${1:-}" ;;
+  subs-update) cmd_subs_update ;;
   version) cmd_version ;;
   install-zip) cmd_install_zip "${1:-}" ;;
   update-action) cmd_update_action ;;

@@ -207,5 +207,51 @@ EOF
 out=$(PATH="$TMP/bin:$PATH" HOSTS_UPDATE_JSON="file://$TMP/update2.json" ctl update-action)
 has "$out" "Обновлений нет" "action up-to-date"
 
+# --- подписки ---
+cat > "$TMP/list.txt" <<'EOF'
+# test list
+0.0.0.0 ads.sub.example
+||tracker.sub.example^
+plain.sub.example
+EOF
+out=$(ctl subs-add "file://$TMP/list.txt")
+eq "$out" ok "subs-add ok"
+has "$(ctl subs-list)" "$(printf 'file://%s\t3\t1' "$TMP/list.txt")" "subs-list count"
+st=$(ctl status)
+eq "$(jget "$st" subs)" 1 "status subs=1"
+eq "$(jget "$st" subs_domains)" 3 "status subs_domains=3"
+has "$(cat "$file")" "0.0.0.0 ads.sub.example" "subs block ads"
+has "$(cat "$file")" "0.0.0.0 tracker.sub.example" "subs block tracker"
+has "$(cat "$file")" "0.0.0.0 plain.sub.example" "subs block plain"
+hasnt "$(ctl list)" "ads.sub.example" "subs not in manual list"
+
+ctl add block ads.sub.example >/dev/null
+eq "$(cat "$file" | grep -c 'ads.sub.example')" 1 "manual wins dedupe"
+
+ctl remove-domain plain.sub.example >/dev/null
+ctl subs-update >/dev/null
+hasnt "$(cat "$file")" "plain.sub.example" "excluded domain not re-added"
+eq "$(jget "$(ctl status)" subs_domains)" 1 "subs_domains after exclude"
+
+# --- пауза ---
+ctl add block pause-check.example.com >/dev/null
+ctl pause >/dev/null
+eq "$(jget "$(ctl status)" paused)" 1 "status paused"
+hasnt "$(cat "$file")" "# >>> modules_magisk" "manual block hidden while paused"
+hasnt "$(cat "$file")" "# >>> modules_magisk subs" "subs block hidden while paused"
+has "$(ctl list)" "pause-check.example.com" "list works while paused"
+ctl add block paused.example.com >/dev/null
+has "$(ctl list)" "$(printf 'B\t0.0.0.0\tpaused.example.com')" "edit while paused"
+hasnt "$(cat "$file")" "paused.example.com" "paused edit not in live file"
+ctl resume >/dev/null
+eq "$(jget "$(ctl status)" paused)" 0 "status resumed"
+has "$(cat "$file")" "paused.example.com" "resume restores paused edit"
+has "$(cat "$file")" "0.0.0.0 tracker.sub.example" "resume restores subs"
+
+ctl subs-remove "file://$TMP/list.txt" >/dev/null
+eq "$(ctl subs-list)" "" "subs-list empty after remove"
+hasnt "$(cat "$file")" "0.0.0.0 tracker.sub.example" "subs block removed"
+eq "$(jget "$(ctl status)" subs_domains)" 0 "subs_domains zero"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

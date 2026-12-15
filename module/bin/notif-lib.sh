@@ -5,6 +5,7 @@ NSS_DATA_DIR=${NSS_DATA_DIR:-/data/adb/modules_magisk/notifications}
 NSS_CONFIG=${NSS_CONFIG:-$NSS_DATA_DIR/config}
 NSS_STATE=${NSS_STATE:-$NSS_DATA_DIR/state}
 NSS_BASELINE=${NSS_BASELINE:-$NSS_DATA_DIR/baseline}
+NSS_RINGER_CACHE=${NSS_RINGER_CACHE:-$NSS_DATA_DIR/ringer.cache}
 NSS_LOG=${NSS_LOG:-$NSS_DATA_DIR/scheduler.log}
 NSS_LOCK=${NSS_LOCK:-$NSS_DATA_DIR/lock}
 NSS_CR=$(printf '\r')
@@ -204,30 +205,48 @@ nss_get_dnd() {
   esac
 }
 
+nss_ringer_cache_read() {
+  [ -f "$NSS_RINGER_CACHE" ] || return 1
+  read -r _ts _v <"$NSS_RINGER_CACHE" 2>/dev/null || return 1
+  case "$_ts" in ''|*[!0-9]*) return 1 ;; esac
+  case "$_v" in 0|1|2) ;; *) return 1 ;; esac
+  _now=$(date +%s 2>/dev/null)
+  case "$_now" in ''|*[!0-9]*) _now=$_ts ;; esac
+  [ $((_now - _ts)) -le 300 ] || return 1
+  printf '%s\n' "$_v"
+}
+
+nss_ringer_cache_write() {
+  case "$1" in
+    0|1|2) printf '%s %s\n' "$(date +%s 2>/dev/null)" "$1" >"$NSS_RINGER_CACHE" 2>/dev/null ;;
+  esac
+}
+
+nss_get_ringer_fast() {
+  v=$(settings get global mode_ringer 2>/dev/null)
+  case "$v" in 0|1|2) printf '%s\n' "$v"; return 0 ;; esac
+  v=$(settings get system mode_ringer 2>/dev/null)
+  case "$v" in 0|1|2) printf '%s\n' "$v"; return 0 ;; esac
+  printf '\n'
+}
+
 nss_get_ringer() {
   if [ -n "${NSS_TEST_RINGER:-}" ]; then
     printf '%s\n' "$NSS_TEST_RINGER"
     return 0
   fi
-  v=$(settings get global mode_ringer 2>/dev/null)
-  case "$v" in
-    0|1|2)
-      printf '%s\n' "$v"
-      return 0
-      ;;
-  esac
-  v=$(settings get system mode_ringer 2>/dev/null)
-  case "$v" in
-    0|1|2)
-      printf '%s\n' "$v"
-      return 0
-      ;;
-  esac
+  v=$(nss_get_ringer_fast)
+  if [ -n "$v" ]; then
+    nss_ringer_cache_write "$v"
+    printf '%s\n' "$v"
+    return 0
+  fi
+  v=$(nss_ringer_cache_read) && { printf '%s\n' "$v"; return 0; }
   d=$(dumpsys audio 2>/dev/null | grep -i 'ringer mode' | head -n 1)
   case "$d" in
-    *SILENT*|*': 0'*) printf '0\n' ;;
-    *VIBRATE*|*': 1'*) printf '1\n' ;;
-    *NORMAL*|*': 2'*) printf '2\n' ;;
+    *SILENT*|*': 0'*) nss_ringer_cache_write 0; printf '0\n' ;;
+    *VIBRATE*|*': 1'*) nss_ringer_cache_write 1; printf '1\n' ;;
+    *NORMAL*|*': 2'*) nss_ringer_cache_write 2; printf '2\n' ;;
     *) printf '\n' ;;
   esac
 }
@@ -354,15 +373,16 @@ nss_apply_ringer_raw() {
   fi
   if command -v cmd >/dev/null 2>&1; then
     if cmd audio set-ringer-mode "$mode" >/dev/null 2>&1; then
-      cur=$(nss_get_ringer)
+      cur=$(nss_get_ringer_fast)
       if [ -z "$cur" ] || [ "$cur" = "$raw" ]; then
+        nss_ringer_cache_write "$raw"
         nss_log "ringer -> $mode (cmd audio)"
         return 0
       fi
       i=0
       while [ "$i" -lt 5 ]; do
         sleep 0.2 2>/dev/null || sleep 1
-        cur=$(nss_get_ringer)
+        cur=$(nss_get_ringer_fast)
         if [ -z "$cur" ] || [ "$cur" = "$raw" ]; then
           nss_log "ringer -> $mode (cmd audio)"
           return 0
@@ -378,17 +398,19 @@ nss_apply_ringer_raw() {
     case "$out" in
       *Error*|*error*|*Exception*|*exception*|*'does not exist'*) ;;
       *)
-        cur=$(nss_get_ringer)
+        cur=$(nss_get_ringer_fast)
         if [ "$cur" = "$raw" ]; then
           nss_log "ringer -> $mode (service call)"
         else
           nss_log "ringer -> $mode (service call, unverified)"
         fi
+        nss_ringer_cache_write "$raw"
         return 0
         ;;
     esac
   fi
   if settings put global mode_ringer "$raw" >/dev/null 2>&1; then
+    nss_ringer_cache_write "$raw"
     nss_log "WARN: ringer fallback used settings only ($mode)"
     return 0
   fi

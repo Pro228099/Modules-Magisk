@@ -11,11 +11,12 @@
 <body>
 <div class="mm-app">
   <header class="mm-top">
+    <button id="mm-back" class="mm-back" type="button" aria-label="Back" hidden>←</button>
     <div class="mm-brand">
       <div class="mm-logo" aria-hidden="true">M</div>
       <div class="mm-brand-text">
         <h1>Modules Magisk</h1>
-        <p class="mm-sub" data-i18n="subtitle">Три модуля в одном</p>
+        <p class="mm-sub" data-i18n="subtitle">Пять инструментов в одном</p>
       </div>
     </div>
     <div class="mm-lang" role="group" aria-label="Language">
@@ -24,22 +25,57 @@
     </div>
   </header>
 
-  <nav class="mm-tabs" role="tablist">
-    <button class="mm-tab active" data-panel="hosts" type="button" role="tab" data-i18n="tabHosts">Hosts</button>
-    <button class="mm-tab" data-panel="notifications" type="button" role="tab" data-i18n="tabNotif">Уведомления</button>
-    <button class="mm-tab" data-panel="tasks" type="button" role="tab" data-i18n="tabTasks">Задачи</button>
-    <button class="mm-tab" data-panel="bluetooth" type="button" role="tab" data-i18n="tabBt">Bluetooth</button>
-  </nav>
-
   <div id="mm-bridge-warning" class="mm-warn" hidden></div>
 
   <main>
+    <!-- ===================== HOME ===================== -->
+    <section id="panel-home" class="mm-panel" role="tabpanel">
+      <div class="home-grid">
+        <button class="home-card" data-panel="hosts" type="button">
+          <span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 2.5 15.3 0 18M12 3c-2.5 2.7-2.5 15.3 0 18"/></svg></span>
+          <strong data-i18n="tabHosts">Hosts</strong>
+          <small data-i18n="homeHosts">Блокировка доменов и перенаправление</small>
+        </button>
+        <button class="home-card" data-panel="notifications" type="button">
+          <span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></span>
+          <strong data-i18n="tabNotif">Уведомления</strong>
+          <small data-i18n="homeNotif">Тихий режим и DND по расписанию</small>
+        </button>
+        <button class="home-card" data-panel="tasks" type="button">
+          <span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span>
+          <strong data-i18n="tabTasks">Задачи</strong>
+          <small data-i18n="homeTasks">Фоновые приложения и память</small>
+        </button>
+        <button class="home-card" data-panel="bluetooth" type="button">
+          <span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a8 8 0 0 1 16 0"/><rect x="2" y="14" width="4" height="7" rx="1.5"/><rect x="18" y="14" width="4" height="7" rx="1.5"/></svg></span>
+          <strong data-i18n="tabBt">Bluetooth</strong>
+          <small data-i18n="homeBt">Блокировка медиа-сигналов наушников</small>
+        </button>
+        <button class="home-card" data-panel="debloat" type="button">
+          <span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg></span>
+          <strong data-i18n="tabDebloat">Деблоат</strong>
+          <small data-i18n="homeDebloat">Отключение системных приложений с бэкапом</small>
+        </button>
+      </div>
+    </section>
+
     <!-- ===================== HOSTS ===================== -->
-    <section id="panel-hosts" class="mm-panel" role="tabpanel">
+    <section id="panel-hosts" class="mm-panel" hidden role="tabpanel">
       <div id="h-banner" class="banner" hidden>
         <span id="h-banner-text"></span>
         <button id="h-banner-action" class="btn small" type="button" hidden></button>
       </div>
+
+      <section class="card options-card">
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong data-i18n-h="hostsEnabled">Блокировка включена</strong>
+            <small data-i18n-h="hostsEnabledHint">Выключите, чтобы временно отключить hosts, не удаляя список.</small>
+          </span>
+          <input type="checkbox" id="h-enabled">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+      </section>
 
       <nav class="h-subtabs" role="tablist">
         <button class="h-subtab active" data-sub="block" type="button" role="tab" data-i18n-h="subBlock">Блокировка</button>
@@ -68,6 +104,18 @@
           <div class="bulk-actions">
             <button class="btn" id="h-block-bulk-add" type="button" data-i18n-h="bulkAdd">Добавить все</button>
           </div>
+        </details>
+        <details class="bulk" id="h-subs">
+          <summary data-i18n-h="subsTitle">Подписки</summary>
+          <div class="t-toolbar">
+            <input id="h-subs-url" type="url" class="t-search" spellcheck="false" data-ph-h="subsUrl" autocomplete="off">
+            <button class="btn" id="h-subs-add" type="button" data-i18n-h="subsAdd">Добавить</button>
+          </div>
+          <div class="bulk-actions">
+            <button class="btn small" id="h-subs-update" type="button" data-i18n-h="subsUpdate">Обновить подписки</button>
+          </div>
+          <ul id="h-subs-list" class="subs-list"></ul>
+          <p class="hint" data-i18n-h="subsHint">Несколько списков, авто-дедупликация. Обновление — вручную.</p>
         </details>
       </div>
 
@@ -229,6 +277,7 @@
       <section id="t-details" class="t-details" hidden>
         <div class="t-details-head">
           <button class="btn small" id="t-back" type="button" data-i18n-t="back">Назад</button>
+          <span id="t-app-avatar" class="t-avatar" aria-hidden="true">?</span>
           <div class="t-details-title">
             <strong id="t-app-name">—</strong>
             <code id="t-app-pkg">—</code>
@@ -248,6 +297,28 @@
         <p class="hint" id="t-protected-hint" hidden data-i18n-t="protectedHint">Критический системный пакет: действия заблокированы.</p>
         <ul id="t-procs" class="t-procs"></ul>
       </section>
+    </section>
+
+    <!-- ===================== DEBLOAT ===================== -->
+    <section id="panel-debloat" class="mm-panel" hidden role="tabpanel">
+      <section class="card status-card">
+        <div class="status-head">
+          <div>
+            <p class="label" data-i18n-db="title">Системные приложения</p>
+            <p class="status-value" id="db-summary">—</p>
+          </div>
+          <div class="t-head-actions">
+            <button class="btn small" id="db-restore" type="button" data-i18n-db="restoreAll">Восстановить все</button>
+            <button class="btn small" id="db-refresh" type="button" data-i18n-db="refresh">Обновить</button>
+          </div>
+        </div>
+        <p class="hint" data-i18n-db="hint">Отключение системных приложений может нарушить работу устройства. Критичные пакеты защищены; отключённые можно вернуть кнопкой.</p>
+      </section>
+      <section class="card options-card">
+        <input id="db-search" type="search" class="t-search" data-ph-db="search" autocomplete="off">
+      </section>
+      <div id="db-empty" class="card" hidden></div>
+      <ul id="db-list" class="t-list"></ul>
     </section>
 
     <!-- ===================== BLUETOOTH ===================== -->
@@ -305,7 +376,36 @@
         <pre class="raw" id="b-log">—</pre>
       </details>
     </section>
+    <!-- ===================== LOGS ===================== -->
+    <section id="panel-logs" class="mm-panel" hidden role="tabpanel">
+      <section class="card status-card">
+        <div class="status-head">
+          <div>
+            <p class="label" data-i18n-l="title">Логи и диагностика</p>
+            <p class="hint" data-i18n-l="hint">Скопируйте диагностику и пришлите её при проблеме.</p>
+          </div>
+          <div class="t-head-actions">
+            <button class="btn small" id="l-copy" type="button" data-i18n-l="copyDiag">Копировать диагностику</button>
+            <button class="btn small" id="l-refresh" type="button" data-i18n-l="refresh">Обновить</button>
+          </div>
+        </div>
+      </section>
+      <section class="card">
+        <h3 data-i18n-l="notifLog">Уведомления</h3>
+        <pre class="raw" id="l-notif">—</pre>
+      </section>
+      <section class="card">
+        <h3 data-i18n-l="btLog">Bluetooth</h3>
+        <pre class="raw" id="l-bt">—</pre>
+      </section>
+    </section>
+
   </main>
+
+
+  <div class="mm-bottom" id="mm-bottom">
+    <button class="btn small" id="mm-logs" type="button" data-i18n="logs">Логи</button>
+  </div>
 
   <footer class="mm-foot">
     <span id="mm-footer">Modules Magisk · MIT</span>
@@ -317,6 +417,8 @@
 <script src="hosts.js" defer></script>
 <script src="notifications.js" defer></script>
 <script src="tasks.js" defer></script>
+<script src="debloat.js" defer></script>
+<script src="logs.js" defer></script>
 <script src="bt.js" defer></script>
 </body>
 </html>

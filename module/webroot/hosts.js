@@ -158,7 +158,24 @@
       fileCopied: 'Файл скопирован',
       fileEmpty: '(пусто)',
       fileError: 'Ошибка: {e}',
-      rootDenied: 'Нет доступа к root'
+      rootDenied: 'Нет доступа к root',
+      delete: 'Удалить',
+      hostsEnabled: 'Блокировка включена',
+      hostsEnabledHint: 'Выключите, чтобы временно отключить hosts, не удаляя список.',
+      subsTitle: 'Подписки',
+      subsUrl: 'https://example.com/hosts.txt',
+      subsAdd: 'Добавить',
+      subsUpdate: 'Обновить подписки',
+      subsHint: 'Несколько списков, авто-дедупликация. Обновление — вручную.',
+      subsEmpty: 'Подписок пока нет',
+      subsCount: 'доменов: {n}',
+      subsAdded: 'Подписка добавлена',
+      subsRemoved: 'Подписка удалена',
+      subsUpdated: 'Подписки обновлены',
+      subsConfirmRemove: 'Удалить подписку {url}?',
+      pausedMsg: 'Блокировка приостановлена',
+      resumedMsg: 'Блокировка включена',
+      invalidUrl: 'Некорректный URL'
     },
     en: {
       subBlock: 'Block',
@@ -219,12 +236,30 @@
       fileCopied: 'File copied',
       fileEmpty: '(empty)',
       fileError: 'Error: {e}',
-      rootDenied: 'No root access'
+      rootDenied: 'No root access',
+      delete: 'Delete',
+      hostsEnabled: 'Blocking enabled',
+      hostsEnabledHint: 'Turn off to pause hosts without deleting the list.',
+      subsTitle: 'Subscriptions',
+      subsUrl: 'https://example.com/hosts.txt',
+      subsAdd: 'Add',
+      subsUpdate: 'Update subscriptions',
+      subsHint: 'Multiple lists, automatic deduplication. Updates are manual.',
+      subsEmpty: 'No subscriptions yet',
+      subsCount: 'domains: {n}',
+      subsAdded: 'Subscription added',
+      subsRemoved: 'Subscription removed',
+      subsUpdated: 'Subscriptions updated',
+      subsConfirmRemove: 'Remove subscription {url}?',
+      pausedMsg: 'Blocking paused',
+      resumedMsg: 'Blocking enabled',
+      invalidUrl: 'Invalid URL'
     }
   };
 
   var lang = 'ru';
-  var state = { status: null, entries: [] };
+  var state = {
+    subs: [], status: null, entries: [] };
   var busy = false;
 
   function t(key, params) {
@@ -246,9 +281,9 @@
     MM.toast(msg, kind);
   }
 
-  function ctl(args) {
+  function ctl(args, timeoutMs) {
     return MM.modDir().then(function (md) {
-      return MM.run('sh ' + MM.shQuote(md + '/bin/hostsctl') + ' ' + args);
+      return MM.run('sh ' + MM.shQuote(md + '/bin/hostsctl') + ' ' + args, timeoutMs);
     });
   }
 
@@ -316,6 +351,49 @@
     return li;
   }
 
+  function parseSubs(out) {
+    var list = [];
+    String(out).split(/\r?\n/).forEach(function (line) {
+      if (!line) return;
+      var p = line.split('\t');
+      if (p.length < 3) return;
+      list.push({ url: p[0], count: Number(p[1]) || 0, cached: p[2] === '1' });
+    });
+    return list;
+  }
+
+  function renderSubs() {
+    var ul = $('h-subs-list');
+    if (!ul) return;
+    ul.innerHTML = '';
+    if (!state.subs.length) {
+      var li = document.createElement('li');
+      li.className = 'subs-item muted';
+      li.textContent = t('subsEmpty');
+      ul.appendChild(li);
+      return;
+    }
+    state.subs.forEach(function (sub) {
+      var item = document.createElement('li');
+      item.className = 'subs-item';
+      var code = document.createElement('code');
+      code.className = 'subs-url';
+      code.textContent = sub.url;
+      var count = document.createElement('span');
+      count.className = 'subs-count';
+      count.textContent = t('subsCount', { n: sub.count });
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn small danger';
+      btn.setAttribute('data-url', sub.url);
+      btn.textContent = t('delete');
+      item.appendChild(code);
+      item.appendChild(count);
+      item.appendChild(btn);
+      ul.appendChild(item);
+    });
+  }
+
   function render() {
     var st = state.status;
     var banner = $('h-banner');
@@ -367,6 +445,10 @@
     if (!nb) blockList.appendChild(empty(t('emptyBlock')));
     if (!nm) mapList.appendChild(empty(t('emptyMap')));
 
+    var enabled = $('h-enabled');
+    if (enabled) enabled.checked = !(st && st.paused === '1');
+    renderSubs();
+
     $('h-file-path').textContent = (st && st.path) ? st.path : '—';
     var foot = $('h-foot-info');
     if (!st) {
@@ -375,14 +457,16 @@
       foot.textContent = t('moduleNotFound');
     } else {
       var line = t('statusCount', { b: st.blocked, m: st.mapped });
+      if (st.subs > 0) line += ' · ' + t('subsCount', { n: st.subs_domains });
       foot.textContent = line + ' · ' + (st.live ? t('appliedFoot') : t('notAppliedFoot'));
     }
   }
 
   function refresh() {
-    return Promise.all([ctl('status'), ctl('list')]).then(function (r) {
+    return Promise.all([ctl('status'), ctl('list'), ctl('subs-list')]).then(function (r) {
       state.status = parseStatus(r[0]);
       state.entries = parseList(r[1]);
+      state.subs = parseSubs(r[2]);
       render();
     });
   }
@@ -399,6 +483,7 @@
       });
     }).catch(function (e) {
       toast(e.message || String(e), 'err');
+      return refresh().catch(function () { return ''; });
     }).then(function (v) {
       busy = false;
       return v;
@@ -505,13 +590,45 @@
     $('h-copy-raw').addEventListener('click', function () {
       MM.copyText($('h-file-raw').textContent).then(function () { toast(t('fileCopied')); });
     });
+
+    var enabled = $('h-enabled');
+    if (enabled) {
+      enabled.addEventListener('change', function () {
+        var on = enabled.checked;
+        run(function () { return ctl(on ? 'resume' : 'pause'); }, on ? t('resumedMsg') : t('pausedMsg'));
+      });
+    }
+    var subsAdd = $('h-subs-add');
+    if (subsAdd) {
+      subsAdd.addEventListener('click', function () {
+        var url = $('h-subs-url').value.trim();
+        if (!/^(https?|file):\/\//i.test(url)) { toast(t('invalidUrl'), 'err'); return; }
+        run(function () { return ctl('subs-add ' + shQuote(url), 120000); }, t('subsAdded')).then(function () {
+          $('h-subs-url').value = '';
+        });
+      });
+    }
+    var subsUpdate = $('h-subs-update');
+    if (subsUpdate) {
+      subsUpdate.addEventListener('click', function () {
+        run(function () { return ctl('subs-update', 180000); }, t('subsUpdated'));
+      });
+    }
+    var subsList = $('h-subs-list');
+    if (subsList) {
+      subsList.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('button[data-url]');
+        if (!btn) return;
+        var url = btn.getAttribute('data-url');
+        if (!window.confirm(t('subsConfirmRemove', { url: url }))) return;
+        run(function () { return ctl('subs-remove ' + shQuote(url), 120000); }, t('subsRemoved'));
+      });
+    }
   }
 
   function init() {
     initSubTabs();
     initForms();
-    if (!MM.hasBridge()) return;
-    refresh().catch(function (e) { toast(e.message || String(e), 'err'); });
   }
 
   function onShow() {
