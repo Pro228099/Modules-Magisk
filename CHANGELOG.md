@@ -1,3 +1,7 @@
+## v2.1.9 (2026-12-15)
+
+- feat(tasks): actually disable autostart instead of hiding
+
 ## v2.1.8 (2026-12-15)
 
 - fix(icons): compile with public types, reflect hidden AssetManager/Resources
