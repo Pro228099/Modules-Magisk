@@ -1,6 +1,5 @@
 package com.modulesmagisk;
 
-import android.app.ActivityThread;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
@@ -20,6 +19,7 @@ import java.util.List;
  */
 public final class AppIcons {
     private static final int SIZE = 96;
+    private static final int MATCH_DISABLED_COMPONENTS = 0x00000200;
 
     private AppIcons() {}
 
@@ -35,7 +35,7 @@ public final class AppIcons {
             Method getSystemContext = activityThread.getMethod("getSystemContext");
             Context context = (Context) getSystemContext.invoke(thread);
             PackageManager pm = context.getPackageManager();
-            List<ApplicationInfo> apps = pm.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS);
+            List<ApplicationInfo> apps = pm.getInstalledApplications(MATCH_DISABLED_COMPONENTS);
             for (ApplicationInfo app : apps) {
                 String pkg = app.packageName;
                 if (pkg == null || pkg.indexOf('/') >= 0) {

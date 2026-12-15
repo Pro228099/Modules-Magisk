@@ -27,14 +27,16 @@ ANDROID_JAR=${ANDROID_JAR:-$(ls "$SDK"/platforms/android-*/android.jar 2>/dev/nu
 D8_BIN=${D8_BIN:-$(ls "$SDK"/build-tools/*/d8 2>/dev/null | sort -V | tail -n 1)}
 if [ -n "$ANDROID_JAR" ] && [ -n "$D8_BIN" ] && command -v javac >/dev/null 2>&1; then
   _dex=$(mktemp -d)
-  if javac -source 8 -target 8 -cp "$ANDROID_JAR" -d "$_dex/classes" "$ROOT/tools/AppIcons.java" >/dev/null 2>&1 \
-     && "$D8_BIN" --lib "$ANDROID_JAR" --output "$_dex" "$_dex/classes"/*.class >/dev/null 2>&1 \
+  if javac -source 8 -target 8 -cp "$ANDROID_JAR" -d "$_dex/classes" "$ROOT/tools/AppIcons.java" >"$_dex/javac.log" 2>&1 \
+     && "$D8_BIN" --lib "$ANDROID_JAR" --min-api 26 --output "$_dex" "$_dex/classes"/*.class >"$_dex/d8.log" 2>&1 \
      && [ -f "$_dex/classes.dex" ]; then
     cp "$_dex/classes.dex" "$STAGE/bin/appicons.dex"
     chmod 0644 "$STAGE/bin/appicons.dex"
     echo "appicons.dex: built"
   else
     echo "appicons.dex: skipped (compile failed)" >&2
+    sed -n '1,25p' "$_dex/javac.log" >&2 2>/dev/null || true
+    sed -n '1,25p' "$_dex/d8.log" >&2 2>/dev/null || true
   fi
   rm -rf "$_dex"
 else
