@@ -188,13 +188,15 @@
   }
 
   function restoreAll() {
-    if (!window.confirm(t('restoreConfirm'))) return;
-    MM.run("sh '" + state.modDir + "/bin/taskctl' restore-debloat 2>&1", 120000).then(function () {
-      MM.toast(t('restoredMsg'));
-    }).catch(function (err) {
-      MM.toast(err.message || String(err), 'err');
-    }).then(function () {
-      return load();
+    MM.confirm(t('restoreConfirm'), t('restoreAll')).then(function (confirmed) {
+      if (!confirmed) return;
+      MM.run("sh '" + state.modDir + "/bin/taskctl' restore-debloat 2>&1", 120000).then(function () {
+        MM.toast(t('restoredMsg'));
+      }).catch(function (err) {
+        MM.toast(err.message || String(err), 'err');
+      }).then(function () {
+        return load();
+      });
     });
   }
 
@@ -214,7 +216,12 @@
       if (!btn || btn.disabled) return;
       var pkg = btn.getAttribute('data-pkg');
       var act = btn.getAttribute('data-act');
-      if (act === 'disable' && !window.confirm(t('confirmDisable', { app: MM.prettyName(pkg) }))) return;
+      if (act === 'disable') {
+        MM.confirm(t('confirmDisable', { app: MM.prettyName(pkg) }), t('disable')).then(function (confirmed) {
+          if (confirmed) action(pkg, act);
+        });
+        return;
+      }
       action(pkg, act);
     });
   }

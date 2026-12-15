@@ -20,6 +20,8 @@
       homeBt: 'Блокировка медиа-сигналов наушников',
       homeDebloat: 'Отключение системных приложений с бэкапом',
       logs: 'Логи',
+      ok: 'ОК',
+      cancel: 'Отмена',
       noBridge: 'Откройте этот экран через KsuWebUI (или менеджер с KernelSU WebUI API) — без root-моста настройки не сохранятся.'
     },
     en: {
@@ -35,6 +37,8 @@
       homeBt: 'Block headphone media buttons',
       homeDebloat: 'Disable system apps with a backup',
       logs: 'Logs',
+      ok: 'OK',
+      cancel: 'Cancel',
       noBridge: 'Open this page in KsuWebUI (or a manager with the KernelSU WebUI API). Without the root bridge settings cannot be saved.'
     }
   };
@@ -45,6 +49,7 @@
   var modDirCache = null;
   var lang = 'ru';
   var panels = {};
+  var confirmResolve = null;
 
   function bridgeObject() {
     if (window.ksu && typeof window.ksu.exec === 'function') return window.ksu;
@@ -354,6 +359,14 @@
       if (saved === 'ru' || saved === 'en') lang = saved;
     } catch (e) { /* ignore */ }
     initNav();
+    var confirmOk = document.getElementById('mm-confirm-ok');
+    var confirmCancel = document.getElementById('mm-confirm-cancel');
+    var confirmModal = document.getElementById('mm-confirm');
+    if (confirmOk) confirmOk.addEventListener('click', function () { closeConfirm(true); });
+    if (confirmCancel) confirmCancel.addEventListener('click', function () { closeConfirm(false); });
+    if (confirmModal) confirmModal.addEventListener('click', function (event) {
+      if (event.target === confirmModal) closeConfirm(false);
+    });
     var langButtons = document.querySelectorAll('[data-lang]');
     Array.prototype.forEach.call(langButtons, function (b) {
       b.addEventListener('click', function () { setLang(b.getAttribute('data-lang')); });
@@ -437,6 +450,29 @@
     return '<span class="t-avatar" style="background:' + avatarColor(pkg) + '">' + avatarInner(pkg, version) + '</span>';
   }
 
+  function closeConfirm(value) {
+    var modal = document.getElementById('mm-confirm');
+    if (modal) modal.hidden = true;
+    if (confirmResolve) {
+      var resolve = confirmResolve;
+      confirmResolve = null;
+      resolve(value);
+    }
+  }
+
+  function confirmDialog(message, okLabel) {
+    var modal = document.getElementById('mm-confirm');
+    if (!modal) return Promise.resolve(window.confirm(message));
+    var text = document.getElementById('mm-confirm-text');
+    var ok = document.getElementById('mm-confirm-ok');
+    var cancel = document.getElementById('mm-confirm-cancel');
+    if (text) text.textContent = message;
+    if (ok) ok.textContent = okLabel || t('ok');
+    if (cancel) cancel.textContent = t('cancel');
+    modal.hidden = false;
+    return new Promise(function (resolve) { confirmResolve = resolve; });
+  }
+
   window.MM = {
     register: register,
     run: run,
@@ -449,6 +485,7 @@
     parseKV: parseKV,
     setDisabled: setDisabled,
     copyText: copyText,
+    confirm: confirmDialog,
     prettyName: prettyName,
     avatarLetter: avatarLetter,
     avatarColor: avatarColor,

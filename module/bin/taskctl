@@ -435,10 +435,23 @@ cmd_autostart_disable() {
     allow|ignore|deny|default|foreground) ;;
     *) _mode=default ;;
   esac
+  if ! "$CMD_BIN" appops set "$pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1; then
+    printf 'appops set failed for %s\n' "$pkg" >&2
+    exit 2
+  fi
+  _after=$("$CMD_BIN" appops get "$pkg" RUN_ANY_IN_BACKGROUND 2>/dev/null | sed -n 's/.*RUN_ANY_IN_BACKGROUND: *//p' | head -n 1)
+  _after=${_after%%;*}
+  _after=${_after%% *}
+  case "$_after" in
+    1) _after=ignore ;;
+  esac
+  if [ "$_after" != ignore ]; then
+    printf 'appops not applied for %s (mode=%s)\n' "$pkg" "${_after:-?}" >&2
+    exit 2
+  fi
   if [ ! -f "$AUTOSTART_APPOP_BAK" ] || ! awk -F'|' -v p="$pkg" '$1 == p { found=1 } END { exit !found }' "$AUTOSTART_APPOP_BAK"; then
     printf '%s|%s\n' "$pkg" "$_mode" >>"$AUTOSTART_APPOP_BAK"
   fi
-  "$CMD_BIN" appops set "$pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1 || true
   for _intent in \
     android.intent.action.BOOT_COMPLETED \
     android.intent.action.LOCKED_BOOT_COMPLETED \

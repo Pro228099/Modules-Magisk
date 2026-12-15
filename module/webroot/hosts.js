@@ -620,8 +620,10 @@
         var btn = ev.target.closest('button[data-url]');
         if (!btn) return;
         var url = btn.getAttribute('data-url');
-        if (!window.confirm(t('subsConfirmRemove', { url: url }))) return;
-        run(function () { return ctl('subs-remove ' + shQuote(url), 120000); }, t('subsRemoved'));
+        MM.confirm(t('subsConfirmRemove', { url: url }), t('delete')).then(function (confirmed) {
+          if (!confirmed) return;
+          run(function () { return ctl('subs-remove ' + shQuote(url), 120000); }, t('subsRemoved'));
+        });
       });
     }
   }

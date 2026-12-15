@@ -79,9 +79,15 @@ if [ "$1" = package ] && [ "$2" = query-receivers ]; then
   exit 0
 fi
 if [ "$1" = appops ]; then
-  if [ "$2" = get ]; then printf 'RUN_ANY_IN_BACKGROUND: allow\n'; fi
-  printf '%s\n' "$*" >>"$TASK_TEST_FIX/cmd.log"
-  exit 0
+  if [ "$2" = get ]; then
+    printf 'RUN_ANY_IN_BACKGROUND: %s\n' "$(cat "$TASK_TEST_FIX/appop.mode" 2>/dev/null || echo allow)"
+    exit 0
+  fi
+  if [ "$2" = set ]; then
+    printf '%s\n' "$5" >"$TASK_TEST_FIX/appop.mode"
+    printf '%s\n' "$*" >>"$TASK_TEST_FIX/cmd.log"
+    exit 0
+  fi
 fi
 exit 0
 EOF
@@ -124,6 +130,7 @@ export TASK_PROTECTED="android com.android.systemui com.android.bluetooth"
 export TASK_PM_BIN="$BIN/pm"
 export TASK_DATA_DIR="$TMP/tasks"
 export TASK_CMD_BIN="$BIN/cmd"
+printf 'allow\n' >"$FIX/appop.mode"
 export TASK_DUMPSYS_BIN="$BIN/dumpsys"
 
 pass=0

@@ -725,16 +725,21 @@
         var pkg = actBtn.getAttribute('data-pkg');
         var act = actBtn.getAttribute('data-act');
         if (!pkg) return;
-        if (act === 'disable' && !window.confirm(t('confirmDisable', { app: MM.prettyName(pkg) }))) return;
-        if (act === 'enable' && !window.confirm(t('confirmEnable', { app: MM.prettyName(pkg) }))) return;
-        try { localStorage.removeItem(CACHE_PREFIX + 'autostart'); } catch (e) { /* ignore */ }
-        MM.run("sh '" + state.modDir + "/bin/taskctl' autostart-" + act + " " + MM.shQuote(pkg) + " 2>&1", 60000)
-          .then(function () {
-            MM.toast(t(act === 'disable' ? 'disabledMsg' : 'enabledMsg'));
-            return loadList();
-          }).catch(function (err) {
-            MM.toast(err.message || String(err), 'err');
-          });
+        var msg = act === 'disable'
+          ? t('confirmDisable', { app: MM.prettyName(pkg) })
+          : t('confirmEnable', { app: MM.prettyName(pkg) });
+        var okLabel = act === 'disable' ? t('disableAuto') : t('enableAuto');
+        MM.confirm(msg, okLabel).then(function (confirmed) {
+          if (!confirmed) return;
+          try { localStorage.removeItem(CACHE_PREFIX + 'autostart'); } catch (e) { /* ignore */ }
+          MM.run("sh '" + state.modDir + "/bin/taskctl' autostart-" + act + " " + MM.shQuote(pkg) + " 2>&1", 60000)
+            .then(function () {
+              MM.toast(t(act === 'disable' ? 'disabledMsg' : 'enabledMsg'));
+              return loadList();
+            }).catch(function (err) {
+              MM.toast(err.message || String(err), 'err');
+            });
+        });
         return;
       }
       var row = event.target.closest('.t-row');
@@ -753,11 +758,13 @@
     });
     $('t-force').addEventListener('click', function () {
       if (!state.activePkg || !state.details || state.details.app.protected) return;
-      if (!window.confirm(t('confirmForce', { app: state.activePkg }))) return;
       var pkg = state.activePkg;
-      action('force-stop ' + MM.shQuote(pkg), 'forced').then(function () {
-        hideDetails();
-        return loadList();
+      MM.confirm(t('confirmForce', { app: pkg }), t('forceStop')).then(function (confirmed) {
+        if (!confirmed) return;
+        action('force-stop ' + MM.shQuote(pkg), 'forced').then(function () {
+          hideDetails();
+          return loadList();
+        });
       });
     });
     $('t-procs').addEventListener('click', function (event) {
@@ -769,9 +776,11 @@
       if (details) {
         details.procs.forEach(function (p) { if (p.pid === pid) proc = p.name; });
       }
-      if (!window.confirm(t('confirmKill', { proc: proc || pid, pid: pid }))) return;
-      action('kill ' + pid, 'killed').then(function () {
-        return showDetails(state.activePkg);
+      MM.confirm(t('confirmKill', { proc: proc || pid, pid: pid }), t('kill')).then(function (confirmed) {
+        if (!confirmed) return;
+        action('kill ' + pid, 'killed').then(function () {
+          return showDetails(state.activePkg);
+        });
       });
     });
   }

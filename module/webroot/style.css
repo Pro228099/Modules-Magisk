@@ -1105,3 +1105,15 @@ ul.list > .empty {
 .subs-count { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .subs-item.muted { color: var(--muted); font-size: 12px; }
 .card h3 { margin: 0 0 8px; font-size: 14px; }
+
+.mm-modal {
+  position: fixed; inset: 0; z-index: 100; display: flex; align-items: center;
+  justify-content: center; padding: 20px; background: rgba(0, 0, 0, 0.45);
+}
+.mm-modal[hidden] { display: none; }
+.mm-modal-card {
+  width: 100%; max-width: 420px; background: var(--card); border: 1px solid var(--line);
+  border-radius: 16px; padding: 18px; box-shadow: var(--shadow);
+}
+.mm-modal-card p { margin: 0 0 14px; line-height: 1.45; }
+.mm-modal-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
