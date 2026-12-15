@@ -1,3 +1,7 @@
+## v2.1.4 (2026-12-15)
+
+- fix: build appicons.dex without the hidden ActivityThread import
+
 ## v2.1.3 (2026-12-15)
 
 - feat(tasks): real icons, autostart tab, faster scan
