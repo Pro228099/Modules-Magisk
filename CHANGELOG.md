@@ -1,3 +1,7 @@
+## v2.1.12 (2026-12-15)
+
+- perf(tasks): open app details from the preloaded process list
+
 ## v2.1.11 (2026-12-15)
 
 - feat: simplify task filters and add ready-made hosts blocklists
