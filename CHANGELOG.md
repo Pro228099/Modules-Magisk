@@ -1,3 +1,7 @@
+## v2.1.7 (2026-12-15)
+
+- fix(icons): public AssetManager/Resources, no hidden API; autostart hide
+
 ## v2.1.6 (2026-12-15)
 
 - fix(tasks): detach icon helper, log it, and widen autostart sources
