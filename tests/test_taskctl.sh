@@ -208,11 +208,16 @@ check 'backup cleared after restore' '' "$(cat "$TMP/tasks/debloat.bak" 2>/dev/n
 
 # --- autostart ---
 out=$(sh "$CTL" autostart 2>&1)
-has 'autostart boot app' 'P|com.app|1|0|0' "$out"
-has 'autostart job' 'P|com.other|1|1|0' "$out"
-has 'autostart alarm' 'P|com.cached|0|0|1' "$out"
+has 'autostart boot app' 'P|com.app|1|0|0|0' "$out"
+has 'autostart job' 'P|com.other|1|1|0|0' "$out"
+has 'autostart alarm' 'P|com.cached|0|0|1|0' "$out"
 check 'autostart dedupe' '1' "$(printf '%s\n' "$out" | grep -c 'P|com.app')"
 has 'icons status' 'count=0' "$(sh "$CTL" icons 2>&1)"
+
+check 'autostart hide' 'ok' "$(sh "$CTL" autostart-hide com.other 2>&1)"
+has 'autostart hidden flag' 'P|com.other|1|1|0|1' "$(sh "$CTL" autostart 2>&1)"
+check 'autostart show' 'ok' "$(sh "$CTL" autostart-show com.other 2>&1)"
+has 'autostart shown flag' 'P|com.other|1|1|0|0' "$(sh "$CTL" autostart 2>&1)"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

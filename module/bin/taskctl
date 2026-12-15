@@ -21,6 +21,7 @@ ICON_DIR=${TASK_ICON_DIR:-$MODDIR/webroot/icons}
 APPICONS_DEX=${TASK_APPICONS_DEX:-$MODDIR/bin/appicons.dex}
 TASK_DATA_DIR=${TASK_DATA_DIR:-/data/adb/modules_magisk/tasks}
 DEBLOAT_BAK=$TASK_DATA_DIR/debloat.bak
+AUTOSTART_EXCLUDE=$TASK_DATA_DIR/autostart.exclude
 HZ=${TASK_HZ:-100}
 PROTECTED=${TASK_PROTECTED:-"android com.android.systemui com.android.phone com.android.bluetooth com.android.providers.settings com.android.server.telecom com.android.shell"}
 
@@ -371,6 +372,8 @@ cmd_restore_debloat() {
 
 cmd_autostart() {
   ensure_icons
+  mkdir -p "$TASK_DATA_DIR" 2>/dev/null || true
+  [ -f "$AUTOSTART_EXCLUDE" ] || : >"$AUTOSTART_EXCLUDE"
   _boot=$tmp/as.boot
   _job=$tmp/as.job
   _alarm=$tmp/as.alarm
@@ -399,8 +402,9 @@ cmd_autostart() {
   awk 'FILENAME == ARGV[1] { b[$0]=1; all[$0]=1; next }
        FILENAME == ARGV[2] { j[$0]=1; all[$0]=1; next }
        FILENAME == ARGV[3] { a[$0]=1; all[$0]=1; next }
-       END { for (p in all) if (p != "") printf "P|%s|%d|%d|%d\n", p, (p in b), (p in j), (p in a) }' \
-    "$_boot" "$_job" "$_alarm" | sort -t'|' -k2,2
+       FILENAME == ARGV[4] { ex[$0]=1; next }
+       END { for (p in all) if (p != "") printf "P|%s|%d|%d|%d|%d\n", p, (p in b), (p in j), (p in a), (p in ex) }' \
+    "$_boot" "$_job" "$_alarm" "$AUTOSTART_EXCLUDE" | sort -t'|' -k2,2
 }
 
 cmd_icons() {
@@ -409,6 +413,27 @@ cmd_icons() {
   _ap=$(command -v app_process 2>/dev/null || command -v app_process64 2>/dev/null)
   printf 'dir=%s\ncount=%s\nlast=%s\ndex=%s\napp_process=%s\n' \
     "$ICON_DIR" "$_count" "${_last:-}" "$APPICONS_DEX" "${_ap:-}"
+}
+
+cmd_autostart_hide() {
+  pkg=${1:-}
+  validate_pkg "$pkg"
+  mkdir -p "$TASK_DATA_DIR" 2>/dev/null || true
+  [ -f "$AUTOSTART_EXCLUDE" ] || : >"$AUTOSTART_EXCLUDE"
+  if ! grep -qxF "$pkg" "$AUTOSTART_EXCLUDE" 2>/dev/null; then
+    printf '%s\n' "$pkg" >>"$AUTOSTART_EXCLUDE"
+  fi
+  printf 'ok\n'
+}
+
+cmd_autostart_show() {
+  pkg=${1:-}
+  validate_pkg "$pkg"
+  if [ -f "$AUTOSTART_EXCLUDE" ]; then
+    grep -vxF "$pkg" "$AUTOSTART_EXCLUDE" >"$AUTOSTART_EXCLUDE.tmp" 2>/dev/null || :
+    mv "$AUTOSTART_EXCLUDE.tmp" "$AUTOSTART_EXCLUDE" 2>/dev/null || true
+  fi
+  printf 'ok\n'
 }
 
 cmd_version() {
@@ -429,7 +454,9 @@ taskctl — task manager
   disable <package>    pm disable-user (protected refused, backed up)
   enable <package>     pm enable
   restore-debloat      re-enable every package in the backup
-  autostart            self-start apps: P|package|boot|job|alarm
+  autostart            self-start apps: P|package|boot|job|alarm|excluded
+  autostart-hide <pkg> remove an app from the autostart list
+  autostart-show <pkg> put it back
   icons                icon cache status
   version
 EOF
@@ -447,6 +474,8 @@ case "${1:-list}" in
   enable) cmd_enable "${2:-}" ;;
   restore-debloat) cmd_restore_debloat ;;
   autostart) cmd_autostart ;;
+  autostart-hide) cmd_autostart_hide "${2:-}" ;;
+  autostart-show) cmd_autostart_show "${2:-}" ;;
   icons) cmd_icons ;;
   version) cmd_version ;;
   -h|--help|help) usage ;;
