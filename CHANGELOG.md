@@ -1,3 +1,7 @@
+## v2.1.10 (2026-12-15)
+
+- fix(ui): use an in-page confirm modal; verify appops on autostart disable
+
 ## v2.1.9 (2026-12-15)
 
 - feat(tasks): actually disable autostart instead of hiding
