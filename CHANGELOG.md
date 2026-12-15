@@ -1,3 +1,7 @@
+## v2.1.6 (2026-12-15)
+
+- fix(tasks): detach icon helper, log it, and widen autostart sources
+
 ## v2.1.5 (2026-12-15)
 
 - fix: pass the compiled AppIcons class to d8
