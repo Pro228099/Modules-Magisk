@@ -1,3 +1,7 @@
+## v2.1.5 (2026-12-15)
+
+- fix: pass the compiled AppIcons class to d8
+
 ## v2.1.4 (2026-12-15)
 
 - fix: build appicons.dex without the hidden ActivityThread import
