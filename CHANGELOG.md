@@ -1,3 +1,7 @@
+## v2.1.2 (2026-12-15)
+
+- feat: hosts subscriptions/pause, debloat, diagnostics, home screen
+
 ## v2.1.1 (2026-12-11)
 
 - feat(tasks): copy the whole app/memory list
