@@ -30,14 +30,14 @@
       colBoot: 'boot',
       colJob: 'job',
       colAlarm: 'alarm',
-      colHidden: 'скрыто',
-      showHidden: 'Показать скрытые',
-      hideHidden: 'Скрыть скрытые',
-      hide: 'Убрать',
-      show: 'Вернуть',
-      hiddenBadge: 'скрыто',
-      hiddenMsg: 'Убрано из списка автозапуска',
-      shownMsg: 'Возвращено в список',
+      colDisabled: 'отключён',
+      disableAuto: 'Отключить',
+      enableAuto: 'Включить',
+      disabledBadge: 'отключён',
+      confirmDisable: 'Отключить автозапуск {app}? Будут заблокированы фоновые jobs/alarms и boot-receivers; приложение может работать иначе.',
+      confirmEnable: 'Включить автозапуск {app} обратно?',
+      disabledMsg: 'Автозапуск отключён',
+      enabledMsg: 'Автозапуск включён',
       updated: 'Обновлено: {time}',
       searchPlaceholder: 'поиск по имени или пакету',
       sortMem: 'По памяти',
@@ -116,14 +116,14 @@
       colBoot: 'boot',
       colJob: 'job',
       colAlarm: 'alarm',
-      colHidden: 'hidden',
-      showHidden: 'Show hidden',
-      hideHidden: 'Hide hidden',
-      hide: 'Remove',
-      show: 'Restore',
-      hiddenBadge: 'hidden',
-      hiddenMsg: 'Removed from the autostart list',
-      shownMsg: 'Restored to the list',
+      colDisabled: 'disabled',
+      disableAuto: 'Disable',
+      enableAuto: 'Enable',
+      disabledBadge: 'disabled',
+      confirmDisable: 'Disable autostart for {app}? Background jobs/alarms and boot receivers will be blocked; the app may behave differently.',
+      confirmEnable: 'Enable autostart for {app} again?',
+      disabledMsg: 'Autostart disabled',
+      enabledMsg: 'Autostart enabled',
       updated: 'Updated: {time}',
       searchPlaceholder: 'search by name or package',
       sortMem: 'By memory',
@@ -187,7 +187,6 @@
     metric: 'pss',
     requestId: 0,
     iconsVersion: '1',
-    showHidden: false,
     filter: 'userbg',
     query: '',
     sort: 'mem',
@@ -296,7 +295,7 @@
         boot: p[2] === '1',
         job: p[3] === '1',
         alarm: p[4] === '1',
-        excluded: p[5] === '1'
+        disabled: p[5] === '1'
       });
     });
     return apps;
@@ -378,7 +377,6 @@
   function filteredAutostart() {
     var q = state.query.trim().toLowerCase();
     return state.apps.filter(function (app) {
-      if (!state.showHidden && app.excluded) return false;
       if (!q) return true;
       return app.pkg.toLowerCase().indexOf(q) >= 0 ||
         MM.prettyName(app.pkg).toLowerCase().indexOf(q) >= 0;
@@ -457,19 +455,19 @@
       var badgeHtml = badges.map(function (badge) {
         return '<span class="pill warn">' + esc(badge) + '</span>';
       }).join(' ');
-      var hiddenBadge = app.excluded
-        ? '<span class="pill off">' + esc(t('hiddenBadge')) + '</span>'
+      var disabledBadge = app.disabled
+        ? '<span class="pill off">' + esc(t('disabledBadge')) + '</span>'
         : '';
-      var action = app.excluded
-        ? '<button type="button" class="btn small" data-pkg="' + esc(app.pkg) + '" data-act="show">' + esc(t('show')) + '</button>'
-        : '<button type="button" class="btn small danger" data-pkg="' + esc(app.pkg) + '" data-act="hide">' + esc(t('hide')) + '</button>';
+      var action = app.disabled
+        ? '<button type="button" class="btn small primary" data-pkg="' + esc(app.pkg) + '" data-act="enable">' + esc(t('enableAuto')) + '</button>'
+        : '<button type="button" class="btn small danger" data-pkg="' + esc(app.pkg) + '" data-act="disable">' + esc(t('disableAuto')) + '</button>';
       li.innerHTML =
         MM.avatarHtml(app.pkg, state.iconsVersion) +
         '<div class="t-row-main">' +
           '<strong>' + esc(MM.prettyName(app.pkg)) + '</strong>' +
           '<span class="t-sub">' + esc(app.pkg) + '</span>' +
         '</div>' +
-        '<div class="t-row-meta">' + hiddenBadge + badgeHtml + action + '</div>';
+        '<div class="t-row-meta">' + disabledBadge + badgeHtml + action + '</div>';
       frag.appendChild(li);
     });
     list.appendChild(frag);
@@ -658,12 +656,12 @@
     lines.push(t('listUpdated', { time: state.updated ? state.updated.toLocaleString() : '—' }));
     lines.push(t('autostartSummary', { n: apps.length }));
     lines.push('');
-    lines.push([t('colApp'), t('colPkg'), t('colBoot'), t('colJob'), t('colAlarm'), t('colHidden')].join('\t'));
+    lines.push([t('colApp'), t('colPkg'), t('colBoot'), t('colJob'), t('colAlarm'), t('colDisabled')].join('\t'));
     apps.forEach(function (app) {
       lines.push([
         MM.prettyName(app.pkg), app.pkg,
         app.boot ? '1' : '0', app.job ? '1' : '0', app.alarm ? '1' : '0',
-        app.excluded ? '1' : '0'
+        app.disabled ? '1' : '0'
       ].join('\t'));
     });
     lines.push('');
@@ -716,17 +714,10 @@
         $('t-filters').hidden = (mode === 'autostart');
         $('t-sort').hidden = (mode === 'autostart');
         $('t-toolbar').classList.toggle('single', mode === 'autostart');
-        $('t-hidden-toggle').hidden = (mode !== 'autostart');
-        $('t-hidden-toggle').textContent = t(state.showHidden ? 'hideHidden' : 'showHidden');
         $('t-list').innerHTML = '';
         $('t-empty').hidden = true;
         loadList();
       });
-    });
-    $('t-hidden-toggle').addEventListener('click', function () {
-      state.showHidden = !state.showHidden;
-      $('t-hidden-toggle').textContent = t(state.showHidden ? 'hideHidden' : 'showHidden');
-      renderList();
     });
     $('t-list').addEventListener('click', function (event) {
       var actBtn = event.target.closest('button[data-act]');
@@ -734,10 +725,12 @@
         var pkg = actBtn.getAttribute('data-pkg');
         var act = actBtn.getAttribute('data-act');
         if (!pkg) return;
+        if (act === 'disable' && !window.confirm(t('confirmDisable', { app: MM.prettyName(pkg) }))) return;
+        if (act === 'enable' && !window.confirm(t('confirmEnable', { app: MM.prettyName(pkg) }))) return;
         try { localStorage.removeItem(CACHE_PREFIX + 'autostart'); } catch (e) { /* ignore */ }
-        MM.run("sh '" + state.modDir + "/bin/taskctl' autostart-" + act + " " + MM.shQuote(pkg) + " 2>&1", 30000)
+        MM.run("sh '" + state.modDir + "/bin/taskctl' autostart-" + act + " " + MM.shQuote(pkg) + " 2>&1", 60000)
           .then(function () {
-            MM.toast(t(act === 'hide' ? 'hiddenMsg' : 'shownMsg'));
+            MM.toast(t(act === 'disable' ? 'disabledMsg' : 'enabledMsg'));
             return loadList();
           }).catch(function (err) {
             MM.toast(err.message || String(err), 'err');
@@ -803,8 +796,6 @@
   function setLang(next) {
     state.lang = next;
     applyI18n();
-    var hiddenToggle = $('t-hidden-toggle');
-    if (hiddenToggle) hiddenToggle.textContent = t(state.showHidden ? 'hideHidden' : 'showHidden');
     renderList();
     if (state.details) renderDetails();
   }

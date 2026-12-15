@@ -76,6 +76,12 @@ if [ "$1" = package ] && [ "$2" = query-receivers ]; then
     *BOOT_COMPLETED*) printf 'com.app/.BootReceiver\ncom.other/.Boot\n' ;;
     *LOCKED_BOOT_COMPLETED*) printf 'com.app/.LockedBoot\n' ;;
   esac
+  exit 0
+fi
+if [ "$1" = appops ]; then
+  if [ "$2" = get ]; then printf 'RUN_ANY_IN_BACKGROUND: allow\n'; fi
+  printf '%s\n' "$*" >>"$TASK_TEST_FIX/cmd.log"
+  exit 0
 fi
 exit 0
 EOF
@@ -97,7 +103,7 @@ if [ "$1" = list ] && [ "$2" = packages ] && [ "$3" = -s ]; then
   printf 'package:com.android.systemui\npackage:com.other.system\npackage:com.android.bluetooth\n'
 elif [ "$1" = list ] && [ "$2" = packages ] && [ "$3" = -d ]; then
   printf 'package:com.other.system\n'
-elif [ "$1" = disable-user ] || [ "$1" = enable ]; then
+elif [ "$1" = disable-user ] || [ "$1" = enable ] || [ "$1" = disable ]; then
   printf '%s\n' "$*" >>"$TASK_TEST_FIX/pm.log"
 fi
 exit 0
@@ -214,10 +220,15 @@ has 'autostart alarm' 'P|com.cached|0|0|1|0' "$out"
 check 'autostart dedupe' '1' "$(printf '%s\n' "$out" | grep -c 'P|com.app')"
 has 'icons status' 'count=0' "$(sh "$CTL" icons 2>&1)"
 
-check 'autostart hide' 'ok' "$(sh "$CTL" autostart-hide com.other 2>&1)"
-has 'autostart hidden flag' 'P|com.other|1|1|0|1' "$(sh "$CTL" autostart 2>&1)"
-check 'autostart show' 'ok' "$(sh "$CTL" autostart-show com.other 2>&1)"
-has 'autostart shown flag' 'P|com.other|1|1|0|0' "$(sh "$CTL" autostart 2>&1)"
+check 'autostart disable' 'ok' "$(sh "$CTL" autostart-disable com.other 2>&1)"
+has 'appops set ignore' 'appops set com.other RUN_ANY_IN_BACKGROUND ignore' "$(cat "$FIX/cmd.log" 2>/dev/null)"
+has 'boot receiver disabled' 'disable --user 0 com.other/.Boot' "$(cat "$FIX/pm.log" 2>/dev/null)"
+has 'force-stop' 'force-stop com.other' "$(cat "$FIX/am.log" 2>/dev/null)"
+has 'autostart disabled flag' 'P|com.other|1|1|0|1' "$(sh "$CTL" autostart 2>&1)"
+check 'autostart enable' 'ok' "$(sh "$CTL" autostart-enable com.other 2>&1)"
+has 'appops restored allow' 'appops set com.other RUN_ANY_IN_BACKGROUND allow' "$(cat "$FIX/cmd.log" 2>/dev/null)"
+has 'boot receiver enabled' 'enable --user 0 com.other/.Boot' "$(cat "$FIX/pm.log" 2>/dev/null)"
+has 'autostart enabled flag' 'P|com.other|1|1|0|0' "$(sh "$CTL" autostart 2>&1)"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -15,13 +15,15 @@ AM_BIN=${TASK_AM_BIN:-am}
 MONKEY_BIN=${TASK_MONKEY_BIN:-monkey}
 KILL_BIN=${TASK_KILL_BIN:-kill}
 PM_BIN=${TASK_PM_BIN:-pm}
-CMD_BIN=${TASK_CMD_BIN:-cmd}
+CMD_BIN=${TASK_CMD_BIN:-}
+[ -n "$CMD_BIN" ] || { if [ -x /system/bin/cmd ]; then CMD_BIN=/system/bin/cmd; else CMD_BIN=cmd; fi; }
 DUMPSYS_BIN=${TASK_DUMPSYS_BIN:-dumpsys}
 ICON_DIR=${TASK_ICON_DIR:-$MODDIR/webroot/icons}
 APPICONS_DEX=${TASK_APPICONS_DEX:-$MODDIR/bin/appicons.dex}
 TASK_DATA_DIR=${TASK_DATA_DIR:-/data/adb/modules_magisk/tasks}
 DEBLOAT_BAK=$TASK_DATA_DIR/debloat.bak
-AUTOSTART_EXCLUDE=$TASK_DATA_DIR/autostart.exclude
+AUTOSTART_APPOP_BAK=$TASK_DATA_DIR/autostart.appops
+AUTOSTART_COMP_BAK=$TASK_DATA_DIR/autostart.components
 HZ=${TASK_HZ:-100}
 PROTECTED=${TASK_PROTECTED:-"android com.android.systemui com.android.phone com.android.bluetooth com.android.providers.settings com.android.server.telecom com.android.shell"}
 
@@ -373,11 +375,14 @@ cmd_restore_debloat() {
 cmd_autostart() {
   ensure_icons
   mkdir -p "$TASK_DATA_DIR" 2>/dev/null || true
-  [ -f "$AUTOSTART_EXCLUDE" ] || : >"$AUTOSTART_EXCLUDE"
   _boot=$tmp/as.boot
   _job=$tmp/as.job
   _alarm=$tmp/as.alarm
-  : >"$_boot"; : >"$_job"; : >"$_alarm"
+  _disabled=$tmp/as.disabled
+  : >"$_boot"; : >"$_job"; : >"$_alarm"; : >"$_disabled"
+  [ -f "$AUTOSTART_APPOP_BAK" ] && cut -d'|' -f1 "$AUTOSTART_APPOP_BAK" >>"$_disabled"
+  [ -f "$AUTOSTART_COMP_BAK" ] && cut -d'|' -f1 "$AUTOSTART_COMP_BAK" >>"$_disabled"
+  sort -u "$_disabled" -o "$_disabled" 2>/dev/null || true
   for _intent in \
     android.intent.action.BOOT_COMPLETED \
     android.intent.action.LOCKED_BOOT_COMPLETED \
@@ -402,9 +407,9 @@ cmd_autostart() {
   awk 'FILENAME == ARGV[1] { b[$0]=1; all[$0]=1; next }
        FILENAME == ARGV[2] { j[$0]=1; all[$0]=1; next }
        FILENAME == ARGV[3] { a[$0]=1; all[$0]=1; next }
-       FILENAME == ARGV[4] { ex[$0]=1; next }
-       END { for (p in all) if (p != "") printf "P|%s|%d|%d|%d|%d\n", p, (p in b), (p in j), (p in a), (p in ex) }' \
-    "$_boot" "$_job" "$_alarm" "$AUTOSTART_EXCLUDE" | sort -t'|' -k2,2
+       FILENAME == ARGV[4] { dis[$0]=1; all[$0]=1; next }
+       END { for (p in all) if (p != "") printf "P|%s|%d|%d|%d|%d\n", p, (p in b), (p in j), (p in a), (p in dis) }' \
+    "$_boot" "$_job" "$_alarm" "$_disabled" | sort -t'|' -k2,2
 }
 
 cmd_icons() {
@@ -415,23 +420,61 @@ cmd_icons() {
     "$ICON_DIR" "$_count" "${_last:-}" "$APPICONS_DEX" "${_ap:-}"
 }
 
-cmd_autostart_hide() {
+cmd_autostart_disable() {
   pkg=${1:-}
   validate_pkg "$pkg"
   mkdir -p "$TASK_DATA_DIR" 2>/dev/null || true
-  [ -f "$AUTOSTART_EXCLUDE" ] || : >"$AUTOSTART_EXCLUDE"
-  if ! grep -qxF "$pkg" "$AUTOSTART_EXCLUDE" 2>/dev/null; then
-    printf '%s\n' "$pkg" >>"$AUTOSTART_EXCLUDE"
+  _mode=$("$CMD_BIN" appops get "$pkg" RUN_ANY_IN_BACKGROUND 2>/dev/null | sed -n 's/.*RUN_ANY_IN_BACKGROUND: *//p' | head -n 1)
+  _mode=${_mode%%;*}
+  _mode=${_mode%% *}
+  case "$_mode" in
+    0) _mode=allow ;;
+    1) _mode=ignore ;;
+    2) _mode=deny ;;
+    3) _mode=default ;;
+    allow|ignore|deny|default|foreground) ;;
+    *) _mode=default ;;
+  esac
+  if [ ! -f "$AUTOSTART_APPOP_BAK" ] || ! awk -F'|' -v p="$pkg" '$1 == p { found=1 } END { exit !found }' "$AUTOSTART_APPOP_BAK"; then
+    printf '%s|%s\n' "$pkg" "$_mode" >>"$AUTOSTART_APPOP_BAK"
   fi
+  "$CMD_BIN" appops set "$pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1 || true
+  for _intent in \
+    android.intent.action.BOOT_COMPLETED \
+    android.intent.action.LOCKED_BOOT_COMPLETED \
+    android.intent.action.MY_PACKAGE_REPLACED \
+    android.intent.action.QUICKBOOT_POWERON; do
+    "$CMD_BIN" package query-receivers --brief -a "$_intent" 2>/dev/null \
+      | awk -v p="$pkg" 'index($0, p "/") == 1' \
+      | while IFS= read -r _comp; do
+          [ -n "$_comp" ] || continue
+          if [ ! -f "$AUTOSTART_COMP_BAK" ] || ! awk -F'|' -v p="$pkg" -v c="$_comp" '$1 == p && $2 == c { found=1 } END { exit !found }' "$AUTOSTART_COMP_BAK"; then
+            printf '%s|%s\n' "$pkg" "$_comp" >>"$AUTOSTART_COMP_BAK"
+          fi
+          "$PM_BIN" disable --user 0 "$_comp" >/dev/null 2>&1 || true
+        done
+  done
+  "$AM_BIN" force-stop "$pkg" >/dev/null 2>&1 || true
   printf 'ok\n'
 }
-
-cmd_autostart_show() {
+cmd_autostart_enable() {
   pkg=${1:-}
   validate_pkg "$pkg"
-  if [ -f "$AUTOSTART_EXCLUDE" ]; then
-    grep -vxF "$pkg" "$AUTOSTART_EXCLUDE" >"$AUTOSTART_EXCLUDE.tmp" 2>/dev/null || :
-    mv "$AUTOSTART_EXCLUDE.tmp" "$AUTOSTART_EXCLUDE" 2>/dev/null || true
+  _mode=$(awk -F'|' -v p="$pkg" '$1 == p { print $2; exit }' "$AUTOSTART_APPOP_BAK" 2>/dev/null)
+  [ -n "$_mode" ] || _mode=default
+  "$CMD_BIN" appops set "$pkg" RUN_ANY_IN_BACKGROUND "$_mode" >/dev/null 2>&1 || true
+  if [ -f "$AUTOSTART_APPOP_BAK" ]; then
+    awk -F'|' -v p="$pkg" '$1 != p' "$AUTOSTART_APPOP_BAK" >"$AUTOSTART_APPOP_BAK.tmp" 2>/dev/null || :
+    mv "$AUTOSTART_APPOP_BAK.tmp" "$AUTOSTART_APPOP_BAK" 2>/dev/null || true
+  fi
+  if [ -f "$AUTOSTART_COMP_BAK" ]; then
+    awk -F'|' -v p="$pkg" '$1 == p { print $2 }' "$AUTOSTART_COMP_BAK" \
+      | while IFS= read -r _comp; do
+          [ -n "$_comp" ] || continue
+          "$PM_BIN" enable --user 0 "$_comp" >/dev/null 2>&1 || true
+        done
+    awk -F'|' -v p="$pkg" '$1 != p' "$AUTOSTART_COMP_BAK" >"$AUTOSTART_COMP_BAK.tmp" 2>/dev/null || :
+    mv "$AUTOSTART_COMP_BAK.tmp" "$AUTOSTART_COMP_BAK" 2>/dev/null || true
   fi
   printf 'ok\n'
 }
@@ -454,9 +497,9 @@ taskctl — task manager
   disable <package>    pm disable-user (protected refused, backed up)
   enable <package>     pm enable
   restore-debloat      re-enable every package in the backup
-  autostart            self-start apps: P|package|boot|job|alarm|excluded
-  autostart-hide <pkg> remove an app from the autostart list
-  autostart-show <pkg> put it back
+  autostart            self-start apps: P|package|boot|job|alarm|disabled
+  autostart-disable <pkg> block background jobs/alarms + boot receivers
+  autostart-enable <pkg>  restore the saved appop/components
   icons                icon cache status
   version
 EOF
@@ -474,8 +517,8 @@ case "${1:-list}" in
   enable) cmd_enable "${2:-}" ;;
   restore-debloat) cmd_restore_debloat ;;
   autostart) cmd_autostart ;;
-  autostart-hide) cmd_autostart_hide "${2:-}" ;;
-  autostart-show) cmd_autostart_show "${2:-}" ;;
+  autostart-disable) cmd_autostart_disable "${2:-}" ;;
+  autostart-enable) cmd_autostart_enable "${2:-}" ;;
   icons) cmd_icons ;;
   version) cmd_version ;;
   -h|--help|help) usage ;;
