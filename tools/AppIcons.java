@@ -1,28 +1,31 @@
 package com.modulesmagisk;
 
-import android.content.res.AssetManager;
 import android.content.res.Configuration;
-import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
+import android.util.AttributeSet;
 import android.util.DisplayMetrics;
 
 import org.xmlpull.v1.XmlPullParser;
-import org.xmlpull.v1.XmlResourceParser;
 
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStreamReader;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Dumps application icons as PNG files for the WebUI without hidden APIs.
+ * Dumps application icons as PNG files for the WebUI.
  *
- * It asks pm for installed APK paths, reads android:icon from each manifest
- * with AssetManager, loads the drawable with Resources and writes a 96x96 PNG.
+ * Only public SDK types are referenced at compile time. AssetManager and
+ * XmlResourceParser are hidden from the SDK stub, so they are created and
+ * called through reflection. The manifest is read with XmlPullParser /
+ * AttributeSet (both public), and the drawable is loaded with Resources.
+ *
  * Run with: CLASSPATH=appicons.dex app_process /system/bin com.modulesmagisk.AppIcons <dir>
  */
 public final class AppIcons {
@@ -45,54 +48,94 @@ public final class AppIcons {
         config.densityDpi = DENSITY;
         int written = 0;
         int failures = 0;
-        for (Map.Entry<String, String> entry : apks.entrySet()) {
-            String pkg = entry.getKey();
-            String apk = entry.getValue();
-            File apkFile = new File(apk);
-            File out = new File(dir, pkg + ".png");
-            if (out.exists() && out.lastModified() >= apkFile.lastModified()) {
-                continue;
-            }
-            AssetManager am = null;
-            try {
-                am = new AssetManager();
-                if (am.addAssetPath(apk) == 0) {
-                    if (failures++ < 5) System.err.println("appicons: " + pkg + ": addAssetPath failed");
+        try {
+            Class<?> amClass = Class.forName("android.content.res.AssetManager");
+            Constructor<?> amCtor = amClass.getDeclaredConstructor();
+            amCtor.setAccessible(true);
+            Method addAssetPath = method(amClass, "addAssetPath", String.class);
+            Method openXml = method(amClass, "openXmlResourceParser", String.class);
+            Method closeAm = method(amClass, "close");
+            Class<?> resClass = Class.forName("android.content.res.Resources");
+            Constructor<?> resCtor = constructor(resClass, amClass, DisplayMetrics.class, Configuration.class);
+            Method getDrawable = method(resClass, "getDrawable", int.class);
+
+            for (Map.Entry<String, String> entry : apks.entrySet()) {
+                String pkg = entry.getKey();
+                String apk = entry.getValue();
+                File apkFile = new File(apk);
+                File out = new File(dir, pkg + ".png");
+                if (out.exists() && out.lastModified() >= apkFile.lastModified()) {
                     continue;
                 }
-                int icon = iconRes(am);
-                if (icon == 0) {
-                    if (failures++ < 5) System.err.println("appicons: " + pkg + ": no icon resource");
-                    continue;
-                }
-                Resources res = new Resources(am, metrics, config);
-                Drawable drawable = res.getDrawable(icon, null);
-                Bitmap bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
-                Canvas canvas = new Canvas(bitmap);
-                drawable.setBounds(0, 0, SIZE, SIZE);
-                drawable.draw(canvas);
-                File tmp = File.createTempFile(pkg + ".", ".tmp", dir);
-                FileOutputStream stream = new FileOutputStream(tmp);
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream);
-                stream.close();
-                if (out.exists()) {
-                    out.delete();
-                }
-                if (!tmp.renameTo(out)) {
-                    tmp.delete();
-                } else {
-                    written++;
-                }
-            } catch (Throwable error) {
-                if (failures++ < 5) System.err.println("appicons: " + pkg + ": " + error);
-            } finally {
-                if (am != null) {
-                    try { am.close(); } catch (Throwable ignored) {}
+                Object am = null;
+                Object parser = null;
+                try {
+                    am = amCtor.newInstance();
+                    int cookie = ((Integer) addAssetPath.invoke(am, apk)).intValue();
+                    if (cookie == 0) {
+                        if (failures++ < 5) System.err.println("appicons: " + pkg + ": addAssetPath failed");
+                        continue;
+                    }
+                    parser = openXml.invoke(am, "AndroidManifest.xml");
+                    int icon = iconRes(parser);
+                    if (icon == 0) {
+                        if (failures++ < 5) System.err.println("appicons: " + pkg + ": no icon resource");
+                        continue;
+                    }
+                    Object resources = resCtor.newInstance(am, metrics, config);
+                    Drawable drawable = (Drawable) getDrawable.invoke(resources, Integer.valueOf(icon));
+                    Bitmap bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
+                    Canvas canvas = new Canvas(bitmap);
+                    drawable.setBounds(0, 0, SIZE, SIZE);
+                    drawable.draw(canvas);
+                    File tmp = File.createTempFile(pkg + ".", ".tmp", dir);
+                    FileOutputStream stream = new FileOutputStream(tmp);
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream);
+                    stream.close();
+                    if (out.exists()) {
+                        out.delete();
+                    }
+                    if (!tmp.renameTo(out)) {
+                        tmp.delete();
+                    } else {
+                        written++;
+                    }
+                } catch (Throwable error) {
+                    if (failures++ < 5) System.err.println("appicons: " + pkg + ": " + error);
+                } finally {
+                    if (parser instanceof AutoCloseable) {
+                        try { ((AutoCloseable) parser).close(); } catch (Throwable ignored) {}
+                    }
+                    if (am != null) {
+                        try { closeAm.invoke(am); } catch (Throwable ignored) {}
+                    }
                 }
             }
+        } catch (Throwable error) {
+            System.err.println("appicons: setup failed: " + error);
         }
         System.err.println("appicons: packages=" + apks.size() + " written=" + written + " failed=" + failures);
         System.exit(0);
+    }
+
+    private static Method method(Class<?> cls, String name, Class<?>... types) throws Exception {
+        try {
+            return cls.getMethod(name, types);
+        } catch (NoSuchMethodException ignored) {
+            Method method = cls.getDeclaredMethod(name, types);
+            method.setAccessible(true);
+            return method;
+        }
+    }
+
+    private static Constructor<?> constructor(Class<?> cls, Class<?>... types) throws Exception {
+        try {
+            return cls.getConstructor(types);
+        } catch (NoSuchMethodException ignored) {
+            Constructor<?> ctor = cls.getDeclaredConstructor(types);
+            ctor.setAccessible(true);
+            return ctor;
+        }
     }
 
     private static void readPackages(Map<String, String> out, boolean disabled) {
@@ -126,23 +169,23 @@ public final class AppIcons {
         }
     }
 
-    private static int iconRes(AssetManager am) {
-        XmlResourceParser parser = null;
+    private static int iconRes(Object parser) {
         try {
-            parser = am.openXmlResourceParser("AndroidManifest.xml");
+            XmlPullParser pull = (XmlPullParser) parser;
+            AttributeSet attrs = (AttributeSet) parser;
             int event;
             int icon = 0;
             int round = 0;
-            while ((event = parser.next()) != XmlPullParser.END_DOCUMENT) {
-                if (event != XmlPullParser.START_TAG || !"application".equals(parser.getName())) {
+            while ((event = pull.next()) != XmlPullParser.END_DOCUMENT) {
+                if (event != XmlPullParser.START_TAG || !"application".equals(pull.getName())) {
                     continue;
                 }
-                for (int i = 0; i < parser.getAttributeCount(); i++) {
-                    String name = parser.getAttributeName(i);
+                for (int i = 0; i < attrs.getAttributeCount(); i++) {
+                    String name = attrs.getAttributeName(i);
                     if ("icon".equals(name)) {
-                        icon = parser.getAttributeResourceValue(i, 0);
+                        icon = attrs.getAttributeResourceValue(i, 0);
                     } else if ("roundIcon".equals(name)) {
-                        round = parser.getAttributeResourceValue(i, 0);
+                        round = attrs.getAttributeResourceValue(i, 0);
                     }
                 }
                 break;
@@ -150,10 +193,6 @@ public final class AppIcons {
             return icon != 0 ? icon : round;
         } catch (Throwable ignored) {
             return 0;
-        } finally {
-            if (parser != null) {
-                try { parser.close(); } catch (Throwable ignored) {}
-            }
         }
     }
 }
