@@ -1,3 +1,7 @@
+## v2.1.13 (2026-12-18)
+
+- feat(tasks): persistent/allowlist autostart and full app disable
+
 ## v2.1.12 (2026-12-15)
 
 - perf(tasks): open app details from the preloaded process list
