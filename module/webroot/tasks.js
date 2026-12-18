@@ -27,6 +27,11 @@
       autostartBoot: 'boot',
       autostartJob: 'job',
       autostartAlarm: 'alarm',
+      autostartPersistent: 'persistent',
+      autostartAllowlist: 'allowlist',
+      fullDisable: 'Выключить',
+      confirmFull: 'Полностью выключить {app}? Приложение будет отключено через pm disable-user; лаунчер/поиск могут потерять функции. Включить обратно можно кнопкой «Включить».',
+      fullDisabledMsg: 'Приложение выключено',
       colBoot: 'boot',
       colJob: 'job',
       colAlarm: 'alarm',
@@ -111,9 +116,16 @@
       autostartBoot: 'boot',
       autostartJob: 'job',
       autostartAlarm: 'alarm',
+      autostartPersistent: 'persistent',
+      autostartAllowlist: 'allowlist',
+      fullDisable: 'Disable app',
+      confirmFull: 'Fully disable {app}? It will be disabled with pm disable-user; launcher/search features may stop working. Restore with Enable.',
+      fullDisabledMsg: 'App disabled',
       colBoot: 'boot',
       colJob: 'job',
       colAlarm: 'alarm',
+      colPersistent: 'persistent',
+      colAllowlist: 'allowlist',
       colDisabled: 'disabled',
       disableAuto: 'Disable',
       enableAuto: 'Enable',
@@ -308,7 +320,9 @@
         boot: p[2] === '1',
         job: p[3] === '1',
         alarm: p[4] === '1',
-        disabled: p[5] === '1'
+        disabled: p[5] === '1',
+        persistent: p[6] === '1',
+        allowlist: p[7] === '1'
       });
     });
     return apps;
@@ -462,6 +476,8 @@
       if (app.boot) badges.push(t('autostartBoot'));
       if (app.job) badges.push(t('autostartJob'));
       if (app.alarm) badges.push(t('autostartAlarm'));
+      if (app.persistent) badges.push(t('autostartPersistent'));
+      if (app.allowlist) badges.push(t('autostartAllowlist'));
       if (!badges.length) badges.push(t('autostartBadge'));
       var badgeHtml = badges.map(function (badge) {
         return '<span class="pill warn">' + esc(badge) + '</span>';
@@ -471,7 +487,8 @@
         : '';
       var action = app.disabled
         ? '<button type="button" class="btn small primary" data-pkg="' + esc(app.pkg) + '" data-act="enable">' + esc(t('enableAuto')) + '</button>'
-        : '<button type="button" class="btn small danger" data-pkg="' + esc(app.pkg) + '" data-act="disable">' + esc(t('disableAuto')) + '</button>';
+        : '<button type="button" class="btn small danger" data-pkg="' + esc(app.pkg) + '" data-act="disable">' + esc(t('disableAuto')) + '</button>' +
+          '<button type="button" class="btn small danger" data-pkg="' + esc(app.pkg) + '" data-act="full">' + esc(t('fullDisable')) + '</button>';
       li.innerHTML =
         MM.avatarHtml(app.pkg, state.iconsVersion) +
         '<div class="t-row-main">' +
@@ -696,12 +713,15 @@
     lines.push(t('listUpdated', { time: state.updated ? state.updated.toLocaleString() : '—' }));
     lines.push(t('autostartSummary', { n: apps.length }));
     lines.push('');
-    lines.push([t('colApp'), t('colPkg'), t('colBoot'), t('colJob'), t('colAlarm'), t('colDisabled')].join('\t'));
+    lines.push([
+      t('colApp'), t('colPkg'), t('colBoot'), t('colJob'), t('colAlarm'),
+      t('colDisabled'), t('colPersistent'), t('colAllowlist')
+    ].join('\t'));
     apps.forEach(function (app) {
       lines.push([
         MM.prettyName(app.pkg), app.pkg,
         app.boot ? '1' : '0', app.job ? '1' : '0', app.alarm ? '1' : '0',
-        app.disabled ? '1' : '0'
+        app.disabled ? '1' : '0', app.persistent ? '1' : '0', app.allowlist ? '1' : '0'
       ].join('\t'));
     });
     lines.push('');
@@ -765,16 +785,28 @@
         var pkg = actBtn.getAttribute('data-pkg');
         var act = actBtn.getAttribute('data-act');
         if (!pkg) return;
-        var msg = act === 'disable'
-          ? t('confirmDisable', { app: MM.prettyName(pkg) })
-          : t('confirmEnable', { app: MM.prettyName(pkg) });
-        var okLabel = act === 'disable' ? t('disableAuto') : t('enableAuto');
+        var msg;
+        var okLabel;
+        var command;
+        if (act === 'full') {
+          msg = t('confirmFull', { app: MM.prettyName(pkg) });
+          okLabel = t('fullDisable');
+          command = 'autostart-disable-full';
+        } else if (act === 'disable') {
+          msg = t('confirmDisable', { app: MM.prettyName(pkg) });
+          okLabel = t('disableAuto');
+          command = 'autostart-disable';
+        } else {
+          msg = t('confirmEnable', { app: MM.prettyName(pkg) });
+          okLabel = t('enableAuto');
+          command = 'autostart-enable';
+        }
         MM.confirm(msg, okLabel).then(function (confirmed) {
           if (!confirmed) return;
           try { localStorage.removeItem(CACHE_PREFIX + 'autostart'); } catch (e) { /* ignore */ }
-          MM.run("sh '" + state.modDir + "/bin/taskctl' autostart-" + act + " " + MM.shQuote(pkg) + " 2>&1", 60000)
+          MM.run("sh '" + state.modDir + "/bin/taskctl' " + command + " " + MM.shQuote(pkg) + " 2>&1", 60000)
             .then(function () {
-              MM.toast(t(act === 'disable' ? 'disabledMsg' : 'enabledMsg'));
+              MM.toast(t(act === 'full' ? 'fullDisabledMsg' : (act === 'disable' ? 'disabledMsg' : 'enabledMsg')));
               return loadList();
             }).catch(function (err) {
               MM.toast(err.message || String(err), 'err');
