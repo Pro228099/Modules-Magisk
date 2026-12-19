@@ -1,3 +1,7 @@
+## v2.1.16 (2026-12-19)
+
+- fix(tasks): strip UID from deviceidle allowlist package names
+
 ## v2.1.15 (2026-12-19)
 
 - fix(tasks): drop unsupported deviceidle whitelist -s
