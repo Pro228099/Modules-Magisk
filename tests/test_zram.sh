@@ -106,6 +106,7 @@ export ZRAM_TEST_PROPS="$PROPS"
 export ZRAM_GETPROP_BIN="$BIN/getprop"
 export ZRAM_SETPROP_BIN="$BIN/setprop"
 export ZRAM_RESETPROP_BIN="$BIN/resetprop"
+export ZRAM_POST_CHECK_DELAY=0
 
 pass=0
 fail=0
@@ -342,6 +343,11 @@ check 'lmkd prop psi complete' 1000 "$(cat "$PROPS/ro.lmk.psi_complete_stall_ms"
 check 'lmkd prop critical' false "$(cat "$PROPS/ro.lmk.critical_upgrade" 2>/dev/null)"
 check 'lmkd prop minfree' false "$(cat "$PROPS/ro.lmk.use_minfree_levels" 2>/dev/null)"
 check 'lmkd applied' 1 "$(get lmkd_applied)"
+check 'lmkd fail key empty' '' "$(get lmkd_fail_key)"
+printf 'false' >"$PROPS/ro.lmk.use_psi"
+check 'lmkd applied mismatch' 0 "$(get lmkd_applied)"
+check 'lmkd fail key' LMKD_USE_PSI "$(get lmkd_fail_key)"
+printf 'true' >"$PROPS/ro.lmk.use_psi"
 check 'lmkd restart called' 1 "$(calls | grep -c 'setprop ctl.restart lmkd')"
 check 'lmkd original saved empty' 1 "$(grep -c '^ro.lmk.use_psi=$' "$TMP/data/lmkd.original" 2>/dev/null)"
 check 'lmkd restore ok' ok "$(sh "$CTL" lmkd-restore 2>&1)"

@@ -643,6 +643,7 @@ zram_lmkd_status() {
   _lr=0
   zram_lmkd_running && _lr=1
   _la=1
+  LMKD_FAIL_KEY=
   if [ "$LMKD_ENABLED" = true ]; then
     for _lk in $(zram_lmkd_keys); do
       _lv=$(zram_lmkd_config "$_lk")
@@ -650,6 +651,7 @@ zram_lmkd_status() {
       _lp=$(zram_lmkd_prop "$_lk")
       _lcur=$(zram_getprop "$_lp")
       if [ "$_lcur" != "$_lv" ]; then
+        LMKD_FAIL_KEY=$_lk
         _la=0
         break
       fi
@@ -660,6 +662,7 @@ zram_lmkd_status() {
   printf 'lmkd_preset=%s\n' "$LMKD_PRESET"
   printf 'lmkd_auto_start=%s\n' "$LMKD_AUTO_START"
   printf 'lmkd_applied=%s\n' "$_la"
+  printf 'lmkd_fail_key=%s\n' "$LMKD_FAIL_KEY"
   for _lk in $(zram_lmkd_keys); do
     _ln=$(printf '%s' "$_lk" | tr 'A-Z' 'a-z' | sed 's/^lmkd_//')
     _lv=$(zram_lmkd_config "$_lk")
@@ -722,9 +725,21 @@ zram_set_algo() {
 }
 
 zram_set_disksize() {
-  printf '%s\n' "$1" >"$SYS/disksize" 2>/dev/null || return 1
-  [ "$(zram_disksize_bytes)" -gt 0 ] || return 1
-  return 0
+  _want=$1
+  _try=0
+  while [ "$_try" -lt 3 ]; do
+    printf '%s\n' "$_want" >"$SYS/disksize" 2>/dev/null || return 1
+    _got=$(zram_disksize_bytes)
+    _diff=$((_got - _want))
+    [ "$_diff" -lt 0 ] && _diff=$((-_diff))
+    if [ "$_got" -gt 0 ] && [ "$_diff" -lt 4096 ]; then
+      return 0
+    fi
+    zram_log "disksize requested $_want, got $_got (try $((_try + 1)))"
+    _try=$((_try + 1))
+    sleep 1 2>/dev/null || true
+  done
+  return 1
 }
 
 zram_set_mem_limit() {
@@ -874,6 +889,14 @@ zram_apply_zram() {
 
   zram_mkswap || return 1
   zram_swapon || return 1
+  _delay=${ZRAM_POST_CHECK_DELAY:-1}
+  case "$_delay" in ''|*[!0-9]*) _delay=1 ;; esac
+  [ "$_delay" -gt 0 ] && sleep "$_delay" 2>/dev/null
+  _final=$(zram_disksize_bytes)
+  _want_bytes=$((_target_mb * MB_BYTES))
+  if [ "$_final" != "$_want_bytes" ]; then
+    zram_log "post-check: disksize is $_final, expected $_want_bytes"
+  fi
   zram_log "applied ${_target_mb}MB ${_target_algo} on $DEV"
   return 0
 }

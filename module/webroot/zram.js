@@ -257,6 +257,7 @@
       lmkdOff: 'ослабление выключено',
       lmkdApplied: 'применено',
       lmkdNotApplied: 'не применено',
+      lmkdNotAppliedKey: 'не применено: {key}',
       lmkdRestartConfirm: 'Применить настройки LMKD и перезапустить lmkd? Это может кратко повлиять на управление памятью.',
       lmkdRestoreConfirm: 'Вернуть системные значения ro.lmk.* и выключить ослабление? lmkd будет перезапущен.',
       lmkdAppliedToast: 'LMKD обновлён, lmkd перезапущен',
@@ -365,6 +366,7 @@
       lmkdOff: 'relaxation is off',
       lmkdApplied: 'applied',
       lmkdNotApplied: 'not applied',
+      lmkdNotAppliedKey: 'not applied: {key}',
       lmkdRestartConfirm: 'Apply LMKD settings and restart lmkd? This may briefly affect memory management.',
       lmkdRestoreConfirm: 'Restore the system ro.lmk.* values and turn relaxation off? lmkd will be restarted.',
       lmkdAppliedToast: 'LMKD updated, lmkd restarted',
@@ -594,8 +596,10 @@
       return;
     }
     var presetKey = LMKD_PRESET_LABELS[status.lmkd_preset] || 'lmkdPresetCustom';
-    el.textContent = t('lmkdRunning') + ' · ' + t(presetKey) + ' · ' +
-      (status.lmkd_applied === '1' ? t('lmkdApplied') : t('lmkdNotApplied'));
+    var appliedText = status.lmkd_applied === '1'
+      ? t('lmkdApplied')
+      : t('lmkdNotAppliedKey', { key: status.lmkd_fail_key || 'ro.lmk.*' });
+    el.textContent = t('lmkdRunning') + ' · ' + t(presetKey) + ' · ' + appliedText;
   }
 
   function populateLmkd(status) {
