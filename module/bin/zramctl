@@ -419,13 +419,19 @@ zram_apply_vm() {
 }
 
 zram_vm_ok() {
+  VM_FAIL_KEY=
   for _k in swappiness page_cluster vfs_cache_pressure watermark_boost_factor watermark_scale_factor; do
     _v=$(zram_vm_config "$_k")
     [ -n "$_v" ] || continue
     _p=$(zram_vm_path "$_k")
-    [ -n "$_p" ] && [ -f "$_p" ] || return 1
+    [ -n "$_p" ] || continue
+    # A kernel without this sysctl cannot apply it; do not block "applied".
+    [ -f "$_p" ] || continue
     _cur=$(cat "$_p" 2>/dev/null | tr -d '\r')
-    [ "$_cur" = "$_v" ] || return 1
+    if [ "$_cur" != "$_v" ]; then
+      VM_FAIL_KEY=$_k
+      return 1
+    fi
   done
   return 0
 }
@@ -882,7 +888,9 @@ zram_restore_original() {
 }
 
 zram_applied() {
-  _a=0
+  APPLIED=0
+  APPLIED_REASON=not_configured
+  VM_FAIL_KEY=
   if [ "$CONFIGURED" = true ] || [ "$ENABLED" = true ]; then
     _target_mb=$(zram_target_mb)
     _target_algo=$(zram_target_algo)
@@ -894,19 +902,31 @@ zram_applied() {
       [ "$_cur_ml" -eq "$MEM_LIMIT_MB" ] || _ml_ok=0
     fi
     if [ "$ENABLED" = true ]; then
-      if [ "$SUPPORTED" = 1 ] && zram_swap_active && \
-         [ "$_cur_mb" -eq "$_target_mb" ] && \
-         [ "$_cur_algo" = "$_target_algo" ] && \
-         [ "$_ml_ok" -eq 1 ] && zram_vm_ok; then
-        _a=1
+      if [ "$SUPPORTED" != 1 ]; then
+        APPLIED_REASON=unsupported
+      elif ! zram_swap_active; then
+        APPLIED_REASON=swap_off
+      elif [ "$_cur_mb" -ne "$_target_mb" ]; then
+        APPLIED_REASON=size
+      elif [ "$_cur_algo" != "$_target_algo" ]; then
+        APPLIED_REASON=algo
+      elif [ "$_ml_ok" -ne 1 ]; then
+        APPLIED_REASON=mem_limit
+      elif ! zram_vm_ok; then
+        APPLIED_REASON=vm
+      else
+        APPLIED=1
+        APPLIED_REASON=ok
       fi
     else
       if [ "$SUPPORTED" != 1 ] || ! zram_swap_active; then
-        _a=1
+        APPLIED=1
+        APPLIED_REASON=ok
+      else
+        APPLIED_REASON=swap_on
       fi
     fi
   fi
-  printf '%s\n' "$_a"
 }
 
 cmd_status() {
@@ -986,7 +1006,10 @@ cmd_status() {
   printf 'vfs_cache_pressure=%s\n' "$VFS_CACHE_PRESSURE"
   printf 'watermark_boost_factor=%s\n' "$WATERMARK_BOOST_FACTOR"
   printf 'watermark_scale_factor=%s\n' "$WATERMARK_SCALE_FACTOR"
-  printf 'applied=%s\n' "$(zram_applied)"
+  zram_applied
+  printf 'applied=%s\n' "$APPLIED"
+  printf 'applied_reason=%s\n' "$APPLIED_REASON"
+  printf 'vm_fail_key=%s\n' "$VM_FAIL_KEY"
   printf 'original_saved=%s\n' "$_orig_saved"
   zram_lmkd_status
   printf 'version=%s\n' "$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1)"

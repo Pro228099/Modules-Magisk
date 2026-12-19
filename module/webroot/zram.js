@@ -218,6 +218,12 @@
       hintUnsupported: 'В ядре нет zram или /sys/block/zram0. Модуль ничего не меняет.',
       hintNotConfigured: 'Модуль ещё не управляет zram. Включите «Управлять zram», чтобы применить настройки.',
       hintPending: 'Настройки сохранены, но ещё не применены. Сейчас {cur}, цель {target}.',
+      hintReasonSize: 'Не применено: размер. Сейчас {cur}, цель {target}.',
+      hintReasonAlgo: 'Не применено: алгоритм. Сейчас {cur}, цель {target}.',
+      hintReasonMemLimit: 'Не применено: mem_limit. Сейчас {cur} МБ, цель {target} МБ.',
+      hintReasonVm: 'Не применено: {key}. Значение не совпало или не записалось. Проверьте лог.',
+      hintReasonSwapOff: 'Swap выключен. Нажмите «Применить сейчас», чтобы включить.',
+      hintNotApplied: 'Настройки сохранены, но не применены. Проверьте лог.',
       hintSystemMode: 'Размер не меняется: остаётся системный {cur}.',
       otherSwapHint: 'Система также использует swap-файл на {size}. Модуль управляет только zram; чтобы оставить только zram, отключите «Расширение памяти» в настройках.',
       version: 'Версия',
@@ -315,6 +321,12 @@
       hintUnsupported: 'The kernel has no zram or /sys/block/zram0. The module changes nothing.',
       hintNotConfigured: 'The module does not manage zram yet. Enable “Manage zram” to apply the settings.',
       hintPending: 'Settings are saved but not applied. Current {cur}, target {target}.',
+      hintReasonSize: 'Not applied: size. Current {cur}, target {target}.',
+      hintReasonAlgo: 'Not applied: algorithm. Current {cur}, target {target}.',
+      hintReasonMemLimit: 'Not applied: mem_limit. Current {cur} MB, target {target} MB.',
+      hintReasonVm: 'Not applied: {key}. The value did not match or did not stick. Check the log.',
+      hintReasonSwapOff: 'Swap is off. Press “Apply now” to enable it.',
+      hintNotApplied: 'Settings are saved but not applied. Check the log.',
       hintSystemMode: 'Size is left unchanged: keeping the system value {cur}.',
       otherSwapHint: 'The system also uses a swap file of {size}. The module manages zram only; disable Memory Extension in settings to keep zram only.',
       version: 'Version',
@@ -763,18 +775,34 @@
         hint.textContent = t('hintNotConfigured');
       } else if (!enabled) {
         hint.textContent = t('hintDisabled');
-      } else {
+      } else if (applied !== '1') {
         var target = targetMb(status);
         var current = num(status.disksize_mb, 0);
-        var algoPending = status.algo_target && status.algo_effective !== status.algo_target;
-        if (target !== current || algoPending) {
-          hint.textContent = t('hintPending', {
+        var reason = status.applied_reason || '';
+        if (reason === 'size') {
+          hint.textContent = t('hintReasonSize', {
             cur: formatSize(current, state.lang),
             target: formatSize(target, state.lang)
           });
+        } else if (reason === 'algo') {
+          hint.textContent = t('hintReasonAlgo', {
+            cur: status.algo_effective || '—',
+            target: status.algo_target || '—'
+          });
+        } else if (reason === 'mem_limit') {
+          hint.textContent = t('hintReasonMemLimit', {
+            cur: status.mem_limit_mb || '0',
+            target: status.mem_limit_cfg_mb || '0'
+          });
+        } else if (reason === 'vm') {
+          hint.textContent = t('hintReasonVm', { key: status.vm_fail_key || 'vm.*' });
+        } else if (reason === 'swap_off') {
+          hint.textContent = t('hintReasonSwapOff');
         } else {
-          hint.textContent = t('hintEnabled');
+          hint.textContent = t('hintNotApplied');
         }
+      } else {
+        hint.textContent = t('hintEnabled');
       }
     }
     if (otherSwap) {
