@@ -1,3 +1,7 @@
+## v2.3.2 (2026-12-19)
+
+- feat(zram): show LMKD preset values and reduce false not-applied
+
 ## v2.3.1 (2026-12-19)
 
 - fix(zram): explain why applied=0 in the UI and status
