@@ -965,7 +965,7 @@
         hint.textContent = t('hintNotConfigured');
       } else if (!enabled) {
         hint.textContent = t('hintDisabled');
-      } else if (applied !== '1') {
+      } else if (!applied) {
         var target = targetMb(status);
         var current = num(status.disksize_mb, 0);
         var reason = status.applied_reason || '';
