@@ -33,8 +33,6 @@ RESETPROP_BIN=${ZRAM_RESETPROP_BIN:-}
 STOP_BIN=${ZRAM_STOP_BIN:-stop}
 START_BIN=${ZRAM_START_BIN:-start}
 
-MB_BYTES=1048576
-
 zram_init_dirs() {
   mkdir -p "$DATA_DIR" 2>/dev/null
   chmod 700 "$DATA_DIR" 2>/dev/null
@@ -272,6 +270,20 @@ zram_mem_limit_bytes() {
   case "$_v" in ''|*[!0-9]*) printf '0\n' ;; *) printf '%s\n' "$_v" ;; esac
 }
 
+# Android sh may use 32-bit arithmetic; byte values above 4 GiB wrap.
+# Use awk (double, exact up to 2^53) for all byte<->MB conversions.
+zram_bytes_to_mb() {
+  awk -v b="${1:-0}" 'BEGIN { printf "%.0f", b / 1048576 }'
+}
+
+zram_mb_to_bytes() {
+  awk -v m="${1:-0}" 'BEGIN { printf "%.0f", m * 1048576 }'
+}
+
+zram_bytes_close() {
+  awk -v a="${1:-0}" -v b="${2:-0}" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d < 4096) }'
+}
+
 zram_available_algos() {
   _raw=$(zram_read comp_algorithm)
   printf '%s\n' "$_raw" | tr ' ' '\n' | sed 's/^\[//; s/\]$//' | sed '/^$/d' | tr '\n' ' ' | sed 's/ *$//'
@@ -309,7 +321,7 @@ zram_target_mb() {
   _mt=$(zram_mem_total_kb)
   case "$_mt" in ''|*[!0-9]*) _mt=0 ;; esac
   _cur=$(zram_disksize_bytes)
-  _cur_mb=$((_cur / MB_BYTES))
+  _cur_mb=$(zram_bytes_to_mb "$_cur")
   _clamp=1
   if [ "$SIZE_MB" -gt 0 ]; then
     _t=$SIZE_MB
@@ -764,9 +776,8 @@ zram_set_disksize() {
   while [ "$_try" -lt 3 ]; do
     printf '%s\n' "$_want" >"$SYS/disksize" 2>/dev/null || return 1
     _got=$(zram_disksize_bytes)
-    _diff=$((_got - _want))
-    [ "$_diff" -lt 0 ] && _diff=$((-_diff))
-    if [ "$_got" -gt 0 ] && [ "$_diff" -lt 4096 ]; then
+    case "$_got" in ''|*[!0-9]*) _got=0 ;; esac
+    if [ "$_got" != 0 ] && zram_bytes_close "$_got" "$_want"; then
       return 0
     fi
     zram_log "disksize requested $_want, got $_got (try $((_try + 1)))"
@@ -783,7 +794,7 @@ zram_set_mem_limit() {
 
 zram_apply_mem_limit() {
   [ "$MEM_LIMIT_MB" -gt 0 ] || return 0
-  zram_set_mem_limit $((MEM_LIMIT_MB * MB_BYTES))
+  zram_set_mem_limit "$(zram_mb_to_bytes "$MEM_LIMIT_MB")"
 }
 
 zram_apply_algo() {
@@ -866,13 +877,14 @@ zram_swapon() {
 zram_apply_zram() {
   _target_mb=$(zram_target_mb)
   _target_algo=$(zram_target_algo)
+  _target_bytes=$(zram_mb_to_bytes "$_target_mb")
   if [ "$_target_mb" -le 0 ]; then
     zram_log "target size is 0"
     return 1
   fi
-  _cur_mb=$(( $(zram_disksize_bytes) / MB_BYTES ))
+  _cur_mb=$(zram_bytes_to_mb "$(zram_disksize_bytes)")
   _cur_algo=$(zram_current_algo)
-  _cur_ml=$(( $(zram_mem_limit_bytes) / MB_BYTES ))
+  _cur_ml=$(zram_bytes_to_mb "$(zram_mem_limit_bytes)")
 
   _size_diff=0
   zram_size_close "$_cur_mb" "$_target_mb" || _size_diff=1
@@ -902,7 +914,7 @@ zram_apply_zram() {
       _target_algo=$_cur_algo
     fi
     zram_apply_mem_limit
-    zram_set_disksize $((_target_mb * MB_BYTES)) || { zram_log "disksize $_target_mb MB failed"; return 1; }
+    zram_set_disksize "$_target_bytes" || { zram_log "disksize $_target_mb MB failed"; return 1; }
   else
     if [ "$_size_diff" -ne 0 ] || [ "$_algo_diff" -ne 0 ]; then
       if [ "$_cur_mb" -gt 0 ]; then
@@ -915,7 +927,7 @@ zram_apply_zram() {
         _target_algo=$_cur_algo
       fi
       zram_apply_mem_limit
-      zram_set_disksize $((_target_mb * MB_BYTES)) || { zram_log "disksize $_target_mb MB failed"; return 1; }
+      zram_set_disksize "$_target_bytes" || { zram_log "disksize $_target_mb MB failed"; return 1; }
     else
       zram_apply_mem_limit
     fi
@@ -927,7 +939,7 @@ zram_apply_zram() {
   case "$_delay" in ''|*[!0-9]*) _delay=1 ;; esac
   [ "$_delay" -gt 0 ] && sleep "$_delay" 2>/dev/null
   _final=$(zram_disksize_bytes)
-  _want_bytes=$((_target_mb * MB_BYTES))
+  _want_bytes=$_target_bytes
   if [ "$_final" != "$_want_bytes" ]; then
     zram_log "post-check: disksize is $_final, expected $_want_bytes"
   fi
@@ -955,11 +967,11 @@ zram_restore_original() {
   if [ -n "$O_ALGO" ] && zram_algo_available "$O_ALGO"; then
     zram_set_algo "$O_ALGO" || zram_log "restore algo $O_ALGO failed"
   fi
-  if [ "$O_DISKSIZE" -gt 0 ]; then
+  if [ "$O_DISKSIZE" != 0 ]; then
     zram_set_mem_limit 0
     zram_set_disksize "$O_DISKSIZE" || { zram_log "restore disksize failed"; return 1; }
   fi
-  if [ "$O_ACTIVE" = 1 ] && [ "$O_DISKSIZE" -gt 0 ]; then
+  if [ "$O_ACTIVE" = 1 ] && [ "$O_DISKSIZE" != 0 ]; then
     zram_mkswap || return 1
     zram_swapon "$O_PRIORITY" || return 1
   fi
@@ -1036,11 +1048,11 @@ zram_applied() {
   if [ "$CONFIGURED" = true ] || [ "$ENABLED" = true ]; then
     _target_mb=$(zram_target_mb)
     _target_algo=$(zram_target_algo)
-    _cur_mb=$(( $(zram_disksize_bytes) / MB_BYTES ))
+    _cur_mb=$(zram_bytes_to_mb "$(zram_disksize_bytes)")
     _cur_algo=$(zram_current_algo)
     _ml_ok=1
     if [ "$MEM_LIMIT_MB" -gt 0 ] && [ -f "$SYS/mem_limit" ]; then
-      _cur_ml=$(( $(zram_mem_limit_bytes) / MB_BYTES ))
+      _cur_ml=$(zram_bytes_to_mb "$(zram_mem_limit_bytes)")
       [ "$_cur_ml" -eq "$MEM_LIMIT_MB" ] || _ml_ok=0
     fi
     if [ "$ENABLED" = true ]; then
@@ -1077,7 +1089,7 @@ cmd_status() {
   _mt=$(zram_mem_total_kb)
   case "$_mt" in ''|*[!0-9]*) _mt=0 ;; esac
   _disksize=$(zram_disksize_bytes)
-  _disksize_mb=$((_disksize / MB_BYTES))
+  _disksize_mb=$(zram_bytes_to_mb "$_disksize")
   _target_mb=$(zram_target_mb)
   _cur_algo=$(zram_current_algo)
   _target_algo=$(zram_target_algo)
@@ -1106,7 +1118,7 @@ cmd_status() {
   fi
   _ml=$(zram_read mem_limit)
   case "$_ml" in ''|*[!0-9]*) _ml=0 ;; esac
-  _ml_mb=$((_ml / MB_BYTES))
+  _ml_mb=$(zram_bytes_to_mb "$_ml")
   _orig_saved=0
   [ -f "$ORIG" ] && _orig_saved=1
   _other_kb=$(awk 'NR>1 { n=$1; sub(/.*\//,"",n); if (n !~ /^zram[0-9]+$/) size += $3 } END { if (size) print size }' "$SWAPS_FILE" 2>/dev/null)
@@ -1130,10 +1142,10 @@ cmd_status() {
   printf 'algo_effective=%s\n' "$_cur_algo"
   printf 'algo_target=%s\n' "$_target_algo"
   printf 'algo_available=%s\n' "$_avail"
-  printf 'mem_used_mb=%s\n' "$((_used / MB_BYTES))"
+  printf 'mem_used_mb=%s\n' "$(zram_bytes_to_mb "$_used")"
   printf 'mem_limit_mb=%s\n' "$_ml_mb"
-  printf 'orig_mb=%s\n' "$((_orig / MB_BYTES))"
-  printf 'compr_mb=%s\n' "$((_compr / MB_BYTES))"
+  printf 'orig_mb=%s\n' "$(zram_bytes_to_mb "$_orig")"
+  printf 'compr_mb=%s\n' "$(zram_bytes_to_mb "$_compr")"
   printf 'ratio=%s\n' "$_ratio"
   printf 'swap_active=%s\n' "$_swap_active"
   printf 'swap_total_mb=%s\n' "$_swap_total_mb"
@@ -1471,6 +1483,8 @@ case "${1:-status}" in
   vendor-stop) zram_load; zram_init_dirs; zram_vendor_stop ;;
   vendor-start) zram_load; zram_init_dirs; zram_vendor_start ;;
   vendor-apply) zram_vendor_apply ;;
+  _bytes-to-mb) zram_bytes_to_mb "${2:-0}" ;;
+  _mb-to-bytes) zram_mb_to_bytes "${2:-0}" ;;
   log) cmd_log "${2:-200}" ;;
   version) sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1 ;;
   -h|--help|help) usage ;;

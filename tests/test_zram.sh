@@ -292,9 +292,9 @@ else
 fi
 
 # --- restore saved system state ---
-printf '2147483648\n' >"$SYS/disksize"
+printf '5925502976\n' >"$SYS/disksize"
 printf '[lz4]\n' >"$SYS/comp_algorithm"
-printf 'Filename Type Size Used Priority\n%s partition 2097152 0 -2\n' "$DEV/zram0" >"$SWAPS"
+printf 'Filename Type Size Used Priority\n%s partition 5786620 0 -2\n' "$DEV/zram0" >"$SWAPS"
 rm -f "$TMP/data/original" "$TMP/data/original.vm" "$TMP/data/zram.conf"
 clear_calls
 sh "$CTL" enable >/dev/null 2>&1
@@ -305,7 +305,7 @@ sh "$CTL" apply >/dev/null 2>&1
 check 'restore changed size' 1024 "$(get disksize_mb)"
 clear_calls
 check 'restore ok' ok "$(sh "$CTL" restore 2>&1)"
-check 'restore disksize' 2048 "$(get disksize_mb)"
+check 'restore disksize' 5651 "$(get disksize_mb)"
 check 'restore algo' lz4 "$(get algo_effective)"
 check 'restore swap active' 1 "$(get swap_active)"
 check 'restore negative priority plain swapon' 'swapon 0' "$(calls | grep '^swapon ' | head -1 | cut -d' ' -f1-2)"
@@ -449,6 +449,23 @@ if sh "$CTL" set LMKD_SWAP_FREE_LOW 101 >/dev/null 2>&1; then
 else
   pass=$((pass + 1)); printf 'PASS invalid lmkd value rejected\n'
 fi
+
+# --- >4 GiB arithmetic (32-bit shell overflow regression) ---
+check 'helper bytes to mb' 5651 "$(sh "$CTL" _bytes-to-mb 5925502976)"
+check 'helper mb to bytes' 5947523072 "$(sh "$CTL" _mb-to-bytes 5672)"
+sh "$CTL" set SIZE_MB 5672 >/dev/null
+sh "$CTL" set ENABLED true >/dev/null
+sh "$CTL" set CONFIGURED true >/dev/null
+printf '1073741824\n' >"$SYS/disksize"
+sh "$CTL" apply >/dev/null 2>&1
+check 'large disksize bytes' 5947523072 "$(cat "$SYS/disksize")"
+check 'large disksize mb' 5672 "$(get disksize_mb)"
+check 'large target mb' 5672 "$(get target_mb)"
+check 'large applied' 1 "$(get applied)"
+check 'large reason ok' ok "$(get applied_reason)"
+printf '5925502976\n' >"$SYS/disksize"
+check 'large readback 5651' 5651 "$(get disksize_mb)"
+check 'large readback applied' 1 "$(get applied)"
 
 # --- log ---
 if sh "$CTL" log 200 | grep -q 'applied'; then
