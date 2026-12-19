@@ -313,6 +313,7 @@ check 'lmkd disabled' false "$(get lmkd_enabled)"
 check 'lmkd preset default' light "$(get lmkd_preset)"
 check 'lmkd auto_start default' true "$(get lmkd_auto_start)"
 check 'lmkd applied when disabled' 1 "$(get lmkd_applied)"
+check 'vendor swap absent' 0 "$(get vendor_swap)"
 
 # --- LMKD presets ---
 check 'lmkd preset light ok' ok "$(sh "$CTL" lmkd-preset light 2>&1)"
@@ -397,6 +398,18 @@ sh "$CTL" set LMKD_AUTO_START true >/dev/null
 clear_calls
 sh "$CTL" lmkd-apply --boot >/dev/null 2>&1
 check 'lmkd boot disabled skip' '' "$(calls)"
+
+# --- LMKD old config: preset name set but all keys empty ---
+for k in LMKD_USE_PSI LMKD_SWAP_FREE_LOW LMKD_PSI_PARTIAL_MS LMKD_PSI_COMPLETE_MS LMKD_THR_MIN LMKD_THR_MAX LMKD_CRITICAL_UPGRADE LMKD_UPGRADE_PRESSURE LMKD_DOWNGRADE_PRESSURE LMKD_KILL_HEAVIEST LMKD_KILL_TIMEOUT_MS LMKD_USE_MINFREE; do
+  sh "$CTL" set "$k" "" >/dev/null
+done
+sh "$CTL" set LMKD_PRESET light >/dev/null
+sh "$CTL" set LMKD_ENABLED true >/dev/null
+sh "$CTL" lmkd-apply >/dev/null 2>&1
+check 'lmkd autofill swap low' 5 "$(get lmkd_swap_free_low)"
+check 'lmkd autofill prop' 5 "$(cat "$PROPS/ro.lmk.swap_free_low_percentage" 2>/dev/null)"
+check 'lmkd autofill applied' 1 "$(get lmkd_applied)"
+sh "$CTL" lmkd-restore >/dev/null
 
 # --- LMKD validation ---
 if sh "$CTL" lmkd-preset bogus >/dev/null 2>&1; then

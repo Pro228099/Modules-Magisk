@@ -226,6 +226,7 @@
       hintNotApplied: 'Настройки сохранены, но не применены. Проверьте лог.',
       hintSystemMode: 'Размер не меняется: остаётся системный {cur}.',
       otherSwapHint: 'Система также использует swap-файл на {size}. Модуль управляет только zram; чтобы оставить только zram, отключите «Расширение памяти» в настройках.',
+      vendorSwapHint: 'Обнаружен вендорский swap-service (Xiaomi Integrated Memory Swap). Он может перезаписывать размер zram0; отключите «Расширение памяти» в настройках.',
       version: 'Версия',
       unavailable: '(недоступен)',
       sizeHintSystem: 'Оставить текущий системный размер: {cur}.',
@@ -335,6 +336,7 @@
       hintNotApplied: 'Settings are saved but not applied. Check the log.',
       hintSystemMode: 'Size is left unchanged: keeping the system value {cur}.',
       otherSwapHint: 'The system also uses a swap file of {size}. The module manages zram only; disable Memory Extension in settings to keep zram only.',
+      vendorSwapHint: 'Vendor swap-service detected (Xiaomi Integrated Memory Swap). It may overwrite zram0 size; disable Memory Extension in settings.',
       version: 'Version',
       unavailable: '(unavailable)',
       sizeHintSystem: 'Keep the current system size: {cur}.',
@@ -609,19 +611,29 @@
     if (!enabled || !boot) return;
     enabled.checked = status.lmkd_enabled === 'true';
     boot.checked = status.lmkd_auto_start === 'true';
-    $('z-lmkd-preset').value = status.lmkd_preset || 'light';
-    $('z-lmkd-use-psi').value = status.lmkd_use_psi || '';
-    $('z-lmkd-swap-low').value = status.lmkd_swap_free_low || '';
-    $('z-lmkd-psi-partial').value = status.lmkd_psi_partial_ms || '';
-    $('z-lmkd-psi-complete').value = status.lmkd_psi_complete_ms || '';
-    $('z-lmkd-critical').value = status.lmkd_critical_upgrade || '';
-    $('z-lmkd-minfree').value = status.lmkd_use_minfree || '';
-    $('z-lmkd-kill-heaviest').value = status.lmkd_kill_heaviest || '';
-    $('z-lmkd-kill-timeout').value = status.lmkd_kill_timeout_ms || '';
-    $('z-lmkd-thr-min').value = status.lmkd_thr_min || '';
-    $('z-lmkd-thr-max').value = status.lmkd_thr_max || '';
-    $('z-lmkd-upgrade').value = status.lmkd_upgrade_pressure || '';
-    $('z-lmkd-downgrade').value = status.lmkd_downgrade_pressure || '';
+    var preset = status.lmkd_preset || 'light';
+    $('z-lmkd-preset').value = preset;
+    if (preset !== 'custom') {
+      fillLmkdPreset(preset);
+    } else {
+      ['z-lmkd-use-psi', 'z-lmkd-swap-low', 'z-lmkd-psi-partial', 'z-lmkd-psi-complete',
+        'z-lmkd-critical', 'z-lmkd-minfree', 'z-lmkd-kill-heaviest', 'z-lmkd-kill-timeout',
+        'z-lmkd-thr-min', 'z-lmkd-thr-max', 'z-lmkd-upgrade', 'z-lmkd-downgrade'].forEach(function (id) {
+        $(id).value = '';
+      });
+    }
+    if (status.lmkd_use_psi) $('z-lmkd-use-psi').value = status.lmkd_use_psi;
+    if (status.lmkd_swap_free_low) $('z-lmkd-swap-low').value = status.lmkd_swap_free_low;
+    if (status.lmkd_psi_partial_ms) $('z-lmkd-psi-partial').value = status.lmkd_psi_partial_ms;
+    if (status.lmkd_psi_complete_ms) $('z-lmkd-psi-complete').value = status.lmkd_psi_complete_ms;
+    if (status.lmkd_critical_upgrade) $('z-lmkd-critical').value = status.lmkd_critical_upgrade;
+    if (status.lmkd_use_minfree) $('z-lmkd-minfree').value = status.lmkd_use_minfree;
+    if (status.lmkd_kill_heaviest) $('z-lmkd-kill-heaviest').value = status.lmkd_kill_heaviest;
+    if (status.lmkd_kill_timeout_ms) $('z-lmkd-kill-timeout').value = status.lmkd_kill_timeout_ms;
+    if (status.lmkd_thr_min) $('z-lmkd-thr-min').value = status.lmkd_thr_min;
+    if (status.lmkd_thr_max) $('z-lmkd-thr-max').value = status.lmkd_thr_max;
+    if (status.lmkd_upgrade_pressure) $('z-lmkd-upgrade').value = status.lmkd_upgrade_pressure;
+    if (status.lmkd_downgrade_pressure) $('z-lmkd-downgrade').value = status.lmkd_downgrade_pressure;
     state.lmkdLoaded = true;
     renderLmkd(status);
     updateLmkdPresetHint();
@@ -766,6 +778,7 @@
     var swapEl = $('z-swap');
     var hint = $('z-hint');
     var otherSwap = $('z-other-swap');
+    var vendorSwap = $('z-vendor-swap');
     var version = $('z-version');
     var warning = $('z-warning');
 
@@ -780,6 +793,7 @@
       if (swapEl) swapEl.textContent = '—';
       if (hint) hint.textContent = state.bridge ? '' : t('noBridge');
       if (otherSwap) { otherSwap.hidden = true; otherSwap.textContent = ''; }
+      if (vendorSwap) { vendorSwap.hidden = true; vendorSwap.textContent = ''; }
       if (version) version.textContent = '—';
       if (warning) {
         warning.hidden = !!state.bridge;
@@ -873,6 +887,15 @@
       } else {
         otherSwap.hidden = true;
         otherSwap.textContent = '';
+      }
+    }
+    if (vendorSwap) {
+      if (status.vendor_swap === '1') {
+        vendorSwap.hidden = false;
+        vendorSwap.textContent = t('vendorSwapHint');
+      } else {
+        vendorSwap.hidden = true;
+        vendorSwap.textContent = '';
       }
     }
     if (version) version.textContent = t('version') + ' ' + (status.version || '—');

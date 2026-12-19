@@ -522,6 +522,13 @@ zram_lmkd_config() {
   esac
 }
 
+zram_lmkd_all_empty() {
+  for _lk in $(zram_lmkd_keys); do
+    [ -n "$(zram_lmkd_config "$_lk")" ] && return 1
+  done
+  return 0
+}
+
 zram_lmkd_running() {
   [ "$(zram_getprop init.svc.lmkd)" = running ]
 }
@@ -595,6 +602,13 @@ zram_lmkd_apply() {
   _lmode=${1:-}
   zram_load
   zram_init_dirs
+  # Old configs may have LMKD_PRESET=light but empty keys. Fill the preset
+  # once so enabling LMKD actually changes something.
+  if [ "$LMKD_ENABLED" = true ] && [ "$LMKD_PRESET" != custom ] && zram_lmkd_all_empty; then
+    zram_log "lmkd preset $LMKD_PRESET has empty keys; filling"
+    cmd_lmkd_preset "$LMKD_PRESET" >/dev/null 2>&1
+    zram_load
+  fi
   if [ "$LMKD_ENABLED" != true ]; then
     rm -f "$LMKD_RESTART_FLAG"
     if [ "$_lmode" = --boot ] || [ "$_lmode" = --late ]; then
@@ -944,6 +958,17 @@ zram_restore_original() {
   return 0
 }
 
+zram_vendor_swap() {
+  for _vp in /proc/[0-9]*; do
+    [ -r "$_vp/cmdline" ] || continue
+    _vcmd=$(tr '\0' ' ' <"$_vp/cmdline" 2>/dev/null)
+    case "$_vcmd" in
+      *swap-service*|*MiuiIntegratedMemorySwap*) printf '1\n'; return 0 ;;
+    esac
+  done
+  printf '0\n'
+}
+
 zram_applied() {
   APPLIED=0
   APPLIED_REASON=not_configured
@@ -1067,6 +1092,7 @@ cmd_status() {
   printf 'applied=%s\n' "$APPLIED"
   printf 'applied_reason=%s\n' "$APPLIED_REASON"
   printf 'vm_fail_key=%s\n' "$VM_FAIL_KEY"
+  printf 'vendor_swap=%s\n' "$(zram_vendor_swap)"
   printf 'original_saved=%s\n' "$_orig_saved"
   zram_lmkd_status
   printf 'version=%s\n' "$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1)"
