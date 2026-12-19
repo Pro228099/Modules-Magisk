@@ -1,3 +1,8 @@
+## v2.4.3 (2026-12-19)
+
+- ci: make actionlint find the workflow and avoid ls in run scripts
+- feat(zram): device selector, vendor autodetect, lock and LMKD preset fill
+
 ## v2.4.2 (2026-12-19)
 
 - fix(zram): show enabled hint when applied is true
