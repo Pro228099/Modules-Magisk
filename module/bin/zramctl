@@ -327,6 +327,16 @@ zram_target_mb() {
   printf '%s\n' "$_t"
 }
 
+zram_size_close() {
+  _sa=$1
+  _sb=$2
+  _sd=$((_sa - _sb))
+  [ "$_sd" -lt 0 ] && _sd=$((-_sd))
+  _st=$((_sb / 100))
+  [ "$_st" -lt 64 ] && _st=64
+  [ "$_sd" -le "$_st" ]
+}
+
 zram_swap_info() {
   [ -f "$SWAPS_FILE" ] || return 0
   awk -v dev="$DEV" 'NR>1 { n=$1; sub(/.*\//,"",n); if (n==dev) { print $1, $3, $4, $5; exit } }' "$SWAPS_FILE" 2>/dev/null
@@ -841,7 +851,7 @@ zram_apply_zram() {
   _cur_ml=$(( $(zram_mem_limit_bytes) / MB_BYTES ))
 
   _size_diff=0
-  [ "$_cur_mb" -ne "$_target_mb" ] && _size_diff=1
+  zram_size_close "$_cur_mb" "$_target_mb" || _size_diff=1
   _algo_diff=0
   [ "$_cur_algo" != "$_target_algo" ] && _algo_diff=1
   _ml_diff=0
@@ -953,7 +963,7 @@ zram_applied() {
         APPLIED_REASON=unsupported
       elif ! zram_swap_active; then
         APPLIED_REASON=swap_off
-      elif [ "$_cur_mb" -ne "$_target_mb" ]; then
+      elif ! zram_size_close "$_cur_mb" "$_target_mb"; then
         APPLIED_REASON=size
       elif [ "$_cur_algo" != "$_target_algo" ]; then
         APPLIED_REASON=algo
