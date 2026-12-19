@@ -247,11 +247,12 @@ update.json            апдейтер Magisk
 - «Автозапуск» — эвристика: boot-receivers, jobs, alarms, **persistent**
   и **allowlist** (бейджи показывают источник). «Отключить» ставит
   `RUN_ANY_IN_BACKGROUND ignore`, `START_FOREGROUND ignore`, переводит в
-  restricted bucket, убирает пользовательскую и системную запись
-  `deviceidle` allowlist, выключает boot-receiver компоненты и делает
-  `am force-stop`; исходные значения сохраняются в `tasks/autostart.*`.
-  Если система не даёт снять allowlist, останется бейдж `allowlist` —
-  используйте «Выключить». «Выключить» полностью отключает приложение через
+  restricted bucket, убирает пользовательскую запись `deviceidle` allowlist,
+  выключает boot-receiver компоненты и делает `am force-stop`; исходные
+  значения сохраняются в `tasks/autostart.*`. Системную запись allowlist
+  shell снять не может (на части прошивок `cmd deviceidle whitelist -s`
+  не поддерживается). Если бейдж `allowlist` остался — используйте
+  «Выключить». «Выключить» полностью отключает приложение через
   `pm disable-user`. «Включить» возвращает всё.
 - Не покрыты: bound-сервисы (лаунчер/Assistant/GMS), content providers,
   sync/FCM и прочие неявные broadcast. Такие приложения могут поднимать

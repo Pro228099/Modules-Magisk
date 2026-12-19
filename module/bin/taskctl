@@ -519,7 +519,6 @@ cmd_autostart_disable() {
   "$CMD_BIN" appops set "$pkg" START_FOREGROUND ignore >/dev/null 2>&1 || true
   "$AM_BIN" set-standby-bucket "$pkg" restricted >/dev/null 2>&1 || true
   "$CMD_BIN" deviceidle whitelist "-$pkg" >/dev/null 2>&1 || true
-  "$CMD_BIN" deviceidle whitelist -s "-$pkg" >/dev/null 2>&1 || true
   if [ ! -f "$AUTOSTART_EXTRA_BAK" ] || ! awk -F'|' -v p="$pkg" '$1 == p { found=1 } END { exit !found }' "$AUTOSTART_EXTRA_BAK"; then
     printf '%s|%s|%s|%s\n' "$pkg" "$_fg" "$_bucket" "$_wl" >>"$AUTOSTART_EXTRA_BAK"
   fi
@@ -564,7 +563,6 @@ cmd_autostart_enable() {
   "$CMD_BIN" appops set "$pkg" START_FOREGROUND "$_fg" >/dev/null 2>&1 || true
   "$AM_BIN" set-standby-bucket "$pkg" "$_bucket" >/dev/null 2>&1 || true
   case "$_wl" in
-    system) "$CMD_BIN" deviceidle whitelist -s "+$pkg" >/dev/null 2>&1 || true ;;
     user|1) "$CMD_BIN" deviceidle whitelist "+$pkg" >/dev/null 2>&1 || true ;;
   esac
   if [ -f "$AUTOSTART_EXTRA_BAK" ]; then
