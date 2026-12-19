@@ -237,11 +237,12 @@ fi
 # --- restore saved system state ---
 printf '2147483648\n' >"$SYS/disksize"
 printf '[lz4]\n' >"$SYS/comp_algorithm"
-printf 'Filename Type Size Used Priority\n%s partition 2097152 0 100\n' "$DEV/zram0" >"$SWAPS"
+printf 'Filename Type Size Used Priority\n%s partition 2097152 0 -2\n' "$DEV/zram0" >"$SWAPS"
 rm -f "$TMP/data/original" "$TMP/data/original.vm" "$TMP/data/zram.conf"
 clear_calls
 sh "$CTL" enable >/dev/null 2>&1
 check 'restore original saved' 1 "$(get original_saved)"
+check 'restore original priority' -2 "$(sed -n 's/^PRIORITY=//p' "$TMP/data/original")"
 sh "$CTL" set SIZE_MB 1024 >/dev/null
 sh "$CTL" apply >/dev/null 2>&1
 check 'restore changed size' 1024 "$(get disksize_mb)"
@@ -250,7 +251,7 @@ check 'restore ok' ok "$(sh "$CTL" restore 2>&1)"
 check 'restore disksize' 2048 "$(get disksize_mb)"
 check 'restore algo' lz4 "$(get algo_effective)"
 check 'restore swap active' 1 "$(get swap_active)"
-check 'restore priority' 100 "$(get priority)"
+check 'restore negative priority plain swapon' 'swapon 0' "$(calls | grep '^swapon ' | head -1 | cut -d' ' -f1-2)"
 check 'restore enabled false' false "$(get enabled)"
 check 'restore auto_start false' false "$(get auto_start)"
 

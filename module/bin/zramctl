@@ -409,7 +409,9 @@ zram_load_original() {
       DEVICE) O_DEVICE=$_v ;;
       DISKSIZE) case "$_v" in ''|*[!0-9]*) ;; *) O_DISKSIZE=$_v ;; esac ;;
       ALGO) O_ALGO=$_v ;;
-      PRIORITY) case "$_v" in ''|*[!0-9]*) ;; *) O_PRIORITY=$_v ;; esac ;;
+      PRIORITY)
+        if printf '%s' "$_v" | grep -Eq '^-?[0-9]+$'; then O_PRIORITY=$_v; fi
+        ;;
       SWAP_ACTIVE) case "$_v" in 0|1) O_ACTIVE=$_v ;; esac ;;
     esac
   done <"$ORIG"
@@ -474,14 +476,26 @@ zram_mkswap() {
 
 zram_swapon() {
   _prio=${1:-$PRIORITY}
-  if "$SWAPON_BIN" -p "$_prio" "$NODE" >/dev/null 2>&1; then
-    zram_log "swapon $NODE priority $_prio"
-    return 0
-  fi
-  if "$SWAPON_BIN" "$NODE" >/dev/null 2>&1; then
-    zram_log "swapon $NODE (priority ignored)"
-    return 0
-  fi
+  case "$_prio" in
+    -*)
+      # Negative priorities are assigned by the kernel when swapon runs
+      # without -p; swapon -p only accepts 0..32767.
+      if "$SWAPON_BIN" "$NODE" >/dev/null 2>&1; then
+        zram_log "swapon $NODE (system priority)"
+        return 0
+      fi
+      ;;
+    *)
+      if "$SWAPON_BIN" -p "$_prio" "$NODE" >/dev/null 2>&1; then
+        zram_log "swapon $NODE priority $_prio"
+        return 0
+      fi
+      if "$SWAPON_BIN" "$NODE" >/dev/null 2>&1; then
+        zram_log "swapon $NODE (priority ignored)"
+        return 0
+      fi
+      ;;
+  esac
   zram_log "swapon $NODE failed"
   return 1
 }
