@@ -56,5 +56,5 @@ fi
 printf '%s start ap=%s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$AP" >>"$LOG" 2>/dev/null
 CLASSPATH="$DEX" "$AP" /system/bin com.modulesmagisk.AppIcons "$ICON_DIR" >>"$LOG" 2>&1
 find "$ICON_DIR" -maxdepth 1 -name '*.png' -mtime +30 -delete 2>/dev/null || true
-COUNT=$(ls "$ICON_DIR"/*.png 2>/dev/null | wc -l | tr -d ' ')
+COUNT=$(find "$ICON_DIR" -maxdepth 1 -name '*.png' 2>/dev/null | wc -l | tr -d ' ')
 printf '%s done count=%s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$COUNT" >>"$LOG" 2>/dev/null

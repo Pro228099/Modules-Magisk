@@ -35,6 +35,8 @@ jobs:
 
       - name: Actionlint
         uses: raven-actions/actionlint@v2
+        with:
+          files: .github/workflows/build.yml
 
       - name: Shell syntax
         run: |
@@ -137,7 +139,7 @@ jobs:
           fi
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           if [ -n "$SDK" ]; then
-            SDKMANAGER=$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -1)
+            SDKMANAGER=$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' -type f 2>/dev/null | sort -V | tail -1)
             if [ -n "$SDKMANAGER" ]; then
               yes | timeout 120 "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
               yes | timeout 300 "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" >/dev/null 2>&1 || true
