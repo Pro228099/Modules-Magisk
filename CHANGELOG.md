@@ -1,3 +1,7 @@
+## v2.4.1 (2026-12-19)
+
+- fix(zram): avoid 32-bit shell overflow for sizes above 4 GiB
+
 ## v2.4.0 (2026-12-19)
 
 - feat(zram): add Xiaomi vendor swap-service control
