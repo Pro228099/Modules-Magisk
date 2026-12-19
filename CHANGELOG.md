@@ -1,3 +1,7 @@
+## v2.2.1 (2026-12-19)
+
+- fix(zram): restore negative system swap priority
+
 ## v2.2.0 (2026-12-19)
 
 - feat(zram): add zram swap tool with WebUI, tests and boot apply
