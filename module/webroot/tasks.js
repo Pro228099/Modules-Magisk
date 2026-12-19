@@ -29,6 +29,8 @@
       autostartAlarm: 'alarm',
       autostartPersistent: 'persistent',
       autostartAllowlist: 'allowlist',
+      allowlistStill: 'Allowlist still present — use Disable app',
+      allowlistStill: 'Allowlist не снят — используйте «Выключить»',
       fullDisable: 'Выключить',
       confirmFull: 'Полностью выключить {app}? Приложение будет отключено через pm disable-user; лаунчер/поиск могут потерять функции. Включить обратно можно кнопкой «Включить».',
       fullDisabledMsg: 'Приложение выключено',
@@ -807,7 +809,12 @@
           MM.run("sh '" + state.modDir + "/bin/taskctl' " + command + " " + MM.shQuote(pkg) + " 2>&1", 60000)
             .then(function () {
               MM.toast(t(act === 'full' ? 'fullDisabledMsg' : (act === 'disable' ? 'disabledMsg' : 'enabledMsg')));
-              return loadList();
+              return loadList().then(function () {
+                if (act !== 'disable') return;
+                var current = null;
+                state.apps.forEach(function (item) { if (item.pkg === pkg) current = item; });
+                if (current && current.allowlist) MM.toast(t('allowlistStill'), 'err');
+              });
             }).catch(function (err) {
               MM.toast(err.message || String(err), 'err');
             });

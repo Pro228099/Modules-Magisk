@@ -493,7 +493,12 @@ cmd_autostart_disable() {
     *) _bucket=active ;;
   esac
   _wl=0
-  "$CMD_BIN" deviceidle whitelist 2>/dev/null | grep -q ",$pkg$" && _wl=1
+  _wl_line=$("$CMD_BIN" deviceidle whitelist 2>/dev/null | grep ",$pkg$" | head -n 1)
+  case "$_wl_line" in
+    system,*) _wl=system ;;
+    user,*) _wl=user ;;
+    *) _wl=0 ;;
+  esac
   if ! "$CMD_BIN" appops set "$pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1; then
     printf 'appops set failed for %s\n' "$pkg" >&2
     exit 2
@@ -514,6 +519,7 @@ cmd_autostart_disable() {
   "$CMD_BIN" appops set "$pkg" START_FOREGROUND ignore >/dev/null 2>&1 || true
   "$AM_BIN" set-standby-bucket "$pkg" restricted >/dev/null 2>&1 || true
   "$CMD_BIN" deviceidle whitelist "-$pkg" >/dev/null 2>&1 || true
+  "$CMD_BIN" deviceidle whitelist -s "-$pkg" >/dev/null 2>&1 || true
   if [ ! -f "$AUTOSTART_EXTRA_BAK" ] || ! awk -F'|' -v p="$pkg" '$1 == p { found=1 } END { exit !found }' "$AUTOSTART_EXTRA_BAK"; then
     printf '%s|%s|%s|%s\n' "$pkg" "$_fg" "$_bucket" "$_wl" >>"$AUTOSTART_EXTRA_BAK"
   fi
@@ -557,9 +563,10 @@ cmd_autostart_enable() {
   [ -n "$_bucket" ] || _bucket=active
   "$CMD_BIN" appops set "$pkg" START_FOREGROUND "$_fg" >/dev/null 2>&1 || true
   "$AM_BIN" set-standby-bucket "$pkg" "$_bucket" >/dev/null 2>&1 || true
-  if [ "$_wl" = 1 ]; then
-    "$CMD_BIN" deviceidle whitelist "+$pkg" >/dev/null 2>&1 || true
-  fi
+  case "$_wl" in
+    system) "$CMD_BIN" deviceidle whitelist -s "+$pkg" >/dev/null 2>&1 || true ;;
+    user|1) "$CMD_BIN" deviceidle whitelist "+$pkg" >/dev/null 2>&1 || true ;;
+  esac
   if [ -f "$AUTOSTART_EXTRA_BAK" ]; then
     awk -F'|' -v p="$pkg" '$1 != p' "$AUTOSTART_EXTRA_BAK" >"$AUTOSTART_EXTRA_BAK.tmp" 2>/dev/null || :
     mv "$AUTOSTART_EXTRA_BAK.tmp" "$AUTOSTART_EXTRA_BAK" 2>/dev/null || true
