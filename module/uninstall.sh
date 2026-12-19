@@ -36,4 +36,9 @@ if [ -f "$MODDIR/bin/btctl" ]; then
   sh "$MODDIR/bin/btctl" restore >/dev/null 2>&1
 fi
 
+# Zram: полностью выключить swap (с предупреждением в README).
+if [ -f "$MODDIR/bin/zramctl" ]; then
+  sh "$MODDIR/bin/zramctl" uninstall >/dev/null 2>&1
+fi
+
 rm -rf "$DATA_DIR"

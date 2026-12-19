@@ -19,7 +19,7 @@ mv "$STAGE/module.prop.tmp" "$STAGE/module.prop"
 find "$STAGE" -type d -exec chmod 0755 {} +
 find "$STAGE" -type f -exec chmod 0644 {} +
 chmod 0755 "$STAGE"/*.sh "$STAGE/bin/hostsctl" "$STAGE/bin/taskctl" "$STAGE/bin/diagctl" "$STAGE/bin/icon-boot.sh" "$STAGE/bin/dns-cleanup.sh" \
-  "$STAGE/bin/notif-ctl.sh" "$STAGE/bin/notif-scheduler.sh" "$STAGE/bin/notif-supervisor.sh" "$STAGE/bin/btctl" 2>/dev/null || true
+  "$STAGE/bin/notif-ctl.sh" "$STAGE/bin/notif-scheduler.sh" "$STAGE/bin/notif-supervisor.sh" "$STAGE/bin/btctl" "$STAGE/bin/zramctl" 2>/dev/null || true
 
 # --- real app icons helper (dex) ---
 SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}

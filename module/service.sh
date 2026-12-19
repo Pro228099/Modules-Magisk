@@ -16,6 +16,11 @@ if [ -f "$MODDIR/bin/btctl" ]; then
   sh "$MODDIR/bin/btctl" apply --no-restart >/dev/null 2>&1
 fi
 
+# --- Zram: применить после вендорской настройки swap (late_start) ---
+if [ -f "$MODDIR/bin/zramctl" ]; then
+  sh "$MODDIR/bin/zramctl" apply --boot >/dev/null 2>&1
+fi
+
 # --- Migration: stop the removed Private DNS daemon and restore its setting ---
 if [ -f "$MODDIR/bin/dns-cleanup.sh" ]; then
   sh "$MODDIR/bin/dns-cleanup.sh" >/dev/null 2>&1

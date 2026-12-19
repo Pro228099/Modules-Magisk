@@ -9,6 +9,7 @@
       refresh: 'Обновить',
       notifLog: 'Уведомления',
       btLog: 'Bluetooth',
+      zramLog: 'Zram',
       copied: 'Диагностика скопирована',
       error: 'Ошибка: {e}',
       emptyLog: '(лог пуст)',
@@ -21,6 +22,7 @@
       refresh: 'Refresh',
       notifLog: 'Notifications',
       btLog: 'Bluetooth',
+      zramLog: 'Zram',
       copied: 'Diagnostics copied',
       error: 'Error: {e}',
       emptyLog: '(log is empty)',
@@ -72,10 +74,12 @@
     setBusy(true);
     return Promise.all([
       MM.run("sh '" + state.modDir + "/bin/notif-ctl.sh' log 80 2>&1"),
-      MM.run("sh '" + state.modDir + "/bin/btctl' log 80 2>&1")
+      MM.run("sh '" + state.modDir + "/bin/btctl' log 80 2>&1"),
+      MM.run("sh '" + state.modDir + "/bin/zramctl' log 80 2>&1")
     ]).then(function (out) {
       $('l-notif').textContent = out[0] || t('emptyLog');
       $('l-bt').textContent = out[1] || t('emptyLog');
+      $('l-zram').textContent = out[2] || t('emptyLog');
       state.loaded = true;
       setBusy(false);
     }).catch(function (err) {

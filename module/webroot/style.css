@@ -1069,7 +1069,6 @@ ul.list > .empty {
   border: 1px solid var(--line); border-radius: 14px; color: var(--text); cursor: pointer;
 }
 .home-card:hover { border-color: var(--accent); }
-.home-card:last-child { grid-column: 1 / -1; }
 .home-icon { color: var(--accent); display: flex; }
 .home-icon svg { display: block; }
 .home-card strong { font-size: 15px; }
@@ -1082,7 +1081,13 @@ ul.list > .empty {
 .mm-toast { bottom: calc(72px + env(safe-area-inset-bottom)); }
 @media (max-width: 440px) {
   .home-grid { grid-template-columns: 1fr; }
-  .home-card:last-child { grid-column: auto; }
+}
+
+/* ---------- zram ---------- */
+.z-form { display: flex; flex-direction: column; gap: 10px; }
+.z-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 440px) {
+  .z-grid { grid-template-columns: 1fr; }
 }
 
 /* ---------- avatars / subscriptions / debloat ---------- */

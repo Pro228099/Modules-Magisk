@@ -8,15 +8,17 @@
 
   var SHELL_I18N = {
     ru: {
-      subtitle: 'Пять инструментов в одном',
+      subtitle: 'Шесть инструментов в одном',
       tabHosts: 'Hosts',
       tabNotif: 'Уведомления',
       tabTasks: 'Задачи',
+      tabZram: 'Zram',
       tabBt: 'Bluetooth',
       tabDebloat: 'Деблоат',
       homeHosts: 'Блокировка доменов и перенаправление',
       homeNotif: 'Тихий режим и DND по расписанию',
       homeTasks: 'Фоновые приложения и память',
+      homeZram: 'Swap в сжатой памяти',
       homeBt: 'Блокировка медиа-сигналов наушников',
       homeDebloat: 'Отключение системных приложений с бэкапом',
       logs: 'Логи',
@@ -25,15 +27,17 @@
       noBridge: 'Откройте этот экран через KsuWebUI (или менеджер с KernelSU WebUI API) — без root-моста настройки не сохранятся.'
     },
     en: {
-      subtitle: 'Five tools in one',
+      subtitle: 'Six tools in one',
       tabHosts: 'Hosts',
       tabNotif: 'Notifications',
       tabTasks: 'Tasks',
+      tabZram: 'Zram',
       tabBt: 'Bluetooth',
       tabDebloat: 'Debloat',
       homeHosts: 'Block and redirect domains',
       homeNotif: 'Silent mode and DND schedule',
       homeTasks: 'Background apps and memory',
+      homeZram: 'Swap in compressed memory',
       homeBt: 'Block headphone media buttons',
       homeDebloat: 'Disable system apps with a backup',
       logs: 'Logs',

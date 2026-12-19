@@ -21,5 +21,8 @@ sh "$MODDIR/bin/notif-ctl.sh" status 2>&1
 printf '\n== Bluetooth ==\n'
 sh "$MODDIR/bin/btctl" status 2>&1
 
+printf '\n== Zram ==\n'
+sh "$MODDIR/bin/zramctl" status 2>&1
+
 printf '\n== Applying ==\n'
 sh "$MODDIR/bin/notif-ctl.sh" tick 2>&1

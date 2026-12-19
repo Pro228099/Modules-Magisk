@@ -1,0 +1,903 @@
+#!/system/bin/sh
+# zramctl — swap в сжатой памяти (zram): размер, алгоритм, swappiness.
+# Управляет существующим zram-устройством (по умолчанию zram0).
+set -u
+
+SELF_DIR=$(dirname "$0")
+SELF_DIR=$(cd "$SELF_DIR" 2>/dev/null && pwd)
+MODDIR=$(cd "$SELF_DIR/.." 2>/dev/null && pwd)
+[ -n "$MODDIR" ] || MODDIR=/data/adb/modules/modules_magisk
+
+DATA_DIR=${ZRAM_DATA_DIR:-/data/adb/modules_magisk/zram}
+CONF=${ZRAM_CONF:-$DATA_DIR/zram.conf}
+LOG=${ZRAM_LOG:-$DATA_DIR/zram.log}
+ORIG=$DATA_DIR/original
+ORIG_VM=$DATA_DIR/original.vm
+
+SYS_BLOCK=${ZRAM_SYS_BLOCK:-/sys/block}
+SWAPS_FILE=${ZRAM_SWAPS_FILE:-/proc/swaps}
+MEMINFO_FILE=${ZRAM_MEMINFO_FILE:-/proc/meminfo}
+VM_DIR=${ZRAM_VM_DIR:-/proc/sys/vm}
+DEV_BLOCK=${ZRAM_DEV_BLOCK:-/dev/block}
+DEV_PLAIN=${ZRAM_DEV_PLAIN:-/dev}
+
+MKSWAP_BIN=${ZRAM_MKSWAP_BIN:-mkswap}
+SWAPON_BIN=${ZRAM_SWAPON_BIN:-swapon}
+SWAPOFF_BIN=${ZRAM_SWAPOFF_BIN:-swapoff}
+RESET_BIN=${ZRAM_RESET_BIN:-}
+
+MB_BYTES=1048576
+
+zram_init_dirs() {
+  mkdir -p "$DATA_DIR" 2>/dev/null
+  chmod 700 "$DATA_DIR" 2>/dev/null
+  return 0
+}
+
+zram_log() {
+  [ -n "$LOG" ] || return 0
+  printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG" 2>/dev/null
+  _sz=$(wc -c <"$LOG" 2>/dev/null | tr -d ' ')
+  case "$_sz" in ''|*[!0-9]*) _sz=0 ;; esac
+  if [ "$_sz" -gt 65536 ]; then
+    tail -c 32768 "$LOG" >"$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG" 2>/dev/null
+  fi
+  return 0
+}
+
+zram_write_defaults() {
+  zram_init_dirs
+  {
+    printf '# Modules Magisk — zram\n'
+    printf 'ENABLED=false\n'
+    printf 'AUTO_START=true\n'
+    printf 'CONFIGURED=false\n'
+    printf 'DEVICE=auto\n'
+    printf 'SIZE_PERCENT=50\n'
+    printf 'SIZE_MB=0\n'
+    printf 'ALGO=auto\n'
+    printf 'PRIORITY=100\n'
+    printf 'MEM_LIMIT_MB=0\n'
+    printf 'SWAPPINESS=100\n'
+    printf 'PAGE_CLUSTER=0\n'
+    printf 'VFS_CACHE_PRESSURE=\n'
+    printf 'WATERMARK_BOOST_FACTOR=\n'
+    printf 'WATERMARK_SCALE_FACTOR=\n'
+  } >"$CONF"
+  chmod 600 "$CONF" 2>/dev/null
+}
+
+zram_load() {
+  ENABLED=false
+  AUTO_START=true
+  CONFIGURED=false
+  DEVICE=auto
+  SIZE_PERCENT=50
+  SIZE_MB=0
+  ALGO=auto
+  PRIORITY=100
+  MEM_LIMIT_MB=0
+  SWAPPINESS=100
+  PAGE_CLUSTER=0
+  VFS_CACHE_PRESSURE=
+  WATERMARK_BOOST_FACTOR=
+  WATERMARK_SCALE_FACTOR=
+
+  [ -f "$CONF" ] || return 0
+  while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+    _k=$(printf '%s' "$_k" | tr -d '\r')
+    _v=$(printf '%s' "$_v" | tr -d '\r')
+    case "$_k" in
+      ENABLED) case "$_v" in true|false) ENABLED=$_v ;; esac ;;
+      AUTO_START) case "$_v" in true|false) AUTO_START=$_v ;; esac ;;
+      CONFIGURED) case "$_v" in true|false) CONFIGURED=$_v ;; esac ;;
+      DEVICE)
+        if printf '%s' "$_v" | grep -Eq '^(auto|zram[0-9]+)$'; then DEVICE=$_v; fi
+        ;;
+      SIZE_PERCENT)
+        case "$_v" in ''|*[!0-9]*) ;; *) [ "$_v" -le 100 ] && SIZE_PERCENT=$_v ;; esac
+        ;;
+      SIZE_MB)
+        case "$_v" in ''|*[!0-9]*) ;; *) [ "$_v" -le 2097152 ] && SIZE_MB=$_v ;; esac
+        ;;
+      ALGO)
+        if printf '%s' "$_v" | grep -Eq '^(auto|[a-z0-9][a-z0-9_-]*)$'; then ALGO=$_v; fi
+        ;;
+      PRIORITY)
+        case "$_v" in ''|*[!0-9]*) ;; *) [ "$_v" -le 32767 ] && PRIORITY=$_v ;; esac
+        ;;
+      MEM_LIMIT_MB)
+        case "$_v" in ''|*[!0-9]*) ;; *) [ "$_v" -le 2097152 ] && MEM_LIMIT_MB=$_v ;; esac
+        ;;
+      SWAPPINESS)
+        case "$_v" in '') SWAPPINESS= ;; *[!0-9]*) ;; *) [ "$_v" -le 200 ] && SWAPPINESS=$_v ;; esac
+        ;;
+      PAGE_CLUSTER)
+        case "$_v" in '') PAGE_CLUSTER= ;; *[!0-9]*) ;; *) [ "$_v" -le 6 ] && PAGE_CLUSTER=$_v ;; esac
+        ;;
+      VFS_CACHE_PRESSURE)
+        case "$_v" in '') VFS_CACHE_PRESSURE= ;; *[!0-9]*) ;; *) [ "$_v" -le 1000 ] && VFS_CACHE_PRESSURE=$_v ;; esac
+        ;;
+      WATERMARK_BOOST_FACTOR)
+        case "$_v" in '') WATERMARK_BOOST_FACTOR= ;; *[!0-9]*) ;; *) [ "$_v" -le 1000000 ] && WATERMARK_BOOST_FACTOR=$_v ;; esac
+        ;;
+      WATERMARK_SCALE_FACTOR)
+        case "$_v" in '') WATERMARK_SCALE_FACTOR= ;; *[!0-9]*) ;; *) [ "$_v" -le 1000000 ] && WATERMARK_SCALE_FACTOR=$_v ;; esac
+        ;;
+    esac
+  done <"$CONF"
+}
+
+zram_save_key() {
+  _key=$1
+  _val=$2
+  zram_init_dirs
+  [ -f "$CONF" ] || zram_write_defaults
+  if grep -q "^$_key=" "$CONF" 2>/dev/null; then
+    sed -i "s|^$_key=.*|$_key=$_val|" "$CONF"
+  else
+    printf '%s=%s\n' "$_key" "$_val" >>"$CONF"
+  fi
+  chmod 600 "$CONF" 2>/dev/null
+}
+
+zram_find_device() {
+  if [ "$DEVICE" != auto ]; then
+    printf '%s\n' "$DEVICE"
+    return 0
+  fi
+  _d=""
+  if [ -f "$SWAPS_FILE" ]; then
+    _d=$(awk 'NR>1 { n=$1; sub(/.*\//,"",n); if (n ~ /^zram[0-9]+$/) { print n; exit } }' "$SWAPS_FILE" 2>/dev/null)
+  fi
+  if [ -z "$_d" ]; then
+    for _p in "$SYS_BLOCK"/zram*; do
+      [ -e "$_p" ] || continue
+      _d=${_p##*/}
+      break
+    done
+  fi
+  [ -n "$_d" ] || _d=zram0
+  printf '%s\n' "$_d"
+}
+
+zram_resolve() {
+  DEV=$(zram_find_device)
+  SYS=$SYS_BLOCK/$DEV
+  if [ -e "$DEV_BLOCK/$DEV" ]; then
+    NODE=$DEV_BLOCK/$DEV
+  elif [ -e "$DEV_PLAIN/$DEV" ]; then
+    NODE=$DEV_PLAIN/$DEV
+  else
+    NODE=$DEV_BLOCK/$DEV
+  fi
+  if [ -d "$SYS" ] && [ -f "$SYS/disksize" ]; then
+    SUPPORTED=1
+  else
+    SUPPORTED=0
+  fi
+}
+
+zram_read() {
+  cat "$SYS/$1" 2>/dev/null | tr -d '\r'
+}
+
+zram_mem_total_kb() {
+  awk '/^MemTotal:/{print $2; exit}' "$MEMINFO_FILE" 2>/dev/null
+}
+
+zram_disksize_bytes() {
+  _v=$(zram_read disksize)
+  case "$_v" in ''|*[!0-9]*) printf '0\n' ;; *) printf '%s\n' "$_v" ;; esac
+}
+
+zram_mem_limit_bytes() {
+  _v=$(zram_read mem_limit)
+  case "$_v" in ''|*[!0-9]*) printf '0\n' ;; *) printf '%s\n' "$_v" ;; esac
+}
+
+zram_available_algos() {
+  _raw=$(zram_read comp_algorithm)
+  printf '%s\n' "$_raw" | tr ' ' '\n' | sed 's/^\[//; s/\]$//' | sed '/^$/d' | tr '\n' ' ' | sed 's/ *$//'
+}
+
+zram_current_algo() {
+  _raw=$(zram_read comp_algorithm)
+  _cur=$(printf '%s\n' "$_raw" | tr ' ' '\n' | sed -n 's/^\[\(.*\)\]$/\1/p' | head -n 1)
+  [ -n "$_cur" ] || _cur=$(printf '%s\n' "$_raw" | awk '{print $1}')
+  printf '%s\n' "$_cur"
+}
+
+zram_algo_available() {
+  case " $(zram_available_algos) " in
+    *" $1 "*) return 0 ;;
+  esac
+  return 1
+}
+
+zram_target_algo() {
+  if [ "$ALGO" != auto ] && zram_algo_available "$ALGO"; then
+    printf '%s\n' "$ALGO"
+    return 0
+  fi
+  _avail=$(zram_available_algos)
+  for _a in zstd lz4 lzo-rle lzo deflate; do
+    case " $_avail " in
+      *" $_a "*) printf '%s\n' "$_a"; return 0 ;;
+    esac
+  done
+  printf '%s\n' "${_avail%% *}"
+}
+
+zram_target_mb() {
+  _mt=$(zram_mem_total_kb)
+  case "$_mt" in ''|*[!0-9]*) _mt=0 ;; esac
+  _cur=$(zram_disksize_bytes)
+  _cur_mb=$((_cur / MB_BYTES))
+  _clamp=1
+  if [ "$SIZE_MB" -gt 0 ]; then
+    _t=$SIZE_MB
+  elif [ "$SIZE_PERCENT" -gt 0 ]; then
+    _t=$((_mt / 1024 * SIZE_PERCENT / 100))
+  else
+    _t=$_cur_mb
+    _clamp=0
+    if [ "$_t" -le 0 ]; then
+      _t=$((_mt / 1024 * 50 / 100))
+      _clamp=1
+    fi
+  fi
+  if [ "$_clamp" = 1 ]; then
+    _min=256
+    _max=$((_mt / 1024 * 2))
+    if [ "$_t" -lt "$_min" ] && { [ "$_max" -eq 0 ] || [ "$_max" -ge "$_min" ]; }; then
+      _t=$_min
+    fi
+    if [ "$_max" -gt 0 ] && [ "$_t" -gt "$_max" ]; then
+      _t=$_max
+    fi
+  fi
+  [ "$_t" -gt 0 ] || _t=0
+  printf '%s\n' "$_t"
+}
+
+zram_swap_info() {
+  [ -f "$SWAPS_FILE" ] || return 0
+  awk -v dev="$DEV" 'NR>1 { n=$1; sub(/.*\//,"",n); if (n==dev) { print $1, $3, $4, $5; exit } }' "$SWAPS_FILE" 2>/dev/null
+}
+
+zram_swap_node() {
+  zram_swap_info | awk '{print $1}'
+}
+
+zram_swap_active() {
+  [ -n "$(zram_swap_info)" ]
+}
+
+zram_mem_used_bytes() {
+  _m=$(zram_read mem_used)
+  case "$_m" in ''|*[!0-9]*) ;; *) printf '%s\n' "$_m"; return 0 ;; esac
+  zram_stat_field 3
+}
+
+zram_stat_field() {
+  _s=$(zram_read mm_stat)
+  [ -n "$_s" ] || _s=$(zram_read stat)
+  printf '%s\n' "$_s" | awk -v n="$1" '{print $n; exit}'
+}
+
+zram_vm_path() {
+  case "$1" in
+    swappiness) printf '%s/swappiness\n' "$VM_DIR" ;;
+    page_cluster) printf '%s/page-cluster\n' "$VM_DIR" ;;
+    vfs_cache_pressure) printf '%s/vfs_cache_pressure\n' "$VM_DIR" ;;
+    watermark_boost_factor) printf '%s/watermark_boost_factor\n' "$VM_DIR" ;;
+    watermark_scale_factor) printf '%s/watermark_scale_factor\n' "$VM_DIR" ;;
+  esac
+}
+
+zram_vm_config() {
+  case "$1" in
+    swappiness) printf '%s\n' "$SWAPPINESS" ;;
+    page_cluster) printf '%s\n' "$PAGE_CLUSTER" ;;
+    vfs_cache_pressure) printf '%s\n' "$VFS_CACHE_PRESSURE" ;;
+    watermark_boost_factor) printf '%s\n' "$WATERMARK_BOOST_FACTOR" ;;
+    watermark_scale_factor) printf '%s\n' "$WATERMARK_SCALE_FACTOR" ;;
+  esac
+}
+
+zram_vm_valid() {
+  _v=$2
+  case "$_v" in ''|*[!0-9]*) return 1 ;; esac
+  case "$1" in
+    swappiness) [ "$_v" -le 200 ] ;;
+    page_cluster) [ "$_v" -le 6 ] ;;
+    vfs_cache_pressure) [ "$_v" -le 1000 ] ;;
+    watermark_boost_factor) [ "$_v" -le 1000000 ] ;;
+    watermark_scale_factor) [ "$_v" -le 1000000 ] ;;
+    *) return 1 ;;
+  esac
+}
+
+zram_save_vm_original() {
+  _k=$1
+  _p=$(zram_vm_path "$_k")
+  [ -n "$_p" ] && [ -f "$_p" ] || return 0
+  if [ -f "$ORIG_VM" ] && grep -q "^$_k=" "$ORIG_VM" 2>/dev/null; then
+    return 0
+  fi
+  _orig_val=$(cat "$_p" 2>/dev/null | tr -d '\r')
+  case "$_orig_val" in ''|*[!0-9-]*) return 0 ;; esac
+  printf '%s=%s\n' "$_k" "$_orig_val" >>"$ORIG_VM"
+}
+
+zram_apply_vm() {
+  for _k in swappiness page_cluster vfs_cache_pressure watermark_boost_factor watermark_scale_factor; do
+    _want=$(zram_vm_config "$_k")
+    [ -n "$_want" ] || continue
+    if ! zram_vm_valid "$_k" "$_want"; then
+      zram_log "vm $_k=$_want invalid, skipped"
+      continue
+    fi
+    _p=$(zram_vm_path "$_k")
+    [ -n "$_p" ] && [ -f "$_p" ] || continue
+    _cur=$(cat "$_p" 2>/dev/null | tr -d '\r')
+    [ "$_cur" = "$_want" ] && continue
+    zram_save_vm_original "$_k"
+    if printf '%s\n' "$_want" >"$_p" 2>/dev/null; then
+      zram_log "vm $_k: ${_cur:-?} -> $_want"
+    else
+      zram_log "vm $_k write failed"
+    fi
+  done
+}
+
+zram_vm_ok() {
+  for _k in swappiness page_cluster vfs_cache_pressure watermark_boost_factor watermark_scale_factor; do
+    _v=$(zram_vm_config "$_k")
+    [ -n "$_v" ] || continue
+    _p=$(zram_vm_path "$_k")
+    [ -n "$_p" ] && [ -f "$_p" ] || return 1
+    _cur=$(cat "$_p" 2>/dev/null | tr -d '\r')
+    [ "$_cur" = "$_v" ] || return 1
+  done
+  return 0
+}
+
+zram_restore_vm() {
+  [ -f "$ORIG_VM" ] || return 0
+  while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+    _p=$(zram_vm_path "$_k")
+    [ -n "$_p" ] && [ -f "$_p" ] || continue
+    if printf '%s\n' "$_v" >"$_p" 2>/dev/null; then
+      zram_log "vm $_k restored to $_v"
+    fi
+  done <"$ORIG_VM"
+  rm -f "$ORIG_VM"
+}
+
+zram_save_original() {
+  [ -f "$ORIG" ] && return 0
+  _disksize=$(zram_disksize_bytes)
+  _algo=$(zram_current_algo)
+  _info=$(zram_swap_info)
+  _prio=$(printf '%s\n' "$_info" | awk '{print $4}')
+  [ -n "$_prio" ] || _prio=$PRIORITY
+  _active=0
+  [ -n "$_info" ] && _active=1
+  {
+    printf 'DEVICE=%s\n' "$DEV"
+    printf 'DISKSIZE=%s\n' "$_disksize"
+    printf 'ALGO=%s\n' "$_algo"
+    printf 'PRIORITY=%s\n' "$_prio"
+    printf 'SWAP_ACTIVE=%s\n' "$_active"
+  } >"$ORIG"
+  chmod 600 "$ORIG" 2>/dev/null
+}
+
+zram_load_original() {
+  O_DEVICE=
+  O_DISKSIZE=0
+  O_ALGO=
+  O_PRIORITY=100
+  O_ACTIVE=0
+  [ -f "$ORIG" ] || return 1
+  while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+    _k=$(printf '%s' "$_k" | tr -d '\r')
+    _v=$(printf '%s' "$_v" | tr -d '\r')
+    case "$_k" in
+      DEVICE) O_DEVICE=$_v ;;
+      DISKSIZE) case "$_v" in ''|*[!0-9]*) ;; *) O_DISKSIZE=$_v ;; esac ;;
+      ALGO) O_ALGO=$_v ;;
+      PRIORITY) case "$_v" in ''|*[!0-9]*) ;; *) O_PRIORITY=$_v ;; esac ;;
+      SWAP_ACTIVE) case "$_v" in 0|1) O_ACTIVE=$_v ;; esac ;;
+    esac
+  done <"$ORIG"
+  return 0
+}
+
+zram_set_algo() {
+  _a=$1
+  [ -n "$_a" ] || return 1
+  zram_algo_available "$_a" || return 1
+  printf '%s\n' "$_a" >"$SYS/comp_algorithm" 2>/dev/null || return 1
+  [ "$(zram_current_algo)" = "$_a" ] || return 1
+  return 0
+}
+
+zram_set_disksize() {
+  printf '%s\n' "$1" >"$SYS/disksize" 2>/dev/null || return 1
+  [ "$(zram_disksize_bytes)" -gt 0 ] || return 1
+  return 0
+}
+
+zram_set_mem_limit() {
+  [ -f "$SYS/mem_limit" ] || return 0
+  printf '%s\n' "$1" >"$SYS/mem_limit" 2>/dev/null
+}
+
+zram_reset() {
+  if [ -n "$RESET_BIN" ]; then
+    "$RESET_BIN" "$SYS" "$NODE" >/dev/null 2>&1 || return 1
+  else
+    printf '1\n' >"$SYS/reset" 2>/dev/null || return 1
+  fi
+  _i=0
+  while [ "$_i" -lt 20 ]; do
+    [ "$(zram_disksize_bytes)" = 0 ] && return 0
+    _i=$((_i + 1))
+    sleep 0.1 2>/dev/null || sleep 1
+  done
+  zram_log "reset did not clear disksize"
+  return 1
+}
+
+zram_swapoff() {
+  _snode=$(zram_swap_node)
+  [ -n "$_snode" ] || return 0
+  if "$SWAPOFF_BIN" "$_snode" >/dev/null 2>&1; then
+    zram_log "swapoff $_snode"
+    return 0
+  fi
+  zram_log "swapoff $_snode failed"
+  return 1
+}
+
+zram_mkswap() {
+  if "$MKSWAP_BIN" "$NODE" >/dev/null 2>&1; then
+    zram_log "mkswap $NODE"
+    return 0
+  fi
+  zram_log "mkswap $NODE failed"
+  return 1
+}
+
+zram_swapon() {
+  _prio=${1:-$PRIORITY}
+  if "$SWAPON_BIN" -p "$_prio" "$NODE" >/dev/null 2>&1; then
+    zram_log "swapon $NODE priority $_prio"
+    return 0
+  fi
+  if "$SWAPON_BIN" "$NODE" >/dev/null 2>&1; then
+    zram_log "swapon $NODE (priority ignored)"
+    return 0
+  fi
+  zram_log "swapon $NODE failed"
+  return 1
+}
+
+zram_apply_zram() {
+  _target_mb=$(zram_target_mb)
+  _target_algo=$(zram_target_algo)
+  if [ "$_target_mb" -le 0 ]; then
+    zram_log "target size is 0"
+    return 1
+  fi
+  _cur_mb=$(( $(zram_disksize_bytes) / MB_BYTES ))
+  _cur_algo=$(zram_current_algo)
+  _cur_ml=$(( $(zram_mem_limit_bytes) / MB_BYTES ))
+
+  _size_diff=0
+  [ "$_cur_mb" -ne "$_target_mb" ] && _size_diff=1
+  _algo_diff=0
+  [ "$_cur_algo" != "$_target_algo" ] && _algo_diff=1
+  _ml_diff=0
+  if [ -f "$SYS/mem_limit" ]; then
+    [ "$MEM_LIMIT_MB" -ne "$_cur_ml" ] && _ml_diff=1
+  fi
+
+  if zram_swap_active; then
+    if [ "$_size_diff" -eq 0 ] && [ "$_algo_diff" -eq 0 ]; then
+      if [ "$_ml_diff" -ne 0 ]; then
+        zram_set_mem_limit $((MEM_LIMIT_MB * MB_BYTES))
+        zram_log "mem_limit updated to ${MEM_LIMIT_MB}MB"
+      else
+        zram_log "already applied: ${_target_mb}MB ${_target_algo}"
+      fi
+      return 0
+    fi
+    zram_swapoff || return 1
+    zram_reset || return 1
+    if [ "$ALGO" != auto ] && [ "$_target_algo" != "$ALGO" ]; then
+      zram_log "algo $ALGO unavailable, using $_target_algo"
+    fi
+    zram_set_algo "$_target_algo" || zram_log "algo $_target_algo not applied"
+    zram_set_mem_limit $((MEM_LIMIT_MB * MB_BYTES))
+    zram_set_disksize $((_target_mb * MB_BYTES)) || { zram_log "disksize $_target_mb MB failed"; return 1; }
+  else
+    if [ "$_size_diff" -ne 0 ] || [ "$_algo_diff" -ne 0 ]; then
+      if [ "$_cur_mb" -gt 0 ]; then
+        zram_reset || return 1
+      fi
+      if [ "$ALGO" != auto ] && [ "$_target_algo" != "$ALGO" ]; then
+        zram_log "algo $ALGO unavailable, using $_target_algo"
+      fi
+      zram_set_algo "$_target_algo" || zram_log "algo $_target_algo not applied"
+      zram_set_mem_limit $((MEM_LIMIT_MB * MB_BYTES))
+      zram_set_disksize $((_target_mb * MB_BYTES)) || { zram_log "disksize $_target_mb MB failed"; return 1; }
+    else
+      zram_set_mem_limit $((MEM_LIMIT_MB * MB_BYTES))
+    fi
+  fi
+
+  zram_mkswap || return 1
+  zram_swapon || return 1
+  zram_log "applied ${_target_mb}MB ${_target_algo} on $DEV"
+  return 0
+}
+
+zram_disable_impl() {
+  if [ "$SUPPORTED" != 1 ]; then
+    zram_restore_vm
+    return 0
+  fi
+  zram_swapoff || return 1
+  _rc=0
+  zram_reset || _rc=1
+  zram_restore_vm
+  zram_log "swap disabled on $DEV"
+  return "$_rc"
+}
+
+zram_restore_original() {
+  zram_load_original || return 1
+  zram_swapoff || return 1
+  zram_reset || return 1
+  if [ -n "$O_ALGO" ] && zram_algo_available "$O_ALGO"; then
+    zram_set_algo "$O_ALGO" || zram_log "restore algo $O_ALGO failed"
+  fi
+  if [ "$O_DISKSIZE" -gt 0 ]; then
+    zram_set_mem_limit 0
+    zram_set_disksize "$O_DISKSIZE" || { zram_log "restore disksize failed"; return 1; }
+  fi
+  if [ "$O_ACTIVE" = 1 ] && [ "$O_DISKSIZE" -gt 0 ]; then
+    zram_mkswap || return 1
+    zram_swapon "$O_PRIORITY" || return 1
+  fi
+  zram_restore_vm
+  zram_log "restored original zram state on $DEV"
+  return 0
+}
+
+zram_applied() {
+  _a=0
+  if [ "$CONFIGURED" = true ] || [ "$ENABLED" = true ]; then
+    _target_mb=$(zram_target_mb)
+    _target_algo=$(zram_target_algo)
+    _cur_mb=$(( $(zram_disksize_bytes) / MB_BYTES ))
+    _cur_algo=$(zram_current_algo)
+    _ml_ok=1
+    if [ -f "$SYS/mem_limit" ]; then
+      _cur_ml=$(( $(zram_mem_limit_bytes) / MB_BYTES ))
+      [ "$_cur_ml" -eq "$MEM_LIMIT_MB" ] || _ml_ok=0
+    fi
+    if [ "$ENABLED" = true ]; then
+      if [ "$SUPPORTED" = 1 ] && zram_swap_active && \
+         [ "$_cur_mb" -eq "$_target_mb" ] && \
+         [ "$_cur_algo" = "$_target_algo" ] && \
+         [ "$_ml_ok" -eq 1 ] && zram_vm_ok; then
+        _a=1
+      fi
+    else
+      if [ "$SUPPORTED" != 1 ] || ! zram_swap_active; then
+        _a=1
+      fi
+    fi
+  fi
+  printf '%s\n' "$_a"
+}
+
+cmd_status() {
+  zram_load
+  zram_resolve
+  _mt=$(zram_mem_total_kb)
+  case "$_mt" in ''|*[!0-9]*) _mt=0 ;; esac
+  _disksize=$(zram_disksize_bytes)
+  _disksize_mb=$((_disksize / MB_BYTES))
+  _target_mb=$(zram_target_mb)
+  _cur_algo=$(zram_current_algo)
+  _target_algo=$(zram_target_algo)
+  _avail=$(zram_available_algos)
+  _used=$(zram_mem_used_bytes)
+  case "$_used" in ''|*[!0-9]*) _used=0 ;; esac
+  _orig=$(zram_stat_field 1)
+  case "$_orig" in ''|*[!0-9]*) _orig=0 ;; esac
+  _compr=$(zram_stat_field 2)
+  case "$_compr" in ''|*[!0-9]*) _compr=0 ;; esac
+  _ratio=$(awk -v a="$_orig" -v b="$_compr" 'BEGIN { if (b > 0) printf "%.2f", a / b; else print "0" }')
+  _info=$(zram_swap_info)
+  _swap_active=0
+  _swap_total_mb=0
+  _swap_used_mb=0
+  _prio=$PRIORITY
+  if [ -n "$_info" ]; then
+    _swap_active=1
+    _swap_total_kb=$(printf '%s\n' "$_info" | awk '{print $2}')
+    _swap_used_kb=$(printf '%s\n' "$_info" | awk '{print $3}')
+    _prio=$(printf '%s\n' "$_info" | awk '{print $4}')
+    case "$_swap_total_kb" in ''|*[!0-9]*) _swap_total_kb=0 ;; esac
+    case "$_swap_used_kb" in ''|*[!0-9]*) _swap_used_kb=0 ;; esac
+    _swap_total_mb=$((_swap_total_kb / 1024))
+    _swap_used_mb=$((_swap_used_kb / 1024))
+  fi
+  _ml=$(zram_read mem_limit)
+  case "$_ml" in ''|*[!0-9]*) _ml=0 ;; esac
+  _ml_mb=$((_ml / MB_BYTES))
+  _orig_saved=0
+  [ -f "$ORIG" ] && _orig_saved=1
+  _other_kb=$(awk 'NR>1 { n=$1; sub(/.*\//,"",n); if (n !~ /^zram[0-9]+$/) size += $3 } END { if (size) print size }' "$SWAPS_FILE" 2>/dev/null)
+  case "$_other_kb" in ''|*[!0-9]*) _other_kb=0 ;; esac
+  _other_mb=$((_other_kb / 1024))
+  _other=0
+  [ "$_other_mb" -gt 0 ] && _other=1
+
+  printf 'supported=%s\n' "$SUPPORTED"
+  printf 'configured=%s\n' "$CONFIGURED"
+  printf 'enabled=%s\n' "$ENABLED"
+  printf 'auto_start=%s\n' "$AUTO_START"
+  printf 'device=%s\n' "$DEV"
+  printf 'device_node=%s\n' "$NODE"
+  printf 'mem_total_mb=%s\n' "$((_mt / 1024))"
+  printf 'size_percent=%s\n' "$SIZE_PERCENT"
+  printf 'size_mb=%s\n' "$SIZE_MB"
+  printf 'target_mb=%s\n' "$_target_mb"
+  printf 'disksize_mb=%s\n' "$_disksize_mb"
+  printf 'algo=%s\n' "$ALGO"
+  printf 'algo_effective=%s\n' "$_cur_algo"
+  printf 'algo_target=%s\n' "$_target_algo"
+  printf 'algo_available=%s\n' "$_avail"
+  printf 'mem_used_mb=%s\n' "$((_used / MB_BYTES))"
+  printf 'mem_limit_mb=%s\n' "$_ml_mb"
+  printf 'orig_mb=%s\n' "$((_orig / MB_BYTES))"
+  printf 'compr_mb=%s\n' "$((_compr / MB_BYTES))"
+  printf 'ratio=%s\n' "$_ratio"
+  printf 'swap_active=%s\n' "$_swap_active"
+  printf 'swap_total_mb=%s\n' "$_swap_total_mb"
+  printf 'swap_used_mb=%s\n' "$_swap_used_mb"
+  printf 'other_swap=%s\n' "$_other"
+  printf 'other_swap_mb=%s\n' "$_other_mb"
+  printf 'priority=%s\n' "$_prio"
+  printf 'priority_cfg=%s\n' "$PRIORITY"
+  printf 'mem_limit_cfg_mb=%s\n' "$MEM_LIMIT_MB"
+  printf 'swappiness=%s\n' "$SWAPPINESS"
+  printf 'page_cluster=%s\n' "$PAGE_CLUSTER"
+  printf 'vfs_cache_pressure=%s\n' "$VFS_CACHE_PRESSURE"
+  printf 'watermark_boost_factor=%s\n' "$WATERMARK_BOOST_FACTOR"
+  printf 'watermark_scale_factor=%s\n' "$WATERMARK_SCALE_FACTOR"
+  printf 'applied=%s\n' "$(zram_applied)"
+  printf 'original_saved=%s\n' "$_orig_saved"
+  printf 'version=%s\n' "$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1)"
+}
+
+cmd_enable() {
+  zram_load
+  zram_init_dirs
+  zram_resolve
+  if [ "$SUPPORTED" != 1 ]; then
+    printf 'zram not supported\n' >&2
+    exit 3
+  fi
+  zram_save_original
+  zram_save_key ENABLED true
+  zram_save_key CONFIGURED true
+  zram_apply_zram || { printf 'apply failed\n' >&2; exit 1; }
+  zram_apply_vm
+  printf 'ok\n'
+}
+
+cmd_disable() {
+  zram_load
+  zram_init_dirs
+  zram_resolve
+  if [ "$SUPPORTED" = 1 ]; then
+    zram_save_original
+  fi
+  zram_save_key ENABLED false
+  zram_save_key CONFIGURED true
+  if [ "$SUPPORTED" = 1 ]; then
+    zram_disable_impl || { printf 'swapoff failed\n' >&2; exit 1; }
+  else
+    zram_restore_vm
+  fi
+  printf 'ok\n'
+}
+
+cmd_apply() {
+  _mode=${1:-}
+  zram_load
+  zram_init_dirs
+  zram_resolve
+  if [ "$CONFIGURED" != true ] && [ "$ENABLED" != true ]; then
+    zram_log "not configured, skip"
+    return 0
+  fi
+  if [ "$SUPPORTED" != 1 ]; then
+    zram_log "zram not supported"
+    if [ "$_mode" = --boot ]; then
+      return 0
+    fi
+    printf 'zram not supported\n' >&2
+    exit 3
+  fi
+  if [ "$ENABLED" = true ]; then
+    zram_save_original
+    zram_apply_zram || { printf 'apply failed\n' >&2; exit 1; }
+    zram_apply_vm
+  else
+    if [ "$_mode" = --boot ] && [ "$AUTO_START" != true ]; then
+      zram_log "disabled and auto_start off, skip"
+      return 0
+    fi
+    zram_save_original
+    zram_disable_impl || { printf 'swapoff failed\n' >&2; exit 1; }
+  fi
+  printf 'ok\n'
+}
+
+cmd_restore() {
+  zram_load
+  zram_init_dirs
+  zram_resolve
+  if [ ! -f "$ORIG" ]; then
+    zram_save_key ENABLED false
+    zram_save_key AUTO_START false
+    zram_save_key CONFIGURED true
+    printf 'no saved system state\n' >&2
+    exit 2
+  fi
+  zram_restore_original || { printf 'restore failed\n' >&2; exit 1; }
+  zram_save_key ENABLED false
+  zram_save_key AUTO_START false
+  zram_save_key CONFIGURED true
+  printf 'ok\n'
+}
+
+cmd_uninstall() {
+  zram_load
+  zram_init_dirs
+  zram_resolve
+  if [ "$SUPPORTED" = 1 ]; then
+    if zram_swapoff; then
+      zram_reset || zram_log "reset failed during uninstall"
+    else
+      zram_log "swapoff failed during uninstall"
+    fi
+  fi
+  zram_restore_vm
+  zram_log "module removed: swap disabled"
+  printf 'ok\n'
+}
+
+cmd_set() {
+  _key=${1:-}
+  _val=${2:-}
+  case "$_key" in
+    ENABLED|AUTO_START|CONFIGURED)
+      case "$_val" in true|false) ;; *) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;; esac
+      ;;
+    SIZE_PERCENT)
+      case "$_val" in ''|*[!0-9]*) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;; esac
+      [ "$_val" -le 100 ] || { printf 'bad value for %s\n' "$_key" >&2; exit 2; }
+      ;;
+    SIZE_MB|MEM_LIMIT_MB)
+      case "$_val" in ''|*[!0-9]*) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;; esac
+      [ "$_val" -le 2097152 ] || { printf 'bad value for %s\n' "$_key" >&2; exit 2; }
+      ;;
+    PRIORITY)
+      case "$_val" in ''|*[!0-9]*) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;; esac
+      [ "$_val" -le 32767 ] || { printf 'bad value for %s\n' "$_key" >&2; exit 2; }
+      ;;
+    SWAPPINESS|PAGE_CLUSTER|VFS_CACHE_PRESSURE|WATERMARK_BOOST_FACTOR|WATERMARK_SCALE_FACTOR)
+      case "$_val" in
+        '') ;;
+        *[!0-9]*) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;;
+      esac
+      if [ -n "$_val" ] && ! zram_vm_valid "$_key" "$_val"; then
+        printf 'bad value for %s\n' "$_key" >&2
+        exit 2
+      fi
+      ;;
+    ALGO)
+      if ! printf '%s' "$_val" | grep -Eq '^(auto|[a-z0-9][a-z0-9_-]*)$'; then
+        printf 'bad value for %s\n' "$_key" >&2
+        exit 2
+      fi
+      ;;
+    DEVICE)
+      if ! printf '%s' "$_val" | grep -Eq '^(auto|zram[0-9]+)$'; then
+        printf 'bad value for %s\n' "$_key" >&2
+        exit 2
+      fi
+      ;;
+    *)
+      printf 'unknown key: %s\n' "$_key" >&2
+      exit 2
+      ;;
+  esac
+  zram_save_key "$_key" "$_val"
+  if [ "$_key" = SIZE_MB ]; then
+    zram_save_key SIZE_PERCENT 0
+  elif [ "$_key" = SIZE_PERCENT ]; then
+    zram_save_key SIZE_MB 0
+  elif [ "$_key" = ENABLED ]; then
+    zram_save_key CONFIGURED true
+  fi
+  printf 'ok\n'
+}
+
+cmd_preset() {
+  _p=${1:-}
+  case "$_p" in
+    economy) _pct=25; _mb=0 ;;
+    balanced) _pct=50; _mb=0 ;;
+    aggressive) _pct=75; _mb=0 ;;
+    system) _pct=0; _mb=0 ;;
+    *) printf 'unknown preset: %s\n' "$_p" >&2; exit 2 ;;
+  esac
+  zram_save_key SIZE_PERCENT "$_pct"
+  zram_save_key SIZE_MB "$_mb"
+  printf 'ok\n'
+}
+
+cmd_log() {
+  _n=${1:-200}
+  case "$_n" in ''|*[!0-9]*) _n=200 ;; esac
+  [ -f "$LOG" ] && tail -n "$_n" "$LOG"
+  return 0
+}
+
+usage() {
+  cat <<'EOF'
+zramctl — swap в сжатой памяти (zram)
+
+  status              состояние (key=value)
+  enable              включить и применить настройки
+  disable             выключить swap и освободить zram
+  apply [--boot]      применить конфиг (--boot для загрузки)
+  set KEY VALUE       изменить настройку без применения
+  preset NAME         economy|balanced|aggressive|system
+  restore             вернуть системные настройки zram
+  uninstall           выключить swap перед удалением модуля
+  log [N]             последние N строк лога
+  version             версия модуля
+
+Ключи: ENABLED AUTO_START CONFIGURED DEVICE SIZE_PERCENT SIZE_MB ALGO
+        PRIORITY MEM_LIMIT_MB SWAPPINESS PAGE_CLUSTER VFS_CACHE_PRESSURE
+        WATERMARK_BOOST_FACTOR WATERMARK_SCALE_FACTOR
+EOF
+}
+
+case "${1:-status}" in
+  status) cmd_status ;;
+  enable) cmd_enable ;;
+  disable) cmd_disable ;;
+  apply) cmd_apply "${2:-}" ;;
+  set) cmd_set "${2:-}" "${3:-}" ;;
+  preset) cmd_preset "${2:-}" ;;
+  restore) cmd_restore ;;
+  uninstall) cmd_uninstall ;;
+  log) cmd_log "${2:-200}" ;;
+  version) sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1 ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

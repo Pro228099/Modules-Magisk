@@ -55,6 +55,7 @@ jobs:
           sh tests/test_hostsctl.sh
           sh tests/test_notif.sh
           sh tests/test_bt.sh
+          sh tests/test_zram.sh
           sh tests/test_config.sh
           sh tests/test_taskctl.sh
           node tests/test_ui.js

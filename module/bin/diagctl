@@ -24,9 +24,13 @@ printf '\n--- notifications ---\n'
 sh "$MODDIR/bin/notif-ctl.sh" status 2>&1
 printf '\n--- bluetooth ---\n'
 sh "$MODDIR/bin/btctl" status 2>&1
+printf '\n--- zram ---\n'
+sh "$MODDIR/bin/zramctl" status 2>&1
 printf '\n--- tasks ---\n'
 sh "$MODDIR/bin/taskctl" version 2>&1
 printf '\n--- notification log (last 80) ---\n'
 sh "$MODDIR/bin/notif-ctl.sh" log 80 2>&1
 printf '\n--- bluetooth log (last 80) ---\n'
 sh "$MODDIR/bin/btctl" log 80 2>&1
+printf '\n--- zram log (last 80) ---\n'
+sh "$MODDIR/bin/zramctl" log 80 2>&1

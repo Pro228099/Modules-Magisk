@@ -1,6 +1,7 @@
 # Modules Magisk
 
-Пять инструментов в одном: **Hosts**, **Уведомления**, **Bluetooth**, **Задачи** и **Деблоат**.
+Шесть инструментов в одном: **Hosts**, **Уведомления**, **Задачи**, **Zram**,
+**Bluetooth** и **Деблоат**.
 Один устанавливаемый модуль, один общий WebUI для **KsuWebUI** на русском и
 английском, одно автообновление через Magisk.
 
@@ -107,7 +108,39 @@
 - **Быстрый скан**: UID берётся одним `ps`-проходом, `oom_score_adj` читается
   без fork на каждый процесс.
 
-### 4. Bluetooth — блокировка медиа-сигналов наушников
+### 4. Zram — swap в сжатой памяти
+
+Управляет существующим zram-устройством (обычно `zram0`) и настраивает swap
+в сжатой RAM.
+
+- **Размер** — пресеты 25 / 50 / 75% RAM, «системный» (не менять) или свой
+  размер в МБ. По умолчанию 50%, но не меньше 256 МБ и не больше 200% RAM.
+- **Алгоритм** — авто (`zstd` → `lz4` → `lzo-rle` → `lzo`) или явный выбор из
+  тех, что реально поддерживает ядро (`/sys/block/zram0/comp_algorithm`).
+  Для каждого алгоритма в WebUI есть описание.
+- **Swappiness и page-cluster** — `vm.swappiness` (0–200) и
+  `vm.page-cluster` (0–6). Для zram обычно 100–150 и 0.
+- **Приоритет swap** и **лимит памяти под zram** (`mem_limit`).
+- **Дополнительно** — `vfs_cache_pressure`, `watermark_boost_factor`,
+  `watermark_scale_factor`. Пустое поле означает «не менять».
+- **Статистика** — текущий размер, алгоритм, степень сжатия, занятая память,
+  swap used/total.
+- **Применение** — кнопка «Применить сейчас». Если размер или алгоритм
+  меняются у активного swap, модуль сначала делает `swapoff`, затем `reset`,
+  `mkswap` и `swapon`; WebUI предупреждает о возможном кратковременном лаге.
+- **«Применять при загрузке»** — в `service.sh` (late_start), после того как
+  прошивка сама настроит zram. Свежая установка ничего не трогает, пока модуль
+  не включён.
+- **Выключение** — `swapoff` и `reset`: swap полностью отключается до
+  включения или перезагрузки. На малой RAM это может привести к OOM, поэтому
+  WebUI спрашивает подтверждение.
+- **«Сбросить к системному»** — возвращает сохранённые исходные размер,
+  алгоритм, приоритет и `vm.*`, включает swap обратно и выключает
+  авто-применение.
+- Исходное состояние сохраняется в `/data/adb/modules_magisk/zram/original` и
+  `original.vm`; логи — в `zram/zram.log`.
+
+### 5. Bluetooth — блокировка медиа-сигналов наушников
 
 Отключает **AVRCP Target**: Bluetooth-устройства (наушники, гарнитуры, авто)
 больше не могут управлять воспроизведением — ставить паузу, включать,
@@ -127,7 +160,7 @@
 для одних наушников — это ограничение самого Android-свойства. Если наушники
 шлют кнопки не по AVRCP, а как HID-клавиатуру, это свойство их не остановит.
 
-### 5. Деблоат — системные приложения
+### 6. Деблоат — системные приложения
 
 - Список системных приложений; отключение (`pm disable-user --user 0`) и
   включение (`pm enable`).
@@ -139,10 +172,10 @@
 
 ## Логи и диагностика
 
-Кнопка «Логи» внизу открывает экран с логами уведомлений и Bluetooth.
+Кнопка «Логи» внизу открывает экран с логами уведомлений, Bluetooth и Zram.
 «Копировать диагностику» собирает версию, модель/Android, статусы
-Hosts/Notifications/Bluetooth/Tasks и последние строки логов в один текст —
-удобно приложить к обращению.
+Hosts/Notifications/Bluetooth/Zram/Tasks и последние строки логов в один
+текст — удобно приложить к обращению.
 
 ## Установка
 
@@ -153,7 +186,7 @@ Hosts/Notifications/Bluetooth/Tasks и последние строки лого�
    два демона сразу. Старый Private DNS-демон останавливается, а настройка
    Private DNS восстанавливается автоматически при обновлении/удалении.
 4. Перезагрузите устройство.
-5. Откройте модуль в **KsuWebUI** — главный экран с пятью карточками; внизу
+5. Откройте модуль в **KsuWebUI** — главный экран с шестью карточками; внизу
    кнопка «Логи», а в футере — фактическая версия модуля.
 
 ## Обновление
@@ -163,7 +196,7 @@ Hosts/Notifications/Bluetooth/Tasks и последние строки лого�
 CI на каждый пуш в `main` поднимает patch-версию, собирает zip, создаёт тег и
 релиз и обновляет `update.json`.
 
-Кнопка **Action** (⚡) в менеджере показывает статус всех трёх подсистем,
+Кнопка **Action** (⚡) в менеджере показывает статус всех подсистем,
 применяет расписание уведомлений и разово проверяет/перезапускает DNS-демон.
 
 ## Пути данных
@@ -174,6 +207,7 @@ CI на каждый пуш в `main` поднимает patch-версию, с�
 |-----|------|
 | hosts (config, подписки, кэш, пауза) | `/data/adb/modules_magisk/hosts/` |
 | уведомления (config, state, log, lock) | `/data/adb/modules_magisk/notifications/` |
+| zram (config, log, original, original.vm) | `/data/adb/modules_magisk/zram/` |
 | Bluetooth (config, log) | `/data/adb/modules_magisk/bluetooth/` |
 | задачи (бэкап деблоата) | `/data/adb/modules_magisk/tasks/` |
 
@@ -188,6 +222,7 @@ CI на каждый пуш в `main` поднимает patch-версию, с�
 sh tests/test_hostsctl.sh     # логика hostsctl на временном дереве
 sh tests/test_notif.sh        # логика планировщика уведомлений
 sh tests/test_bt.sh           # блокировка AVRCP
+sh tests/test_zram.sh         # zram: размер, алгоритм, swapoff/reset/mkswap
 sh tests/test_config.sh       # безопасный разбор конфигов
 sh tests/test_taskctl.sh      # диспетчер задач
 node --check module/webroot/*.js
@@ -206,9 +241,9 @@ module/
   module.prop          метаданные модуля
   customize.sh         установщик: права, каталоги, systemless hosts
   post-fs-data.sh      восстановление systemless hosts
-  service.sh           планировщик, применение BT, миграция DNS
+  service.sh           планировщик, применение BT/Zram, миграция DNS
   action.sh            статус + разовое применение
-  uninstall.sh         остановка демонов, возврат DND/AVRCP, миграция DNS
+  uninstall.sh         остановка демонов, возврат DND/AVRCP, выключение swap
   bin/hostsctl         логика Hosts (POSIX sh)
   bin/notif-lib.sh     библиотека планировщика уведомлений
   bin/notif-ctl.sh     CLI уведомлений (tick/status/restore/version)
@@ -218,10 +253,13 @@ module/
   bin/appicons.dex     helper реальных иконок (собирается CI)
   bin/dns-cleanup.sh   миграция: остановить старый DNS-демон
   bin/btctl            CLI блокировки Bluetooth (AVRCP)
+  bin/zramctl          CLI zram: размер, алгоритм, swappiness, swap
   bt.conf              шаблон конфига Bluetooth
+  zram.conf            шаблон конфига Zram
   webroot/             единый WebUI: index.html, style.css,
                        app.js (мост/навигация/i18n), hosts.js,
-                       notifications.js, tasks.js, bt.js, debloat.js, logs.js
+                       notifications.js, tasks.js, zram.js, bt.js,
+                       debloat.js, logs.js
 tools/AppIcons.java    исходник helper-а иконок (javac + d8 в CI)
 tests/                 shell- и JS-тесты
 scripts/build.sh       сборка zip
@@ -242,6 +280,14 @@ update.json            апдейтер Magisk
 - Bluetooth-блокировка отключает AVRCP Target глобально (для всех
   BT-устройств) и не перехватывает HID-кнопки, если наушники шлют их как
   клавиатуру.
+- Zram работает только если ядро поддерживает zram и есть
+  `/sys/block/zram0`. Модуль управляет существующим устройством (обычно
+  `zram0`), а не создаёт новое. Смена размера или алгоритма у активного swap
+  требует `swapoff`: страницы возвращаются в RAM, возможен кратковременный лаг
+  или OOM на малой RAM. «Выключить swap» и удаление модуля полностью отключают
+  swap до перезагрузки; после удаления прошивка вернёт своё значение при
+  следующей загрузке. `mem_limit`, `vm.*` и `watermark_*` зависят от ядра:
+  отсутствующие файлы пропускаются. `zram writeback` не поддерживается.
 - Реальные иконки извлекает `appicons.dex` через `app_process`; на прошивках,
   где hidden API/`app_process` заблокированы, остаётся буквенный аватар.
 - «Автозапуск» — эвристика: boot-receivers, jobs, alarms, **persistent**
@@ -275,11 +321,12 @@ MIT — см. [LICENSE](LICENSE).
 
 ---
 
-**English.** One Magisk module that bundles five tools with a single KsuWebUI
+**English.** One Magisk module that bundles six tools with a single KsuWebUI
 (RU/EN): a systemless **hosts** editor (block/redirect, multiple subscriptions,
-pause), a silent-mode / Do Not Disturb **scheduler**, a **Bluetooth**
-media-control blocker, a **task manager** (apps by PSS, processes, uptime,
-force-stop/kill, copy list, autostart tab, real icons with letter fallback) and
+pause), a silent-mode / Do Not Disturb **scheduler**, a **task manager** (apps
+by PSS, processes, uptime, force-stop/kill, copy list, autostart tab, real icons
+with letter fallback), a **zram** swap tuner (size, algorithm, swappiness,
+priority, memory limit, statistics), a **Bluetooth** media-control blocker and
 a **system-app debloater** with a backup and restore. A bottom **Logs** screen copies a diagnostics bundle. Works on Magisk,
 KernelSU and APatch; Android 8+ (API 26). Auto-updates through `updateJson`.
 Data lives under `/data/adb/modules_magisk/`. Remove the old separate modules

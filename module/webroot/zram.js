@@ -1,0 +1,888 @@
+(function () {
+  'use strict';
+
+  // ---------- чистые функции (тестируются в tests/test_ui.js) ----------
+
+  function num(value, fallback) {
+    var n = Number(value);
+    return isFinite(n) ? n : fallback;
+  }
+
+  function parseStatus(out) {
+    var result = {};
+    String(out || '').split(/\r?\n/).forEach(function (line) {
+      var at = line.indexOf('=');
+      if (at > 0) result[line.slice(0, at)] = line.slice(at + 1);
+    });
+    return result;
+  }
+
+  function parseAlgos(value) {
+    return String(value || '').split(/\s+/).filter(function (part) { return !!part; });
+  }
+
+  function parseSwaps(out, device) {
+    var result = { active: false, sizeMb: 0, usedMb: 0, priority: 0, node: '' };
+    String(out || '').split(/\r?\n/).forEach(function (line, index) {
+      if (index === 0 || !line.trim()) return;
+      var parts = line.trim().split(/\s+/);
+      if (parts.length < 5) return;
+      var base = parts[0].split('/').pop();
+      if (base !== device) return;
+      result.active = true;
+      result.node = parts[0];
+      result.sizeMb = Math.round(num(parts[2], 0) / 1024);
+      result.usedMb = Math.round(num(parts[3], 0) / 1024);
+      result.priority = num(parts[4], 0);
+    });
+    return result;
+  }
+
+  function targetMb(status) {
+    var mem = num(status && status.mem_total_mb, 0);
+    var mb = num(status && status.size_mb, 0);
+    var pct = num(status && status.size_percent, 0);
+    var cur = num(status && status.disksize_mb, 0);
+    var target;
+    var clamp;
+    if (mb > 0) {
+      target = mb;
+      clamp = true;
+    } else if (pct > 0) {
+      target = Math.floor(mem * pct / 100);
+      clamp = true;
+    } else {
+      target = cur > 0 ? cur : Math.floor(mem * 50 / 100);
+      clamp = cur <= 0;
+    }
+    if (clamp) {
+      var min = 256;
+      var max = mem > 0 ? mem * 2 : 0;
+      if (target < min && (max === 0 || max >= min)) target = min;
+      if (max > 0 && target > max) target = max;
+    }
+    return Math.max(0, Math.round(target));
+  }
+
+  function clampSizeMb(value, memTotalMb) {
+    var v = Math.round(num(value, 0));
+    var max = num(memTotalMb, 0) > 0 ? num(memTotalMb, 0) * 2 : 0;
+    if (v < 256) v = 256;
+    if (max > 0 && v > max) v = max;
+    return v;
+  }
+
+  function sizePreset(status) {
+    var mb = num(status && status.size_mb, 0);
+    var pct = num(status && status.size_percent, 0);
+    if (mb > 0) return 'custom';
+    if (pct === 25 || pct === 50 || pct === 75) return String(pct);
+    if (pct > 0) return 'custom';
+    return 'system';
+  }
+
+  function formatSize(mb, lang) {
+    var v = num(mb, 0);
+    if (v <= 0) return '—';
+    var unit = lang === 'en' ? ' GB' : ' ГБ';
+    if (v >= 1024) {
+      var gb = v / 1024;
+      var text = gb >= 10 ? gb.toFixed(1) : gb.toFixed(2);
+      text = text.replace(/\.0+$/, '').replace(/(\.\d)0$/, '$1');
+      return text + unit;
+    }
+    return Math.round(v) + (lang === 'en' ? ' MB' : ' МБ');
+  }
+
+  var ALGO_DESC = {
+    ru: {
+      auto: 'Авто: zstd, если ядро поддерживает, иначе lz4, затем lzo-rle или lzo.',
+      zstd: 'zstd: лучшее сжатие, немного выше нагрузка на CPU.',
+      lz4: 'lz4: быстрое сжатие, средняя экономия RAM.',
+      'lzo-rle': 'lzo-rle: самое быстрое, слабее сжимает; часто есть на старых ядрах.',
+      lzo: 'lzo: старый алгоритм, слабее lzo-rle.',
+      deflate: 'deflate: хорошее сжатие, но медленнее.',
+      unknown: 'Алгоритм поддерживается ядром. Сравните скорость и степень сжатия.'
+    },
+    en: {
+      auto: 'Auto: zstd when the kernel supports it, otherwise lz4, then lzo-rle or lzo.',
+      zstd: 'zstd: best compression, slightly higher CPU load.',
+      lz4: 'lz4: fast compression, average RAM savings.',
+      'lzo-rle': 'lzo-rle: fastest, weaker compression; common on older kernels.',
+      lzo: 'lzo: legacy algorithm, weaker than lzo-rle.',
+      deflate: 'deflate: good compression, but slower.',
+      unknown: 'The kernel supports this algorithm. Compare speed and compression.'
+    }
+  };
+
+  function algoDescription(algo, lang) {
+    var table = ALGO_DESC[lang] || ALGO_DESC.ru;
+    return table[algo] || table.unknown;
+  }
+
+  function validVm(key, value) {
+    if (value === '' || value == null) return true;
+    if (!/^\d+$/.test(String(value))) return false;
+    var limits = {
+      swappiness: 200,
+      page_cluster: 6,
+      vfs_cache_pressure: 1000,
+      watermark_boost_factor: 1000000,
+      watermark_scale_factor: 1000000
+    };
+    var max = limits[key];
+    return max != null && Number(value) <= max;
+  }
+
+  if (typeof document === 'undefined') {
+    if (typeof module !== 'undefined' && module.exports) {
+      module.exports = {
+        parseStatus: parseStatus,
+        parseAlgos: parseAlgos,
+        parseSwaps: parseSwaps,
+        targetMb: targetMb,
+        clampSizeMb: clampSizeMb,
+        sizePreset: sizePreset,
+        formatSize: formatSize,
+        algoDescription: algoDescription,
+        validVm: validVm
+      };
+    }
+    return;
+  }
+
+  var MM = window.MM;
+
+  var I18N = {
+    ru: {
+      status: 'Статус',
+      moduleEnabled: 'Управлять zram',
+      moduleEnabledHint: 'Swap в сжатой памяти. Выключение полностью отключает swap.',
+      autoStart: 'Применять при загрузке',
+      autoStartHint: 'После перезагрузки применить выбранное состояние, когда система уже настроит zram.',
+      device: 'Устройство',
+      size: 'Размер',
+      algorithm: 'Алгоритм',
+      compression: 'Сжатие',
+      used: 'Занято',
+      swap: 'Swap',
+      sizeLabel: 'Размер',
+      sizeEconomy: 'Экономный · 25% RAM',
+      sizeBalanced: 'Сбалансированный · 50% RAM',
+      sizeAggressive: 'Агрессивный · 75% RAM',
+      sizeSystem: 'Системный · не менять',
+      sizeCustom: 'Свой размер…',
+      sizeMbLabel: 'Свой размер, МБ',
+      algoLabel: 'Алгоритм',
+      algoAuto: 'Авто (рекомендуется)',
+      priorityLabel: 'Приоритет swap',
+      memLimitLabel: 'Лимит памяти, МБ',
+      swappinessHint: 'Насколько агрессивно ядро выгружает анонимные страницы в swap. Для zram обычно 100–150; 0 — не выгружать.',
+      pageClusterHint: 'Сколько страниц читать за один swap-in (2^n). Для zram лучше 0 — по одной странице.',
+      advanced: 'Дополнительно (vm.*)',
+      vfsHint: 'Насколько агрессивно ядро освобождает кэш dentry/inode. 100 — баланс; выше — агрессивнее. Пусто — не менять.',
+      wmHint: 'watermark_boost_factor — boost резерва при фрагментации (0 отключает). watermark_scale_factor — размер резерва памяти. Пусто — не менять.',
+      applyNow: 'Применить сейчас',
+      restoreSystem: 'Сбросить к системному',
+      swapOff: 'Выключить swap',
+      refresh: 'Обновить',
+      applyHint: 'Изменения размера и алгоритма вступают в силу после «Применить сейчас».',
+      logTitle: 'Лог',
+      refreshLog: 'Обновить',
+      stateOn: 'Управление включено',
+      stateOff: 'Swap выключен',
+      stateNotConfigured: 'Ещё не настроено',
+      appliedYes: 'Активно',
+      appliedNo: 'Не применено',
+      notConfigured: 'Не настроено',
+      on: 'Вкл',
+      off: 'Выкл',
+      unknown: '—',
+      yes: 'Да',
+      no: 'Нет',
+      saved: 'Сохранено',
+      enabledToast: 'Zram включён',
+      disabledToast: 'Swap выключен',
+      restoredToast: 'Системные настройки восстановлены',
+      appliedToast: 'Настройки применены',
+      confirmDisable: 'Полностью выключить swap? Подкачки не будет до включения или перезагрузки; на малой RAM возможен OOM.',
+      confirmSwapOff: 'Полностью выключить swap? Подкачки не будет до включения или перезагрузки; на малой RAM возможен OOM.',
+      confirmRestore: 'Вернуть системные настройки zram и перестать управлять? Модуль больше не будет применять свои значения при загрузке.',
+      confirmResize: 'Изменить размер или алгоритм zram? Текущий swap будет выключен, страницы вернутся в RAM. Возможен кратковременный лаг.',
+      noBridge: 'Нет root-моста',
+      error: 'Ошибка: {e}',
+      numberRequired: 'Введите число',
+      logEmpty: '(лог пуст)',
+      hintEnabled: 'Zram активен и совпадает с настройками.',
+      hintDisabled: 'Swap выключен. Включите «Управлять zram», чтобы создать swap в сжатой памяти.',
+      hintUnsupported: 'В ядре нет zram или /sys/block/zram0. Модуль ничего не меняет.',
+      hintNotConfigured: 'Модуль ещё не управляет zram. Включите «Управлять zram», чтобы применить настройки.',
+      hintPending: 'Настройки сохранены, но ещё не применены. Сейчас {cur}, цель {target}.',
+      hintSystemMode: 'Размер не меняется: остаётся системный {cur}.',
+      otherSwapHint: 'Система также использует swap-файл на {size}. Модуль управляет только zram; чтобы оставить только zram, отключите «Расширение памяти» в настройках.',
+      version: 'Версия',
+      unavailable: '(недоступен)',
+      sizeHintSystem: 'Оставить текущий системный размер: {cur}.',
+      sizeHintSystemEmpty: 'Системного zram нет. При включении будет создан размер 50% RAM.',
+      sizeHintCustom: '{mb} МБ. Максимум для этого устройства — {max} МБ (200% RAM).',
+      sizeHintTarget: '≈ {mb} МБ ({pct}% RAM).',
+      noOriginal: 'Нет сохранённого системного состояния. Перезагрузите устройство или включите модуль заново.'
+    },
+    en: {
+      status: 'Status',
+      moduleEnabled: 'Manage zram',
+      moduleEnabledHint: 'Swap in compressed memory. Turning it off fully disables swap.',
+      autoStart: 'Apply on boot',
+      autoStartHint: 'After reboot apply the selected state once the system has configured zram.',
+      device: 'Device',
+      size: 'Size',
+      algorithm: 'Algorithm',
+      compression: 'Compression',
+      used: 'Used',
+      swap: 'Swap',
+      sizeLabel: 'Size',
+      sizeEconomy: 'Economy · 25% RAM',
+      sizeBalanced: 'Balanced · 50% RAM',
+      sizeAggressive: 'Aggressive · 75% RAM',
+      sizeSystem: 'System · keep current',
+      sizeCustom: 'Custom size…',
+      sizeMbLabel: 'Custom size, MB',
+      algoLabel: 'Algorithm',
+      algoAuto: 'Auto (recommended)',
+      priorityLabel: 'Swap priority',
+      memLimitLabel: 'Memory limit, MB',
+      swappinessHint: 'How aggressively the kernel moves anonymous pages to swap. For zram usually 100–150; 0 disables swapping.',
+      pageClusterHint: 'Pages read per swap-in (2^n). For zram 0 is best — one page at a time.',
+      advanced: 'Advanced (vm.*)',
+      vfsHint: 'How aggressively the kernel reclaims dentry/inode cache. 100 is balanced; higher is more aggressive. Empty — do not change.',
+      wmHint: 'watermark_boost_factor — reserve boost under fragmentation (0 disables). watermark_scale_factor — memory reserve size. Empty — do not change.',
+      applyNow: 'Apply now',
+      restoreSystem: 'Restore system',
+      swapOff: 'Turn swap off',
+      refresh: 'Refresh',
+      applyHint: 'Size and algorithm changes take effect after “Apply now”.',
+      logTitle: 'Log',
+      refreshLog: 'Refresh',
+      stateOn: 'Management enabled',
+      stateOff: 'Swap is off',
+      stateNotConfigured: 'Not configured yet',
+      appliedYes: 'Active',
+      appliedNo: 'Not applied',
+      notConfigured: 'Not configured',
+      on: 'On',
+      off: 'Off',
+      unknown: '—',
+      yes: 'Yes',
+      no: 'No',
+      saved: 'Saved',
+      enabledToast: 'Zram enabled',
+      disabledToast: 'Swap disabled',
+      restoredToast: 'System settings restored',
+      appliedToast: 'Settings applied',
+      confirmDisable: 'Turn swap off completely? There will be no swap until you enable it again or reboot; low-RAM devices may hit OOM.',
+      confirmSwapOff: 'Turn swap off completely? There will be no swap until you enable it again or reboot; low-RAM devices may hit OOM.',
+      confirmRestore: 'Restore the system zram settings and stop managing it? The module will no longer apply its values on boot.',
+      confirmResize: 'Change zram size or algorithm? Current swap will be turned off and pages returned to RAM. A short lag is possible.',
+      noBridge: 'No root bridge',
+      error: 'Error: {e}',
+      numberRequired: 'Enter a number',
+      logEmpty: '(log is empty)',
+      hintEnabled: 'Zram is active and matches the settings.',
+      hintDisabled: 'Swap is off. Enable “Manage zram” to create swap in compressed memory.',
+      hintUnsupported: 'The kernel has no zram or /sys/block/zram0. The module changes nothing.',
+      hintNotConfigured: 'The module does not manage zram yet. Enable “Manage zram” to apply the settings.',
+      hintPending: 'Settings are saved but not applied. Current {cur}, target {target}.',
+      hintSystemMode: 'Size is left unchanged: keeping the system value {cur}.',
+      otherSwapHint: 'The system also uses a swap file of {size}. The module manages zram only; disable Memory Extension in settings to keep zram only.',
+      version: 'Version',
+      unavailable: '(unavailable)',
+      sizeHintSystem: 'Keep the current system size: {cur}.',
+      sizeHintSystemEmpty: 'There is no system zram. Enabling will create a 50% RAM device.',
+      sizeHintCustom: '{mb} MB. The maximum for this device is {max} MB (200% RAM).',
+      sizeHintTarget: '≈ {mb} MB ({pct}% RAM).',
+      noOriginal: 'No saved system state. Reboot the device or enable the module again.'
+    }
+  };
+
+  var state = {
+    lang: 'ru',
+    bridge: false,
+    modDir: '/data/adb/modules/modules_magisk',
+    status: null,
+    formLoaded: false,
+    busy: false,
+    inited: false
+  };
+
+  function t(key, params) {
+    var table = I18N[state.lang] || I18N.ru;
+    var value = table[key] != null ? table[key] : (I18N.ru[key] != null ? I18N.ru[key] : key);
+    if (params) {
+      Object.keys(params).forEach(function (name) {
+        value = value.replace(new RegExp('\\{' + name + '\\}', 'g'), params[name]);
+      });
+    }
+    return value;
+  }
+
+  function $(id) { return document.getElementById(id); }
+
+  function applyI18n() {
+    var root = $('panel-zram');
+    if (!root) return;
+    Array.prototype.forEach.call(root.querySelectorAll('[data-i18n-z]'), function (el) {
+      el.textContent = t(el.getAttribute('data-i18n-z'));
+    });
+  }
+
+  function isActive() {
+    var panel = $('panel-zram');
+    return panel && !panel.hidden;
+  }
+
+  function syncSupported() {
+    if (state.busy) return;
+    var ok = state.bridge && state.status && state.status.supported === '1';
+    MM.setDisabled([
+      'z-enabled', 'z-auto-start', 'z-size-preset', 'z-size-mb', 'z-algo',
+      'z-swappiness', 'z-page-cluster', 'z-priority', 'z-mem-limit',
+      'z-vfs', 'z-wm-boost', 'z-wm-scale', 'z-apply', 'z-restore', 'z-swapoff'
+    ], !ok);
+  }
+
+  function setBusy(value) {
+    state.busy = value;
+    MM.setDisabled([
+      'z-enabled', 'z-auto-start', 'z-size-preset', 'z-size-mb', 'z-algo',
+      'z-swappiness', 'z-page-cluster', 'z-priority', 'z-mem-limit',
+      'z-vfs', 'z-wm-boost', 'z-wm-scale', 'z-apply', 'z-restore', 'z-swapoff',
+      'z-refresh', 'z-log-refresh'
+    ], value);
+    if (!value) syncSupported();
+  }
+
+  function rebuildAlgoOptions(desired) {
+    var sel = $('z-algo');
+    if (!sel) return;
+    var current = desired || sel.value || 'auto';
+    var status = state.status || {};
+    var algos = parseAlgos(status.algo_available);
+    sel.innerHTML = '';
+    var auto = document.createElement('option');
+    auto.value = 'auto';
+    auto.textContent = t('algoAuto');
+    sel.appendChild(auto);
+    algos.forEach(function (algo) {
+      var opt = document.createElement('option');
+      opt.value = algo;
+      opt.textContent = algo;
+      sel.appendChild(opt);
+    });
+    if (current !== 'auto' && algos.indexOf(current) === -1) {
+      var extra = document.createElement('option');
+      extra.value = current;
+      extra.textContent = current + ' ' + t('unavailable');
+      sel.appendChild(extra);
+    }
+    sel.value = current;
+  }
+
+  function updateAlgoDesc() {
+    var sel = $('z-algo');
+    var desc = $('z-algo-desc');
+    if (sel && desc) desc.textContent = algoDescription(sel.value, state.lang);
+  }
+
+  function updateSizeHint() {
+    var hint = $('z-size-hint');
+    var preset = $('z-size-preset');
+    if (!hint || !preset) return;
+    var status = state.status || {};
+    var mem = num(status.mem_total_mb, 0);
+    var current = formatSize(status.disksize_mb, state.lang);
+    if (preset.value === 'system') {
+      hint.textContent = num(status.disksize_mb, 0) > 0
+        ? t('sizeHintSystem', { cur: current })
+        : t('sizeHintSystemEmpty');
+    } else if (preset.value === 'custom') {
+      var input = $('z-size-mb');
+      var mb = clampSizeMb(input ? input.value : 0, mem);
+      hint.textContent = t('sizeHintCustom', { mb: mb, max: mem * 2 });
+    } else {
+      var pct = num(preset.value, 50);
+      hint.textContent = t('sizeHintTarget', { mb: Math.floor(mem * pct / 100), pct: pct });
+    }
+  }
+
+  function populateForm(status) {
+    var enabled = $('z-enabled');
+    var autoStart = $('z-auto-start');
+    var preset = $('z-size-preset');
+    var sizeMb = $('z-size-mb');
+    var wrap = $('z-size-mb-wrap');
+    if (!enabled || !autoStart || !preset || !sizeMb || !wrap) return;
+
+    enabled.checked = status.enabled === 'true';
+    autoStart.checked = status.auto_start === 'true';
+
+    var mode = sizePreset(status);
+    preset.value = mode;
+    wrap.hidden = mode !== 'custom';
+    if (mode === 'custom') {
+      sizeMb.value = num(status.size_mb, 0) > 0 ? status.size_mb : targetMb(status);
+    } else {
+      sizeMb.value = '';
+    }
+
+    rebuildAlgoOptions(status.algo || 'auto');
+    $('z-swappiness').value = status.swappiness != null ? status.swappiness : '';
+    $('z-page-cluster').value = status.page_cluster != null ? status.page_cluster : '';
+    $('z-priority').value = status.priority_cfg != null ? status.priority_cfg
+      : (status.priority != null ? status.priority : '');
+    $('z-mem-limit').value = status.mem_limit_cfg_mb != null ? status.mem_limit_cfg_mb
+      : (status.mem_limit_mb != null ? status.mem_limit_mb : '');
+    $('z-vfs').value = status.vfs_cache_pressure || '';
+    $('z-wm-boost').value = status.watermark_boost_factor || '';
+    $('z-wm-scale').value = status.watermark_scale_factor || '';
+
+    state.formLoaded = true;
+    updateSizeHint();
+    updateAlgoDesc();
+  }
+
+  function renderStatus() {
+    var status = state.status;
+    var stateEl = $('z-state');
+    var pill = $('z-pill');
+    var deviceEl = $('z-device');
+    var sizeEl = $('z-disksize');
+    var algoEl = $('z-algo-cur');
+    var ratioEl = $('z-ratio');
+    var usedEl = $('z-used');
+    var swapEl = $('z-swap');
+    var hint = $('z-hint');
+    var otherSwap = $('z-other-swap');
+    var version = $('z-version');
+    var warning = $('z-warning');
+
+    if (!status) {
+      if (stateEl) stateEl.textContent = state.bridge ? t('unknown') : t('noBridge');
+      if (pill) { pill.textContent = '—'; pill.className = 'pill'; }
+      if (deviceEl) deviceEl.textContent = '—';
+      if (sizeEl) sizeEl.textContent = '—';
+      if (algoEl) algoEl.textContent = '—';
+      if (ratioEl) ratioEl.textContent = '—';
+      if (usedEl) usedEl.textContent = '—';
+      if (swapEl) swapEl.textContent = '—';
+      if (hint) hint.textContent = state.bridge ? '' : t('noBridge');
+      if (otherSwap) { otherSwap.hidden = true; otherSwap.textContent = ''; }
+      if (version) version.textContent = '—';
+      if (warning) {
+        warning.hidden = !!state.bridge;
+        warning.textContent = state.bridge ? '' : t('noBridge');
+      }
+      syncSupported();
+      return;
+    }
+
+    var supported = status.supported === '1';
+    var configured = status.configured === 'true';
+    var enabled = status.enabled === 'true';
+    var applied = status.applied === '1';
+
+    if (warning) {
+      if (!state.bridge) {
+        warning.hidden = false;
+        warning.textContent = t('noBridge');
+      } else if (!supported) {
+        warning.hidden = false;
+        warning.textContent = t('hintUnsupported');
+      } else {
+        warning.hidden = true;
+        warning.textContent = '';
+      }
+    }
+
+    if (stateEl) {
+      stateEl.textContent = !configured ? t('stateNotConfigured') : (enabled ? t('stateOn') : t('stateOff'));
+    }
+    if (pill) {
+      pill.textContent = !configured ? t('notConfigured') : (applied ? t('appliedYes') : t('appliedNo'));
+      pill.className = 'pill' + (!configured ? '' : (applied ? ' on' : ' off'));
+    }
+    if (deviceEl) deviceEl.textContent = status.device || '—';
+    if (sizeEl) sizeEl.textContent = formatSize(status.disksize_mb, state.lang);
+    if (algoEl) algoEl.textContent = status.algo_effective || '—';
+    var ratio = num(status.ratio, 0);
+    if (ratioEl) ratioEl.textContent = ratio > 0 ? ratio.toFixed(2) + '×' : '—';
+    if (usedEl) usedEl.textContent = formatSize(status.mem_used_mb, state.lang);
+    var swapTotal = num(status.swap_total_mb, 0);
+    var swapUsed = num(status.swap_used_mb, 0);
+    if (swapEl) {
+      swapEl.textContent = swapTotal > 0
+        ? formatSize(swapUsed, state.lang) + ' / ' + formatSize(swapTotal, state.lang)
+        : '—';
+    }
+
+    if (hint) {
+      if (!supported) {
+        hint.textContent = t('hintUnsupported');
+      } else if (!configured) {
+        hint.textContent = t('hintNotConfigured');
+      } else if (!enabled) {
+        hint.textContent = t('hintDisabled');
+      } else {
+        var target = targetMb(status);
+        var current = num(status.disksize_mb, 0);
+        var algoPending = status.algo_target && status.algo_effective !== status.algo_target;
+        if (target !== current || algoPending) {
+          hint.textContent = t('hintPending', {
+            cur: formatSize(current, state.lang),
+            target: formatSize(target, state.lang)
+          });
+        } else {
+          hint.textContent = t('hintEnabled');
+        }
+      }
+    }
+    if (otherSwap) {
+      if (status.other_swap === '1') {
+        otherSwap.hidden = false;
+        otherSwap.textContent = t('otherSwapHint', { size: formatSize(status.other_swap_mb, state.lang) });
+      } else {
+        otherSwap.hidden = true;
+        otherSwap.textContent = '';
+      }
+    }
+    if (version) version.textContent = t('version') + ' ' + (status.version || '—');
+    syncSupported();
+  }
+
+  function refreshStatus(force) {
+    if (!state.bridge) {
+      renderStatus();
+      return Promise.resolve();
+    }
+    if (!force && (document.hidden || !isActive())) return Promise.resolve();
+    return MM.run("sh '" + state.modDir + "/bin/zramctl' status 2>&1").then(function (out) {
+      state.status = parseStatus(out);
+      renderStatus();
+      if (!state.formLoaded) populateForm(state.status);
+      else if (state.status && state.status.supported === '1') {
+        rebuildAlgoOptions($('z-algo').value || state.status.algo);
+        updateAlgoDesc();
+        updateSizeHint();
+      }
+    }).catch(function () {
+      state.status = null;
+      renderStatus();
+    });
+  }
+
+  function ctl(args) {
+    return MM.run("sh '" + state.modDir + "/bin/zramctl' " + args);
+  }
+
+  function saveKey(key, value) {
+    if (!state.bridge) {
+      MM.toast(t('noBridge'), 'err');
+      return Promise.resolve();
+    }
+    return ctl('set ' + key + ' ' + MM.shQuote(String(value))).then(function () {
+      MM.toast(t('saved'));
+    }).catch(function (err) {
+      MM.toast(err.message || String(err), 'err');
+    });
+  }
+
+  function applyEnabled(enabled) {
+    var el = $('z-enabled');
+    if (!state.bridge) {
+      if (el) el.checked = !enabled;
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    var proceed = enabled ? Promise.resolve(true) : MM.confirm(t('confirmDisable'));
+    proceed.then(function (ok) {
+      if (!ok) {
+        if (el) el.checked = !enabled;
+        return;
+      }
+      setBusy(true);
+      return ctl(enabled ? 'enable' : 'disable').then(function () {
+        MM.toast(enabled ? t('enabledToast') : t('disabledToast'));
+        return refreshStatus(true);
+      }).catch(function (err) {
+        MM.toast(err.message || String(err), 'err');
+        state.formLoaded = false;
+        return refreshStatus(true);
+      }).then(function () {
+        setBusy(false);
+      });
+    });
+  }
+
+  function applyAutoStart(enabled) {
+    var el = $('z-auto-start');
+    if (!state.bridge) {
+      if (el) el.checked = !enabled;
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    ctl('set AUTO_START ' + (enabled ? 'true' : 'false')).then(function () {
+      MM.toast(t('saved'));
+      return refreshStatus(true);
+    }).catch(function (err) {
+      if (el) el.checked = !enabled;
+      MM.toast(err.message || String(err), 'err');
+    });
+  }
+
+  function onSizePresetChange() {
+    var preset = $('z-size-preset');
+    var wrap = $('z-size-mb-wrap');
+    var value = preset ? preset.value : 'system';
+    if (wrap) wrap.hidden = value !== 'custom';
+    if (value === 'custom') {
+      var input = $('z-size-mb');
+      if (input) {
+        var status = state.status || {};
+        if (!input.value) input.value = targetMb(status);
+        input.value = clampSizeMb(input.value, num(status.mem_total_mb, 0));
+        saveKey('SIZE_MB', input.value);
+        input.focus();
+      }
+      updateSizeHint();
+      return;
+    }
+    var args;
+    if (value === 'system') {
+      args = 'preset system';
+    } else if (value === '25') {
+      args = 'preset economy';
+    } else if (value === '75') {
+      args = 'preset aggressive';
+    } else {
+      args = 'preset balanced';
+    }
+    if (!state.bridge) {
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    ctl(args).then(function () {
+      MM.toast(t('saved'));
+      updateSizeHint();
+    }).catch(function (err) {
+      MM.toast(err.message || String(err), 'err');
+      if (state.status) {
+        preset.value = sizePreset(state.status);
+        if (wrap) wrap.hidden = preset.value !== 'custom';
+        updateSizeHint();
+      }
+    });
+  }
+
+  function onCustomSizeChange() {
+    var input = $('z-size-mb');
+    if (!input) return;
+    var status = state.status || {};
+    var mem = num(status.mem_total_mb, 0);
+    var value = clampSizeMb(input.value, mem);
+    input.value = value;
+    saveKey('SIZE_MB', value).then(updateSizeHint);
+  }
+
+  var VM_KEYS = {
+    SWAPPINESS: 'swappiness',
+    PAGE_CLUSTER: 'page_cluster',
+    VFS_CACHE_PRESSURE: 'vfs_cache_pressure',
+    WATERMARK_BOOST_FACTOR: 'watermark_boost_factor',
+    WATERMARK_SCALE_FACTOR: 'watermark_scale_factor'
+  };
+
+  function saveNumeric(id, key, allowEmpty) {
+    var el = $(id);
+    if (!el) return;
+    var value = String(el.value || '').trim();
+    if (value === '' && !allowEmpty) {
+      MM.toast(t('numberRequired'), 'err');
+      return;
+    }
+    if (value !== '' && !/^\d+$/.test(value)) {
+      MM.toast(t('error', { e: value }), 'err');
+      return;
+    }
+    if (value !== '' && VM_KEYS[key] && !validVm(VM_KEYS[key], value)) {
+      MM.toast(t('error', { e: value }), 'err');
+      return;
+    }
+    saveKey(key, value);
+  }
+
+  function applyNow() {
+    if (!state.bridge) {
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    setBusy(true);
+    refreshStatus(true).then(function () {
+      var status = state.status;
+      var needConfirm = null;
+      if (status) {
+        if (status.enabled !== 'true') {
+          needConfirm = t('confirmSwapOff');
+        } else {
+          var target = targetMb(status);
+          var current = num(status.disksize_mb, 0);
+          var algoPending = status.algo_target && status.algo_effective !== status.algo_target;
+          if (status.swap_active === '1' && (target !== current || algoPending)) {
+            needConfirm = t('confirmResize');
+          }
+        }
+      }
+      var proceed = needConfirm ? MM.confirm(needConfirm) : Promise.resolve(true);
+      return proceed.then(function (ok) {
+        if (!ok) return;
+        return ctl('apply').then(function () {
+          MM.toast(t('appliedToast'));
+          return refreshStatus(true);
+        }).catch(function (err) {
+          MM.toast(err.message || String(err), 'err');
+          return refreshStatus(true);
+        });
+      });
+    }).then(function () {
+      setBusy(false);
+    });
+  }
+
+  function restoreSystem() {
+    if (!state.bridge) {
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    MM.confirm(t('confirmRestore')).then(function (ok) {
+      if (!ok) return;
+      setBusy(true);
+      return ctl('restore').then(function () {
+        MM.toast(t('restoredToast'));
+        state.formLoaded = false;
+        return refreshStatus(true);
+      }).catch(function (err) {
+        var message = err.message || String(err);
+        if (message.indexOf('no saved system state') !== -1) message = t('noOriginal');
+        MM.toast(message, 'err');
+        return refreshStatus(true);
+      }).then(function () {
+        setBusy(false);
+      });
+    });
+  }
+
+  function swapOff() {
+    if (!state.bridge) {
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    MM.confirm(t('confirmSwapOff')).then(function (ok) {
+      if (!ok) return;
+      setBusy(true);
+      return ctl('disable').then(function () {
+        MM.toast(t('disabledToast'));
+        state.formLoaded = false;
+        return refreshStatus(true);
+      }).catch(function (err) {
+        MM.toast(err.message || String(err), 'err');
+        return refreshStatus(true);
+      }).then(function () {
+        setBusy(false);
+      });
+    });
+  }
+
+  function loadLog() {
+    if (!state.bridge) {
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    ctl('log 200').then(function (out) {
+      var el = $('z-log');
+      if (el) el.textContent = out && out.trim() ? out : t('logEmpty');
+    }).catch(function (err) {
+      var el = $('z-log');
+      if (el) el.textContent = err.message || String(err);
+    });
+  }
+
+  function bindEvents() {
+    $('z-enabled').addEventListener('change', function (event) {
+      applyEnabled(event.target.checked);
+    });
+    $('z-auto-start').addEventListener('change', function (event) {
+      applyAutoStart(event.target.checked);
+    });
+    $('z-size-preset').addEventListener('change', onSizePresetChange);
+    $('z-size-mb').addEventListener('change', onCustomSizeChange);
+    $('z-algo').addEventListener('change', function () {
+      updateAlgoDesc();
+      saveKey('ALGO', $('z-algo').value);
+    });
+    $('z-swappiness').addEventListener('change', function () {
+      saveNumeric('z-swappiness', 'SWAPPINESS', true);
+    });
+    $('z-page-cluster').addEventListener('change', function () {
+      saveNumeric('z-page-cluster', 'PAGE_CLUSTER', true);
+    });
+    $('z-priority').addEventListener('change', function () {
+      saveNumeric('z-priority', 'PRIORITY', false);
+    });
+    $('z-mem-limit').addEventListener('change', function () {
+      saveNumeric('z-mem-limit', 'MEM_LIMIT_MB', false);
+    });
+    $('z-vfs').addEventListener('change', function () {
+      saveNumeric('z-vfs', 'VFS_CACHE_PRESSURE', true);
+    });
+    $('z-wm-boost').addEventListener('change', function () {
+      saveNumeric('z-wm-boost', 'WATERMARK_BOOST_FACTOR', true);
+    });
+    $('z-wm-scale').addEventListener('change', function () {
+      saveNumeric('z-wm-scale', 'WATERMARK_SCALE_FACTOR', true);
+    });
+    $('z-apply').addEventListener('click', applyNow);
+    $('z-restore').addEventListener('click', restoreSystem);
+    $('z-swapoff').addEventListener('click', swapOff);
+    $('z-refresh').addEventListener('click', function () { refreshStatus(true); });
+    $('z-log-refresh').addEventListener('click', loadLog);
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && state.bridge) refreshStatus(false);
+    });
+  }
+
+  function init() {
+    if (state.inited) return;
+    state.inited = true;
+    state.lang = MM.lang();
+    state.bridge = MM.hasBridge();
+    bindEvents();
+    applyI18n();
+    MM.modDir().then(function (md) {
+      state.modDir = md;
+      if (!state.bridge) renderStatus();
+    });
+  }
+
+  function onShow() {
+    if (state.bridge) refreshStatus(true);
+  }
+
+  function setLang(next) {
+    state.lang = next;
+    applyI18n();
+    renderStatus();
+    rebuildAlgoOptions($('z-algo') ? $('z-algo').value : 'auto');
+    updateAlgoDesc();
+    updateSizeHint();
+  }
+
+  MM.register('zram', { init: init, setLang: setLang, onShow: onShow });
+})();

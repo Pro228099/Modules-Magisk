@@ -4,6 +4,7 @@ const assert = require('assert');
 const { execFileSync } = require('child_process');
 const path = require('path');
 const ui = require(path.join(__dirname, '..', 'module', 'webroot', 'hosts.js'));
+const zram = require(path.join(__dirname, '..', 'module', 'webroot', 'zram.js'));
 
 let passed = 0;
 const failures = [];
@@ -66,6 +67,44 @@ t('shQuote survives shell', () => {
   const out = execFileSync('sh', ['-c', 'printf %s ' + ui.shQuote(value)]).toString();
   assert.strictEqual(out, value);
 });
+
+t('zram parseStatus parses', () => {
+  const s = zram.parseStatus('enabled=true\ndisksize_mb=2048\nversion=v2.2.0\n');
+  assert.strictEqual(s.enabled, 'true');
+  assert.strictEqual(s.disksize_mb, '2048');
+  assert.strictEqual(s.version, 'v2.2.0');
+});
+t('zram parseAlgos', () => assert.deepStrictEqual(zram.parseAlgos('lzo lz4 zstd'), ['lzo', 'lz4', 'zstd']));
+t('zram parseSwaps finds device', () => {
+  const s = zram.parseSwaps('Filename Type Size Used Priority\n/dev/block/zram0 partition 2097152 1048576 100\n', 'zram0');
+  assert.strictEqual(s.active, true);
+  assert.strictEqual(s.node, '/dev/block/zram0');
+  assert.strictEqual(s.sizeMb, 2048);
+  assert.strictEqual(s.usedMb, 1024);
+  assert.strictEqual(s.priority, 100);
+});
+t('zram parseSwaps ignores other devices', () => {
+  const s = zram.parseSwaps('Filename Type Size Used Priority\n/dev/block/zram1 partition 1024 0 100\n', 'zram0');
+  assert.strictEqual(s.active, false);
+});
+t('zram targetMb percent', () => assert.strictEqual(zram.targetMb({ mem_total_mb: '8192', size_percent: '50' }), 4096));
+t('zram targetMb fixed', () => assert.strictEqual(zram.targetMb({ mem_total_mb: '8192', size_percent: '50', size_mb: '2048' }), 2048));
+t('zram targetMb system keeps current', () => assert.strictEqual(zram.targetMb({ mem_total_mb: '8192', size_percent: '0', size_mb: '0', disksize_mb: '12288' }), 12288));
+t('zram targetMb system fallback', () => assert.strictEqual(zram.targetMb({ mem_total_mb: '8192', size_percent: '0', size_mb: '0', disksize_mb: '0' }), 4096));
+t('zram clampSizeMb min', () => assert.strictEqual(zram.clampSizeMb(100, 8192), 256));
+t('zram clampSizeMb max', () => assert.strictEqual(zram.clampSizeMb(999999, 8192), 16384));
+t('zram clampSizeMb keeps', () => assert.strictEqual(zram.clampSizeMb(2048, 8192), 2048));
+t('zram sizePreset preset', () => assert.strictEqual(zram.sizePreset({ size_percent: '50', size_mb: '0' }), '50'));
+t('zram sizePreset custom mb', () => assert.strictEqual(zram.sizePreset({ size_percent: '0', size_mb: '1024' }), 'custom'));
+t('zram sizePreset system', () => assert.strictEqual(zram.sizePreset({ size_percent: '0', size_mb: '0' }), 'system'));
+t('zram sizePreset custom percent', () => assert.strictEqual(zram.sizePreset({ size_percent: '60', size_mb: '0' }), 'custom'));
+t('zram formatSize mb', () => assert.strictEqual(zram.formatSize(512, 'ru'), '512 МБ'));
+t('zram formatSize gb', () => assert.strictEqual(zram.formatSize(12288, 'en'), '12 GB'));
+t('zram algoDescription known', () => assert.ok(zram.algoDescription('zstd', 'ru').indexOf('zstd') !== -1));
+t('zram algoDescription fallback', () => assert.ok(zram.algoDescription('weird', 'en').length > 0));
+t('zram validVm range', () => assert.ok(zram.validVm('swappiness', '200') && !zram.validVm('swappiness', '201')));
+t('zram validVm empty allowed', () => assert.ok(zram.validVm('swappiness', '')));
+t('zram validVm rejects text', () => assert.ok(!zram.validVm('swappiness', 'abc')));
 
 if (failures.length) {
   console.error(failures.map((f) => 'FAIL ' + f).join('\n'));

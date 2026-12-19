@@ -1,9 +1,9 @@
 id=modules_magisk
 name=Modules Magisk
-version=v2.1.16
-versionCode=20116
+version=v2.2.0
+versionCode=20200
 minApi=26
 author=Pro228099
-description=Пять инструментов в одном с WebUI для KsuWebUI: Hosts (блокировка, перенаправление, подписки, пауза), Уведомления (тихий режим и DND по расписанию), Bluetooth (блокировка медиа-сигналов наушников), Задачи (фоновые приложения, память, копирование списка), Деблоат (отключение системных приложений с бэкапом). / Five tools in one: hosts editor with subscriptions and pause, silent-mode scheduler, Bluetooth media-control blocker, task manager and a system-app debloater.
+description=Шесть инструментов в одном с WebUI для KsuWebUI: Hosts (блокировка, перенаправление, подписки, пауза), Уведомления (тихий режим и DND по расписанию), Задачи (фоновые приложения, память, копирование списка), Zram (swap в сжатой памяти, размер, алгоритм, swappiness), Bluetooth (блокировка медиа-сигналов наушников), Деблоат (отключение системных приложений с бэкапом). / Six tools in one: hosts editor, silent-mode scheduler, task manager, zram swap tuner, Bluetooth media-control blocker and system-app debloater.
 updateJson=https://raw.githubusercontent.com/Pro228099/Modules-Magisk/main/update.json
 support=https://github.com/Pro228099/Modules-Magisk/issues

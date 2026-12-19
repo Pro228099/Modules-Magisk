@@ -16,7 +16,7 @@
       <div class="mm-logo" aria-hidden="true">M</div>
       <div class="mm-brand-text">
         <h1>Modules Magisk</h1>
-        <p class="mm-sub" data-i18n="subtitle">Пять инструментов в одном</p>
+        <p class="mm-sub" data-i18n="subtitle">Шесть инструментов в одном</p>
       </div>
     </div>
     <div class="mm-lang" role="group" aria-label="Language">
@@ -45,6 +45,11 @@
           <span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span>
           <strong data-i18n="tabTasks">Задачи</strong>
           <small data-i18n="homeTasks">Фоновые приложения и память</small>
+        </button>
+        <button class="home-card" data-panel="zram" type="button">
+          <span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/></svg></span>
+          <strong data-i18n="tabZram">Zram</strong>
+          <small data-i18n="homeZram">Swap в сжатой памяти</small>
         </button>
         <button class="home-card" data-panel="bluetooth" type="button">
           <span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a8 8 0 0 1 16 0"/><rect x="2" y="14" width="4" height="7" rx="1.5"/><rect x="18" y="14" width="4" height="7" rx="1.5"/></svg></span>
@@ -314,6 +319,136 @@
       </section>
     </section>
 
+    <!-- ===================== ZRAM ===================== -->
+    <section id="panel-zram" class="mm-panel" hidden role="tabpanel">
+      <div id="z-warning" class="mm-warn" hidden></div>
+
+      <section class="card options-card">
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong data-i18n-z="moduleEnabled">Управлять zram</strong>
+            <small data-i18n-z="moduleEnabledHint">Swap в сжатой памяти. Выключение полностью отключает swap.</small>
+          </span>
+          <input type="checkbox" id="z-enabled">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong data-i18n-z="autoStart">Применять при загрузке</strong>
+            <small data-i18n-z="autoStartHint">После перезагрузки применить выбранное состояние, когда система уже настроит zram.</small>
+          </span>
+          <input type="checkbox" id="z-auto-start">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+      </section>
+
+      <section class="card status-card">
+        <div class="status-head">
+          <div>
+            <p class="label" data-i18n-z="status">Статус</p>
+            <p class="status-value" id="z-state">—</p>
+          </div>
+          <span class="pill" id="z-pill">—</span>
+        </div>
+        <div class="status-grid">
+          <div><span data-i18n-z="device">Устройство</span><strong id="z-device">—</strong></div>
+          <div><span data-i18n-z="size">Размер</span><strong id="z-disksize">—</strong></div>
+          <div><span data-i18n-z="algorithm">Алгоритм</span><strong id="z-algo-cur">—</strong></div>
+          <div><span data-i18n-z="compression">Сжатие</span><strong id="z-ratio">—</strong></div>
+          <div><span data-i18n-z="used">Занято</span><strong id="z-used">—</strong></div>
+          <div><span data-i18n-z="swap">Swap</span><strong id="z-swap">—</strong></div>
+        </div>
+        <p class="hint" id="z-hint"></p>
+        <p class="hint" id="z-other-swap" hidden></p>
+        <p class="version" id="z-version">—</p>
+      </section>
+
+      <section class="card options-card">
+        <div class="z-form">
+          <label class="field">
+            <span data-i18n-z="sizeLabel">Размер</span>
+            <select id="z-size-preset" class="t-sort">
+              <option value="25" data-i18n-z="sizeEconomy">Экономный · 25% RAM</option>
+              <option value="50" data-i18n-z="sizeBalanced">Сбалансированный · 50% RAM</option>
+              <option value="75" data-i18n-z="sizeAggressive">Агрессивный · 75% RAM</option>
+              <option value="system" data-i18n-z="sizeSystem">Системный · не менять</option>
+              <option value="custom" data-i18n-z="sizeCustom">Свой размер…</option>
+            </select>
+          </label>
+          <label class="field" id="z-size-mb-wrap" hidden>
+            <span data-i18n-z="sizeMbLabel">Свой размер, МБ</span>
+            <input id="z-size-mb" type="number" min="256" step="256" inputmode="numeric" class="t-search">
+          </label>
+          <p class="hint" id="z-size-hint"></p>
+
+          <label class="field">
+            <span data-i18n-z="algoLabel">Алгоритм</span>
+            <select id="z-algo" class="t-sort">
+              <option value="auto" data-i18n-z="algoAuto">Авто (рекомендуется)</option>
+            </select>
+          </label>
+          <p class="hint" id="z-algo-desc"></p>
+
+          <div class="z-grid">
+            <label class="field">
+              <span>Swappiness</span>
+              <input id="z-swappiness" type="number" min="0" max="200" step="1" inputmode="numeric" class="t-search">
+            </label>
+            <label class="field">
+              <span>Page cluster</span>
+              <input id="z-page-cluster" type="number" min="0" max="6" step="1" inputmode="numeric" class="t-search">
+            </label>
+            <label class="field">
+              <span data-i18n-z="priorityLabel">Приоритет swap</span>
+              <input id="z-priority" type="number" min="0" max="32767" step="1" inputmode="numeric" class="t-search">
+            </label>
+            <label class="field">
+              <span data-i18n-z="memLimitLabel">Лимит памяти, МБ</span>
+              <input id="z-mem-limit" type="number" min="0" step="256" inputmode="numeric" class="t-search">
+            </label>
+          </div>
+          <p class="hint" data-i18n-z="swappinessHint">Насколько агрессивно ядро выгружает анонимные страницы в swap. Для zram обычно 100–150; 0 — не выгружать.</p>
+          <p class="hint" data-i18n-z="pageClusterHint">Сколько страниц читать за один swap-in (2^n). Для zram лучше 0 — по одной странице.</p>
+        </div>
+      </section>
+
+      <details class="bulk">
+        <summary data-i18n-z="advanced">Дополнительно (vm.*)</summary>
+        <div class="z-grid">
+          <label class="field">
+            <span>vfs_cache_pressure</span>
+            <input id="z-vfs" type="number" min="0" max="1000" step="1" inputmode="numeric" class="t-search" placeholder="—">
+          </label>
+          <label class="field">
+            <span>watermark_boost_factor</span>
+            <input id="z-wm-boost" type="number" min="0" step="1" inputmode="numeric" class="t-search" placeholder="—">
+          </label>
+          <label class="field">
+            <span>watermark_scale_factor</span>
+            <input id="z-wm-scale" type="number" min="0" step="1" inputmode="numeric" class="t-search" placeholder="—">
+          </label>
+        </div>
+        <p class="hint" data-i18n-z="vfsHint">Насколько агрессивно ядро освобождает кэш dentry/inode. 100 — баланс; выше — агрессивнее. Пусто — не менять.</p>
+        <p class="hint" data-i18n-z="wmHint">watermark_boost_factor — boost резерва при фрагментации (0 отключает). watermark_scale_factor — размер резерва памяти. Пусто — не менять.</p>
+      </details>
+
+      <div class="actions-row">
+        <button class="btn primary" id="z-apply" type="button" data-i18n-z="applyNow">Применить сейчас</button>
+        <button class="btn" id="z-restore" type="button" data-i18n-z="restoreSystem">Сбросить к системному</button>
+        <button class="btn danger" id="z-swapoff" type="button" data-i18n-z="swapOff">Выключить swap</button>
+        <button class="btn" id="z-refresh" type="button" data-i18n-z="refresh">Обновить</button>
+      </div>
+      <p class="hint" data-i18n-z="applyHint">Изменения размера и алгоритма вступают в силу после «Применить сейчас».</p>
+
+      <details class="bulk">
+        <summary data-i18n-z="logTitle">Лог</summary>
+        <div class="bulk-actions">
+          <button class="btn small" id="z-log-refresh" type="button" data-i18n-z="refreshLog">Обновить</button>
+        </div>
+        <pre class="raw" id="z-log">—</pre>
+      </details>
+    </section>
+
     <!-- ===================== DEBLOAT ===================== -->
     <section id="panel-debloat" class="mm-panel" hidden role="tabpanel">
       <section class="card status-card">
@@ -413,6 +548,10 @@
         <h3 data-i18n-l="btLog">Bluetooth</h3>
         <pre class="raw" id="l-bt">—</pre>
       </section>
+      <section class="card">
+        <h3 data-i18n-l="zramLog">Zram</h3>
+        <pre class="raw" id="l-zram">—</pre>
+      </section>
     </section>
 
   </main>
@@ -441,6 +580,7 @@
 <script src="hosts.js" defer></script>
 <script src="notifications.js" defer></script>
 <script src="tasks.js" defer></script>
+<script src="zram.js" defer></script>
 <script src="debloat.js" defer></script>
 <script src="logs.js" defer></script>
 <script src="bt.js" defer></script>
