@@ -442,7 +442,7 @@ cmd_autostart() {
     /^  Package \[/ { pkg=$2; gsub(/\[|\]/, "", pkg); next }
     /flags=\[/ && /PERSISTENT/ { print pkg }
   ' | sort -u >"$_persist"
-  "$CMD_BIN" deviceidle whitelist 2>/dev/null | sed -n 's/^[^,]*,//p' | sort -u >"$_allow"
+  "$CMD_BIN" deviceidle whitelist 2>/dev/null | cut -d, -f2 | grep -E '^[A-Za-z0-9._]+$' | sort -u >"$_allow"
   awk 'FILENAME == ARGV[1] { b[$0]=1; all[$0]=1; next }
        FILENAME == ARGV[2] { j[$0]=1; all[$0]=1; next }
        FILENAME == ARGV[3] { a[$0]=1; all[$0]=1; next }
@@ -493,10 +493,10 @@ cmd_autostart_disable() {
     *) _bucket=active ;;
   esac
   _wl=0
-  _wl_line=$("$CMD_BIN" deviceidle whitelist 2>/dev/null | grep ",$pkg$" | head -n 1)
-  case "$_wl_line" in
-    system,*) _wl=system ;;
-    user,*) _wl=user ;;
+  _wl_type=$("$CMD_BIN" deviceidle whitelist 2>/dev/null | awk -F, -v p="$pkg" '$2 == p { print $1; exit }')
+  case "$_wl_type" in
+    system) _wl=system ;;
+    user) _wl=user ;;
     *) _wl=0 ;;
   esac
   if ! "$CMD_BIN" appops set "$pkg" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1; then

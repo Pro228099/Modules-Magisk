@@ -167,7 +167,7 @@ export TASK_PM_BIN="$BIN/pm"
 export TASK_DATA_DIR="$TMP/tasks"
 export TASK_CMD_BIN="$BIN/cmd"
 printf 'allow\n' >"$FIX/appop.mode"
-printf 'system,com.other\n' >"$FIX/allowlist.txt"
+printf 'system,com.other,10304\n' >"$FIX/allowlist.txt"
 export TASK_DUMPSYS_BIN="$BIN/dumpsys"
 
 pass=0
@@ -263,6 +263,7 @@ has 'autostart boot app' 'P|com.app|1|0|0|0|0|0' "$out"
 has 'autostart job' 'P|com.other|1|1|0|0|0|1' "$out"
 has 'autostart alarm' 'P|com.cached|0|0|1|0|0|0' "$out"
 check 'autostart dedupe' '1' "$(printf '%s\n' "$out" | grep -c 'P|com.app')"
+check 'allowlist uid stripped' '' "$(printf '%s\n' "$out" | grep '10304')"
 has 'icons status' 'count=0' "$(sh "$CTL" icons 2>&1)"
 
 check 'autostart disable' 'ok' "$(sh "$CTL" autostart-disable com.other 2>&1)"
