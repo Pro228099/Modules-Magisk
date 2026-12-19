@@ -227,6 +227,19 @@
       hintSystemMode: 'Размер не меняется: остаётся системный {cur}.',
       otherSwapHint: 'Система также использует swap-файл на {size}. Модуль управляет только zram; чтобы оставить только zram, отключите «Расширение памяти» в настройках.',
       vendorSwapHint: 'Обнаружен вендорский swap-service (Xiaomi Integrated Memory Swap). Он может перезаписывать размер zram0; отключите «Расширение памяти» в настройках.',
+      vendorTitle: 'Вендорский swap (Xiaomi)',
+      vendorStopBoot: 'Останавливать при загрузке',
+      vendorStopBootHint: 'Останавливать vendor.swap-hal в service.sh, чтобы он не перезаписывал zram0.',
+      vendorStopNow: 'Остановить сейчас',
+      vendorStartNow: 'Запустить обратно',
+      vendorHint: 'Xiaomi Integrated Memory Swap (vendor.swap-hal) может перезаписывать размер zram0. Остановка отключит его; вернуть — кнопкой или перезагрузкой.',
+      vendorState: 'Сервис {service}: {state}',
+      vendorRunning: 'работает',
+      vendorStopped: 'остановлен',
+      vendorStopConfirm: 'Остановить vendor.swap-hal? Xiaomi Integrated Memory Swap перестанет управлять swap, пока вы не запустите его обратно или не перезагрузитесь.',
+      vendorStartConfirm: 'Запустить vendor.swap-hal обратно? Он может снова перезаписать размер zram0.',
+      vendorStoppedToast: 'Вендорский swap остановлен, zram применён',
+      vendorStartedToast: 'Вендорский swap запущен обратно',
       version: 'Версия',
       unavailable: '(недоступен)',
       sizeHintSystem: 'Оставить текущий системный размер: {cur}.',
@@ -337,6 +350,19 @@
       hintSystemMode: 'Size is left unchanged: keeping the system value {cur}.',
       otherSwapHint: 'The system also uses a swap file of {size}. The module manages zram only; disable Memory Extension in settings to keep zram only.',
       vendorSwapHint: 'Vendor swap-service detected (Xiaomi Integrated Memory Swap). It may overwrite zram0 size; disable Memory Extension in settings.',
+      vendorTitle: 'Vendor swap (Xiaomi)',
+      vendorStopBoot: 'Stop on boot',
+      vendorStopBootHint: 'Stop vendor.swap-hal in service.sh so it cannot overwrite zram0.',
+      vendorStopNow: 'Stop now',
+      vendorStartNow: 'Start back',
+      vendorHint: 'Xiaomi Integrated Memory Swap (vendor.swap-hal) may overwrite zram0 size. Stopping it disables the feature; use the button or reboot to restore it.',
+      vendorState: 'Service {service}: {state}',
+      vendorRunning: 'running',
+      vendorStopped: 'stopped',
+      vendorStopConfirm: 'Stop vendor.swap-hal? Xiaomi Integrated Memory Swap will stop managing swap until you start it back or reboot.',
+      vendorStartConfirm: 'Start vendor.swap-hal back? It may overwrite zram0 size again.',
+      vendorStoppedToast: 'Vendor swap stopped, zram applied',
+      vendorStartedToast: 'Vendor swap started back',
       version: 'Version',
       unavailable: '(unavailable)',
       sizeHintSystem: 'Keep the current system size: {cur}.',
@@ -399,6 +425,7 @@
     'z-lmkd-kill-timeout', 'z-lmkd-thr-min', 'z-lmkd-thr-max',
     'z-lmkd-upgrade', 'z-lmkd-downgrade', 'z-lmkd-apply', 'z-lmkd-restore'
   ];
+  var VENDOR_CONTROLS = ['z-vendor-stop-boot', 'z-vendor-stop-now', 'z-vendor-start-now'];
 
   function t(key, params) {
     var table = I18N[state.lang] || I18N.ru;
@@ -431,11 +458,12 @@
     var zramOk = state.bridge && state.status && state.status.supported === '1';
     MM.setDisabled(ZRAM_CONTROLS, !zramOk);
     MM.setDisabled(LMKD_CONTROLS, !state.bridge);
+    MM.setDisabled(VENDOR_CONTROLS, !state.bridge);
   }
 
   function setBusy(value) {
     state.busy = value;
-    MM.setDisabled(ZRAM_CONTROLS.concat(LMKD_CONTROLS).concat(['z-refresh', 'z-log-refresh']), value);
+    MM.setDisabled(ZRAM_CONTROLS.concat(LMKD_CONTROLS).concat(VENDOR_CONTROLS).concat(['z-refresh', 'z-log-refresh']), value);
     if (!value) syncSupported();
   }
 
@@ -527,6 +555,7 @@
     updateSizeHint();
     updateAlgoDesc();
     populateLmkd(status);
+    populateVendor(status);
   }
 
   var LMKD_PRESET_LABELS = {
@@ -766,6 +795,91 @@
     });
   }
 
+  function renderVendor(status) {
+    var el = $('z-vendor-status');
+    if (!el) return;
+    if (!state.bridge) {
+      el.textContent = t('noBridge');
+      return;
+    }
+    if (!status) {
+      el.textContent = t('unknown');
+      return;
+    }
+    var st = status.vendor_swap_state;
+    var stateLabel = st === 'running' ? t('vendorRunning')
+      : (st === 'stopped' ? t('vendorStopped') : (st || '—'));
+    el.textContent = t('vendorState', {
+      service: status.vendor_swap_service || 'vendor.swap-hal',
+      state: stateLabel
+    });
+  }
+
+  function populateVendor(status) {
+    if (!status) return;
+    var boot = $('z-vendor-stop-boot');
+    if (boot) boot.checked = status.vendor_swap_stop === 'true';
+    renderVendor(status);
+  }
+
+  function applyVendorStopBoot(enabled) {
+    var el = $('z-vendor-stop-boot');
+    if (!state.bridge) {
+      if (el) el.checked = !enabled;
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    ctl('set STOP_VENDOR_SWAP ' + (enabled ? 'true' : 'false')).then(function () {
+      MM.toast(t('saved'));
+      return refreshStatus(true);
+    }).catch(function (err) {
+      if (el) el.checked = !enabled;
+      MM.toast(err.message || String(err), 'err');
+    });
+  }
+
+  function stopVendorNow() {
+    if (!state.bridge) {
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    MM.confirm(t('vendorStopConfirm')).then(function (ok) {
+      if (!ok) return;
+      setBusy(true);
+      return ctl('vendor-stop').then(function () {
+        return ctl('apply');
+      }).then(function () {
+        MM.toast(t('vendorStoppedToast'));
+        return refreshStatus(true);
+      }).catch(function (err) {
+        MM.toast(err.message || String(err), 'err');
+        return refreshStatus(true);
+      }).then(function () {
+        setBusy(false);
+      });
+    });
+  }
+
+  function startVendorNow() {
+    if (!state.bridge) {
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    MM.confirm(t('vendorStartConfirm')).then(function (ok) {
+      if (!ok) return;
+      setBusy(true);
+      return ctl('vendor-start').then(function () {
+        MM.toast(t('vendorStartedToast'));
+        return refreshStatus(true);
+      }).catch(function (err) {
+        MM.toast(err.message || String(err), 'err');
+        return refreshStatus(true);
+      }).then(function () {
+        setBusy(false);
+      });
+    });
+  }
+
   function renderStatus() {
     var status = state.status;
     var stateEl = $('z-state');
@@ -800,6 +914,7 @@
         warning.textContent = state.bridge ? '' : t('noBridge');
       }
       renderLmkd(null);
+      renderVendor(null);
       syncSupported();
       return;
     }
@@ -900,6 +1015,7 @@
     }
     if (version) version.textContent = t('version') + ' ' + (status.version || '—');
     renderLmkd(status);
+    renderVendor(status);
     syncSupported();
   }
 
@@ -919,6 +1035,7 @@
         updateSizeHint();
       }
       if (!state.lmkdLoaded) populateLmkd(state.status);
+      populateVendor(state.status);
     }).catch(function () {
       state.status = null;
       renderStatus();
@@ -1244,6 +1361,11 @@
     });
     $('z-lmkd-apply').addEventListener('click', applyLmkdNow);
     $('z-lmkd-restore').addEventListener('click', restoreLmkd);
+    $('z-vendor-stop-boot').addEventListener('change', function (event) {
+      applyVendorStopBoot(event.target.checked);
+    });
+    $('z-vendor-stop-now').addEventListener('click', stopVendorNow);
+    $('z-vendor-start-now').addEventListener('click', startVendorNow);
     document.addEventListener('visibilitychange', function () {
       if (!document.hidden && state.bridge) refreshStatus(false);
     });
@@ -1274,6 +1396,7 @@
     updateAlgoDesc();
     updateSizeHint();
     updateLmkdPresetHint();
+    renderVendor(state.status);
   }
 
   MM.register('zram', { init: init, setLang: setLang, onShow: onShow });

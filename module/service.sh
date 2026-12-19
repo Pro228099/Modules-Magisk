@@ -16,8 +16,9 @@ if [ -f "$MODDIR/bin/btctl" ]; then
   sh "$MODDIR/bin/btctl" apply --no-restart >/dev/null 2>&1
 fi
 
-# --- Zram: применить после вендорской настройки swap (late_start) ---
+# --- Zram: остановить вендорский swap (если включено) и применить конфиг ---
 if [ -f "$MODDIR/bin/zramctl" ]; then
+  sh "$MODDIR/bin/zramctl" vendor-apply >/dev/null 2>&1
   sh "$MODDIR/bin/zramctl" apply --boot >/dev/null 2>&1
   sh "$MODDIR/bin/zramctl" lmkd-apply --late >/dev/null 2>&1
 fi

@@ -19,6 +19,7 @@ mkdir -p "$BIN" "$SYS" "$DEV" "$VM" "$PROPS"
 : >"$CALLS"
 : >"$DEV/zram0"
 printf 'running\n' >"$PROPS/init.svc.lmkd"
+printf 'running\n' >"$PROPS/init.svc.vendor.swap-hal"
 
 printf '0\n' >"$SYS/disksize"
 printf 'lzo lz4 [zstd]\n' >"$SYS/comp_algorithm"
@@ -81,6 +82,10 @@ printf 'resetprop %s\n' "$*" >>"$ZRAM_TEST_CALLS"
 EOF
 cat >"$BIN/setprop" <<'EOF'
 #!/bin/sh
+case "$1" in
+  ctl.stop) printf 'stopped\n' >"$ZRAM_TEST_PROPS/init.svc.$2" ;;
+  ctl.start) printf 'running\n' >"$ZRAM_TEST_PROPS/init.svc.$2" ;;
+esac
 printf 'setprop %s %s\n' "$1" "$2" >>"$ZRAM_TEST_CALLS"
 EOF
 chmod +x "$BIN"/*
@@ -398,6 +403,28 @@ sh "$CTL" set LMKD_AUTO_START true >/dev/null
 clear_calls
 sh "$CTL" lmkd-apply --boot >/dev/null 2>&1
 check 'lmkd boot disabled skip' '' "$(calls)"
+
+# --- Vendor swap service ---
+check 'vendor service' vendor.swap-hal "$(get vendor_swap_service)"
+check 'vendor state running' running "$(get vendor_swap_state)"
+check 'vendor stop cfg default' false "$(get vendor_swap_stop)"
+clear_calls
+check 'vendor stop ok' ok "$(sh "$CTL" vendor-stop 2>&1)"
+check 'vendor stop call' 1 "$(calls | grep -c 'setprop ctl.stop vendor.swap-hal')"
+check 'vendor state stopped' stopped "$(get vendor_swap_state)"
+clear_calls
+check 'vendor start ok' ok "$(sh "$CTL" vendor-start 2>&1)"
+check 'vendor start call' 1 "$(calls | grep -c 'setprop ctl.start vendor.swap-hal')"
+check 'vendor state running' running "$(get vendor_swap_state)"
+sh "$CTL" set STOP_VENDOR_SWAP true >/dev/null
+clear_calls
+sh "$CTL" vendor-apply >/dev/null 2>&1
+check 'vendor apply stop' 1 "$(calls | grep -c 'setprop ctl.stop vendor.swap-hal')"
+sh "$CTL" vendor-start >/dev/null
+sh "$CTL" set STOP_VENDOR_SWAP false >/dev/null
+clear_calls
+sh "$CTL" vendor-apply >/dev/null 2>&1
+check 'vendor apply disabled noop' '' "$(calls)"
 
 # --- LMKD old config: preset name set but all keys empty ---
 for k in LMKD_USE_PSI LMKD_SWAP_FREE_LOW LMKD_PSI_PARTIAL_MS LMKD_PSI_COMPLETE_MS LMKD_THR_MIN LMKD_THR_MAX LMKD_CRITICAL_UPGRADE LMKD_UPGRADE_PRESSURE LMKD_DOWNGRADE_PRESSURE LMKD_KILL_HEAVIEST LMKD_KILL_TIMEOUT_MS LMKD_USE_MINFREE; do

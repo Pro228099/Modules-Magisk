@@ -536,6 +536,24 @@
         </div>
       </details>
 
+      <details class="bulk" id="z-vendor">
+        <summary data-i18n-z="vendorTitle">Вендорский swap (Xiaomi)</summary>
+        <p class="hint" id="z-vendor-status"></p>
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong data-i18n-z="vendorStopBoot">Останавливать при загрузке</strong>
+            <small data-i18n-z="vendorStopBootHint">Останавливать vendor.swap-hal в service.sh, чтобы он не перезаписывал zram0.</small>
+          </span>
+          <input type="checkbox" id="z-vendor-stop-boot">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+        <div class="actions-row">
+          <button class="btn danger" id="z-vendor-stop-now" type="button" data-i18n-z="vendorStopNow">Остановить сейчас</button>
+          <button class="btn" id="z-vendor-start-now" type="button" data-i18n-z="vendorStartNow">Запустить обратно</button>
+        </div>
+        <p class="hint" data-i18n-z="vendorHint">Xiaomi Integrated Memory Swap (vendor.swap-hal) может перезаписывать размер zram0. Остановка отключит его; вернуть — кнопкой или перезагрузкой.</p>
+      </details>
+
       <div class="actions-row">
         <button class="btn primary" id="z-apply" type="button" data-i18n-z="applyNow">Применить сейчас</button>
         <button class="btn" id="z-restore" type="button" data-i18n-z="restoreSystem">Сбросить к системному</button>

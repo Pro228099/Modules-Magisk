@@ -30,6 +30,8 @@ RESET_BIN=${ZRAM_RESET_BIN:-}
 GETPROP_BIN=${ZRAM_GETPROP_BIN:-getprop}
 SETPROP_BIN=${ZRAM_SETPROP_BIN:-setprop}
 RESETPROP_BIN=${ZRAM_RESETPROP_BIN:-}
+STOP_BIN=${ZRAM_STOP_BIN:-stop}
+START_BIN=${ZRAM_START_BIN:-start}
 
 MB_BYTES=1048576
 
@@ -83,6 +85,8 @@ zram_write_defaults() {
     printf 'LMKD_KILL_HEAVIEST=\n'
     printf 'LMKD_KILL_TIMEOUT_MS=\n'
     printf 'LMKD_USE_MINFREE=\n'
+    printf 'STOP_VENDOR_SWAP=false\n'
+    printf 'VENDOR_SWAP_SERVICE=vendor.swap-hal\n'
   } >"$CONF"
   chmod 600 "$CONF" 2>/dev/null
 }
@@ -117,6 +121,8 @@ zram_load() {
   LMKD_KILL_HEAVIEST=
   LMKD_KILL_TIMEOUT_MS=
   LMKD_USE_MINFREE=
+  STOP_VENDOR_SWAP=false
+  VENDOR_SWAP_SERVICE=vendor.swap-hal
 
   [ -f "$CONF" ] || return 0
   while IFS='=' read -r _k _v || [ -n "$_k" ]; do
@@ -189,6 +195,10 @@ zram_load() {
         ;;
       LMKD_KILL_TIMEOUT_MS)
         case "$_v" in '') LMKD_KILL_TIMEOUT_MS= ;; *[!0-9]*) ;; *) [ "$_v" -le 10000 ] && LMKD_KILL_TIMEOUT_MS=$_v ;; esac
+        ;;
+      STOP_VENDOR_SWAP) case "$_v" in true|false) STOP_VENDOR_SWAP=$_v ;; esac ;;
+      VENDOR_SWAP_SERVICE)
+        if printf '%s' "$_v" | grep -Eq '^[A-Za-z0-9._-]+$'; then VENDOR_SWAP_SERVICE=$_v; fi
         ;;
     esac
   done <"$CONF"
@@ -969,6 +979,56 @@ zram_vendor_swap() {
   printf '0\n'
 }
 
+zram_vendor_service() {
+  printf '%s\n' "${VENDOR_SWAP_SERVICE:-vendor.swap-hal}"
+}
+
+zram_vendor_state() {
+  _svc=$(zram_vendor_service)
+  zram_getprop "init.svc.$_svc"
+}
+
+zram_vendor_stop() {
+  _svc=$(zram_vendor_service)
+  if "$SETPROP_BIN" ctl.stop "$_svc" >/dev/null 2>&1; then
+    zram_log "stopped vendor swap service $_svc"
+    printf 'ok\n'
+    return 0
+  fi
+  if "$STOP_BIN" "$_svc" >/dev/null 2>&1; then
+    zram_log "stopped vendor swap service $_svc (stop)"
+    printf 'ok\n'
+    return 0
+  fi
+  zram_log "failed to stop vendor swap service $_svc"
+  printf 'failed to stop %s\n' "$_svc" >&2
+  return 1
+}
+
+zram_vendor_start() {
+  _svc=$(zram_vendor_service)
+  if "$SETPROP_BIN" ctl.start "$_svc" >/dev/null 2>&1; then
+    zram_log "started vendor swap service $_svc"
+    printf 'ok\n'
+    return 0
+  fi
+  if "$START_BIN" "$_svc" >/dev/null 2>&1; then
+    zram_log "started vendor swap service $_svc (start)"
+    printf 'ok\n'
+    return 0
+  fi
+  zram_log "failed to start vendor swap service $_svc"
+  printf 'failed to start %s\n' "$_svc" >&2
+  return 1
+}
+
+zram_vendor_apply() {
+  zram_load
+  [ "$STOP_VENDOR_SWAP" = true ] || return 0
+  zram_vendor_stop >/dev/null 2>&1 || zram_log "vendor swap stop failed"
+  return 0
+}
+
 zram_applied() {
   APPLIED=0
   APPLIED_REASON=not_configured
@@ -1093,6 +1153,9 @@ cmd_status() {
   printf 'applied_reason=%s\n' "$APPLIED_REASON"
   printf 'vm_fail_key=%s\n' "$VM_FAIL_KEY"
   printf 'vendor_swap=%s\n' "$(zram_vendor_swap)"
+  printf 'vendor_swap_service=%s\n' "$(zram_vendor_service)"
+  printf 'vendor_swap_state=%s\n' "$(zram_vendor_state)"
+  printf 'vendor_swap_stop=%s\n' "$STOP_VENDOR_SWAP"
   printf 'original_saved=%s\n' "$_orig_saved"
   zram_lmkd_status
   printf 'version=%s\n' "$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1)"
@@ -1192,6 +1255,9 @@ cmd_uninstall() {
       zram_log "swapoff failed during uninstall"
     fi
   fi
+  if [ "$STOP_VENDOR_SWAP" = true ]; then
+    zram_vendor_start >/dev/null 2>&1 || true
+  fi
   zram_lmkd_restore_impl
   zram_restore_vm
   zram_log "module removed: swap disabled"
@@ -1232,6 +1298,15 @@ cmd_set() {
       ;;
     LMKD_PRESET)
       case "$_val" in light|balanced|aggressive|custom) ;; *) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;; esac
+      ;;
+    STOP_VENDOR_SWAP)
+      case "$_val" in true|false) ;; *) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;; esac
+      ;;
+    VENDOR_SWAP_SERVICE)
+      if ! printf '%s' "$_val" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+        printf 'bad value for %s\n' "$_key" >&2
+        exit 2
+      fi
       ;;
     LMKD_USE_PSI|LMKD_CRITICAL_UPGRADE|LMKD_KILL_HEAVIEST|LMKD_USE_MINFREE)
       case "$_val" in true|false|'') ;; *) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;; esac
@@ -1364,6 +1439,9 @@ zramctl — swap в сжатой памяти (zram)
   lmkd-preset NAME    light|balanced|aggressive|custom
   lmkd-apply [--boot] применить LMKD (--boot для post-fs-data)
   lmkd-restore        вернуть системные LMKD
+  vendor-stop         остановить vendor swap-service
+  vendor-start        запустить vendor swap-service обратно
+  vendor-apply        остановить vendor service при загрузке (если включено)
   log [N]             последние N строк лога
   version             версия модуля
 
@@ -1390,6 +1468,9 @@ case "${1:-status}" in
   lmkd-preset) cmd_lmkd_preset "${2:-}" ;;
   lmkd-apply) zram_lmkd_apply "${2:-}" ;;
   lmkd-restore) cmd_lmkd_restore ;;
+  vendor-stop) zram_load; zram_init_dirs; zram_vendor_stop ;;
+  vendor-start) zram_load; zram_init_dirs; zram_vendor_start ;;
+  vendor-apply) zram_vendor_apply ;;
   log) cmd_log "${2:-200}" ;;
   version) sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1 ;;
   -h|--help|help) usage ;;
