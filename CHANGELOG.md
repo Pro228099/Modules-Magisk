@@ -1,3 +1,7 @@
+## v2.3.0 (2026-12-19)
+
+- feat(lmkd): add gentle LMKD relaxation presets to Zram
+
 ## v2.2.1 (2026-12-19)
 
 - fix(zram): restore negative system swap priority
