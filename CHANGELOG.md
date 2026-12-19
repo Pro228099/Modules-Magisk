@@ -1,3 +1,7 @@
+## v2.3.5 (2026-12-19)
+
+- fix(zram): autofill empty LMKD presets and detect vendor swap service
+
 ## v2.3.4 (2026-12-19)
 
 - fix(zram): tolerate small size rounding when checking applied
