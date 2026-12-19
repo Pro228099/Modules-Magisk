@@ -455,9 +455,9 @@
           <label class="field">
             <span data-i18n-z="lmkdPreset">Пресет</span>
             <select id="z-lmkd-preset" class="t-sort">
-              <option value="light" data-i18n-z="lmkdPresetLight">Мягкое</option>
-              <option value="balanced" data-i18n-z="lmkdPresetBalanced">Среднее</option>
-              <option value="aggressive" data-i18n-z="lmkdPresetAggressive">Сильное</option>
+              <option value="light" data-i18n-z="lmkdPresetLight">Мягкое · swap 5% · PSI 100/1000 мс</option>
+              <option value="balanced" data-i18n-z="lmkdPresetBalanced">Среднее · swap 3% · PSI 150/1200 мс</option>
+              <option value="aggressive" data-i18n-z="lmkdPresetAggressive">Сильное · swap 2% · PSI 200/1500 мс</option>
               <option value="custom" data-i18n-z="lmkdPresetCustom">Свои значения</option>
             </select>
           </label>
@@ -526,6 +526,7 @@
             <input id="z-lmkd-downgrade" type="number" min="0" max="100" step="1" inputmode="numeric" class="t-search" placeholder="—">
           </label>
         </div>
+        <p class="hint" id="z-lmkd-preset-hint"></p>
         <p class="hint" id="z-lmkd-status"></p>
         <p class="hint" data-i18n-z="lmkdHint">Пресеты задают swap_free_low_percentage, psi_partial_stall_ms, psi_complete_stall_ms, use_psi, critical_upgrade и use_minfree_levels. Остальные поля — для тонкой настройки. «Применить LMKD» перезапускает lmkd, чтобы он перечитал свойства; это может кратко повлиять на управление памятью.</p>
         <div class="actions-row">

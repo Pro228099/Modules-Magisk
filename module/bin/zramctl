@@ -732,6 +732,26 @@ zram_set_mem_limit() {
   printf '%s\n' "$1" >"$SYS/mem_limit" 2>/dev/null
 }
 
+zram_apply_mem_limit() {
+  [ "$MEM_LIMIT_MB" -gt 0 ] || return 0
+  zram_set_mem_limit $((MEM_LIMIT_MB * MB_BYTES))
+}
+
+zram_apply_algo() {
+  _aa=$1
+  _fallback=$2
+  [ -n "$_aa" ] || return 0
+  if zram_set_algo "$_aa"; then
+    return 0
+  fi
+  zram_log "algo $_aa not applied"
+  if [ "$ALGO" = auto ] && [ -n "$_fallback" ]; then
+    zram_save_key ALGO "$_fallback"
+    zram_log "auto fallback to $_fallback"
+  fi
+  return 1
+}
+
 zram_reset() {
   if [ -n "$RESET_BIN" ]; then
     "$RESET_BIN" "$SYS" "$NODE" >/dev/null 2>&1 || return 1
@@ -810,14 +830,14 @@ zram_apply_zram() {
   _algo_diff=0
   [ "$_cur_algo" != "$_target_algo" ] && _algo_diff=1
   _ml_diff=0
-  if [ -f "$SYS/mem_limit" ]; then
+  if [ "$MEM_LIMIT_MB" -gt 0 ] && [ -f "$SYS/mem_limit" ]; then
     [ "$MEM_LIMIT_MB" -ne "$_cur_ml" ] && _ml_diff=1
   fi
 
   if zram_swap_active; then
     if [ "$_size_diff" -eq 0 ] && [ "$_algo_diff" -eq 0 ]; then
       if [ "$_ml_diff" -ne 0 ]; then
-        zram_set_mem_limit $((MEM_LIMIT_MB * MB_BYTES))
+        zram_apply_mem_limit
         zram_log "mem_limit updated to ${MEM_LIMIT_MB}MB"
       else
         zram_log "already applied: ${_target_mb}MB ${_target_algo}"
@@ -829,8 +849,10 @@ zram_apply_zram() {
     if [ "$ALGO" != auto ] && [ "$_target_algo" != "$ALGO" ]; then
       zram_log "algo $ALGO unavailable, using $_target_algo"
     fi
-    zram_set_algo "$_target_algo" || zram_log "algo $_target_algo not applied"
-    zram_set_mem_limit $((MEM_LIMIT_MB * MB_BYTES))
+    if ! zram_apply_algo "$_target_algo" "$_cur_algo" && [ "$ALGO" = auto ] && [ -n "$_cur_algo" ]; then
+      _target_algo=$_cur_algo
+    fi
+    zram_apply_mem_limit
     zram_set_disksize $((_target_mb * MB_BYTES)) || { zram_log "disksize $_target_mb MB failed"; return 1; }
   else
     if [ "$_size_diff" -ne 0 ] || [ "$_algo_diff" -ne 0 ]; then
@@ -840,11 +862,13 @@ zram_apply_zram() {
       if [ "$ALGO" != auto ] && [ "$_target_algo" != "$ALGO" ]; then
         zram_log "algo $ALGO unavailable, using $_target_algo"
       fi
-      zram_set_algo "$_target_algo" || zram_log "algo $_target_algo not applied"
-      zram_set_mem_limit $((MEM_LIMIT_MB * MB_BYTES))
+      if ! zram_apply_algo "$_target_algo" "$_cur_algo" && [ "$ALGO" = auto ] && [ -n "$_cur_algo" ]; then
+        _target_algo=$_cur_algo
+      fi
+      zram_apply_mem_limit
       zram_set_disksize $((_target_mb * MB_BYTES)) || { zram_log "disksize $_target_mb MB failed"; return 1; }
     else
-      zram_set_mem_limit $((MEM_LIMIT_MB * MB_BYTES))
+      zram_apply_mem_limit
     fi
   fi
 
@@ -897,7 +921,7 @@ zram_applied() {
     _cur_mb=$(( $(zram_disksize_bytes) / MB_BYTES ))
     _cur_algo=$(zram_current_algo)
     _ml_ok=1
-    if [ -f "$SYS/mem_limit" ]; then
+    if [ "$MEM_LIMIT_MB" -gt 0 ] && [ -f "$SYS/mem_limit" ]; then
       _cur_ml=$(( $(zram_mem_limit_bytes) / MB_BYTES ))
       [ "$_cur_ml" -eq "$MEM_LIMIT_MB" ] || _ml_ok=0
     fi

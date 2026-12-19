@@ -167,9 +167,13 @@ printf '[zstd]\n' >"$SYS/comp_algorithm"
 printf '1073741824\n' >"$SYS/disksize"
 check 'reason size' size "$(get applied_reason)"
 printf '4294967296\n' >"$SYS/disksize"
+# MEM_LIMIT_MB=0 means "do not manage": a vendor limit is ignored.
 printf '1048576\n' >"$SYS/mem_limit"
+check 'vendor mem_limit ignored' 1 "$(get applied)"
+sh "$CTL" set MEM_LIMIT_MB 2 >/dev/null
 check 'reason mem_limit' mem_limit "$(get applied_reason)"
 printf '0\n' >"$SYS/mem_limit"
+sh "$CTL" set MEM_LIMIT_MB 0 >/dev/null
 check 'reason restored' ok "$(get applied_reason)"
 sh "$CTL" set VFS_CACHE_PRESSURE 80 >/dev/null
 rm -f "$VM/vfs_cache_pressure"

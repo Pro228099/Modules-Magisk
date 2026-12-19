@@ -176,7 +176,7 @@
       algoLabel: 'Алгоритм',
       algoAuto: 'Авто (рекомендуется)',
       priorityLabel: 'Приоритет swap',
-      memLimitLabel: 'Лимит памяти, МБ',
+      memLimitLabel: 'Лимит памяти, МБ (0 — не менять)',
       swappinessHint: 'Насколько агрессивно ядро выгружает анонимные страницы в swap. Для zram обычно 100–150; 0 — не выгружать.',
       pageClusterHint: 'Сколько страниц читать за один swap-in (2^n). Для zram лучше 0 — по одной странице.',
       advanced: 'Дополнительно (vm.*)',
@@ -239,10 +239,15 @@
       lmkdBoot: 'Применять при загрузке',
       lmkdBootHint: 'Выставлять ro.lmk.* в post-fs-data, до старта lmkd.',
       lmkdPreset: 'Пресет',
-      lmkdPresetLight: 'Мягкое',
-      lmkdPresetBalanced: 'Среднее',
-      lmkdPresetAggressive: 'Сильное',
+      lmkdPresetLight: 'Мягкое · swap 5% · PSI 100/1000 мс',
+      lmkdPresetBalanced: 'Среднее · swap 3% · PSI 150/1200 мс',
+      lmkdPresetAggressive: 'Сильное · swap 2% · PSI 200/1500 мс',
       lmkdPresetCustom: 'Свои значения',
+      lmkdPresetDescLight: 'Мягкое: минимальное вмешательство, безопасный старт.',
+      lmkdPresetDescBalanced: 'Среднее: заметнее держит приложения, может добавлять лаги.',
+      lmkdPresetDescAggressive: 'Сильное: максимум удержания, высокий риск лагов/OOM.',
+      lmkdPresetDescCustom: 'Свои значения: поля ниже можно менять вручную.',
+      lmkdPresetHint: '{desc} Значения: swap_free_low={swap}%, psi_partial={partial} мс, psi_complete={complete} мс, use_psi=true, critical_upgrade=false, use_minfree_levels=false.',
       notChange: 'не менять',
       lmkdHint: 'Пресеты задают swap_free_low_percentage, psi_partial_stall_ms, psi_complete_stall_ms, use_psi, critical_upgrade и use_minfree_levels. Остальные поля — для тонкой настройки. «Применить LMKD» перезапускает lmkd, чтобы он перечитал свойства; это может кратко повлиять на управление памятью.',
       lmkdApply: 'Применить LMKD',
@@ -279,7 +284,7 @@
       algoLabel: 'Algorithm',
       algoAuto: 'Auto (recommended)',
       priorityLabel: 'Swap priority',
-      memLimitLabel: 'Memory limit, MB',
+      memLimitLabel: 'Memory limit, MB (0 = do not change)',
       swappinessHint: 'How aggressively the kernel moves anonymous pages to swap. For zram usually 100–150; 0 disables swapping.',
       pageClusterHint: 'Pages read per swap-in (2^n). For zram 0 is best — one page at a time.',
       advanced: 'Advanced (vm.*)',
@@ -342,10 +347,15 @@
       lmkdBoot: 'Apply on boot',
       lmkdBootHint: 'Set ro.lmk.* in post-fs-data before lmkd starts.',
       lmkdPreset: 'Preset',
-      lmkdPresetLight: 'Light',
-      lmkdPresetBalanced: 'Balanced',
-      lmkdPresetAggressive: 'Strong',
+      lmkdPresetLight: 'Light · swap 5% · PSI 100/1000 ms',
+      lmkdPresetBalanced: 'Balanced · swap 3% · PSI 150/1200 ms',
+      lmkdPresetAggressive: 'Strong · swap 2% · PSI 200/1500 ms',
       lmkdPresetCustom: 'Custom',
+      lmkdPresetDescLight: 'Light: minimal intervention, a safe start.',
+      lmkdPresetDescBalanced: 'Balanced: holds apps longer, may add lag.',
+      lmkdPresetDescAggressive: 'Strong: maximum retention, high risk of lag/OOM.',
+      lmkdPresetDescCustom: 'Custom: edit the fields below manually.',
+      lmkdPresetHint: '{desc} Values: swap_free_low={swap}%, psi_partial={partial} ms, psi_complete={complete} ms, use_psi=true, critical_upgrade=false, use_minfree_levels=false.',
       notChange: 'do not change',
       lmkdHint: 'Presets set swap_free_low_percentage, psi_partial_stall_ms, psi_complete_stall_ms, use_psi, critical_upgrade and use_minfree_levels. Other fields are for fine tuning. “Apply LMKD” restarts lmkd so it rereads the properties; this may briefly affect memory management.',
       lmkdApply: 'Apply LMKD',
@@ -522,6 +532,48 @@
     custom: 'lmkdPresetCustom'
   };
 
+  var LMKD_PRESETS = {
+    light: { swapFreeLow: 5, psiPartial: 100, psiComplete: 1000, usePsi: 'true', critical: 'false', minfree: 'false' },
+    balanced: { swapFreeLow: 3, psiPartial: 150, psiComplete: 1200, usePsi: 'true', critical: 'false', minfree: 'false' },
+    aggressive: { swapFreeLow: 2, psiPartial: 200, psiComplete: 1500, usePsi: 'true', critical: 'false', minfree: 'false' }
+  };
+
+  function fillLmkdPreset(preset) {
+    var values = LMKD_PRESETS[preset];
+    if (!values) return;
+    $('z-lmkd-use-psi').value = values.usePsi;
+    $('z-lmkd-swap-low').value = values.swapFreeLow;
+    $('z-lmkd-psi-partial').value = values.psiPartial;
+    $('z-lmkd-psi-complete').value = values.psiComplete;
+    $('z-lmkd-critical').value = values.critical;
+    $('z-lmkd-minfree').value = values.minfree;
+    $('z-lmkd-thr-min').value = '';
+    $('z-lmkd-thr-max').value = '';
+    $('z-lmkd-upgrade').value = '';
+    $('z-lmkd-downgrade').value = '';
+    $('z-lmkd-kill-heaviest').value = '';
+    $('z-lmkd-kill-timeout').value = '';
+  }
+
+  function updateLmkdPresetHint() {
+    var select = $('z-lmkd-preset');
+    var hint = $('z-lmkd-preset-hint');
+    if (!select || !hint) return;
+    var preset = select.value;
+    var values = LMKD_PRESETS[preset];
+    if (!values) {
+      hint.textContent = t('lmkdPresetDescCustom');
+      return;
+    }
+    var descKey = 'lmkdPresetDesc' + preset.charAt(0).toUpperCase() + preset.slice(1);
+    hint.textContent = t('lmkdPresetHint', {
+      desc: t(descKey),
+      swap: values.swapFreeLow,
+      partial: values.psiPartial,
+      complete: values.psiComplete
+    });
+  }
+
   function renderLmkd(status) {
     var el = $('z-lmkd-status');
     if (!el) return;
@@ -568,6 +620,7 @@
     $('z-lmkd-downgrade').value = status.lmkd_downgrade_pressure || '';
     state.lmkdLoaded = true;
     renderLmkd(status);
+    updateLmkdPresetHint();
   }
 
   function saveLmkdValue(key, id, numeric) {
@@ -637,6 +690,8 @@
   function onLmkdPresetChange() {
     var preset = $('z-lmkd-preset');
     if (!preset) return;
+    fillLmkdPreset(preset.value);
+    updateLmkdPresetHint();
     if (!state.bridge) {
       MM.toast(t('noBridge'), 'err');
       return;
@@ -647,6 +702,8 @@
       return refreshStatus(true);
     }).catch(function (err) {
       MM.toast(err.message || String(err), 'err');
+      state.lmkdLoaded = false;
+      return refreshStatus(true);
     });
   }
 
@@ -1189,6 +1246,7 @@
     rebuildAlgoOptions($('z-algo') ? $('z-algo').value : 'auto');
     updateAlgoDesc();
     updateSizeHint();
+    updateLmkdPresetHint();
   }
 
   MM.register('zram', { init: init, setLang: setLang, onShow: onShow });
