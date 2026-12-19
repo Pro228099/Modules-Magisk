@@ -1,3 +1,7 @@
+## v2.2.0 (2026-12-19)
+
+- feat(zram): add zram swap tool with WebUI, tests and boot apply
+
 ## v2.1.16 (2026-12-19)
 
 - fix(tasks): strip UID from deviceidle allowlist package names
