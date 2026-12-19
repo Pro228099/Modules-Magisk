@@ -1,3 +1,7 @@
+## v2.3.4 (2026-12-19)
+
+- fix(zram): tolerate small size rounding when checking applied
+
 ## v2.3.3 (2026-12-19)
 
 - fix(zram): verify actual disksize and report LMKD fail key
