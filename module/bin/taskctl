@@ -59,10 +59,10 @@ adj_of() {
 
 rss_of() {
   _pages=$(awk '{print $2}' "$PROC_DIR/$1/statm" 2>/dev/null)
-  _page=$(getconf PAGESIZE 2>/dev/null)
+  _page=$(getconf PAGE_SIZE 2>/dev/null || getconf PAGESIZE 2>/dev/null)
   case "$_page" in ''|*[!0-9]*) _page=4096 ;; esac
   case "$_pages" in ''|*[!0-9]*) printf '\n'; return 0 ;; esac
-  printf '%s\n' $((_pages * _page / 1024))
+  awk -v p="$_pages" -v s="$_page" 'BEGIN { printf "%.0f\n", p * s / 1024 }'
 }
 
 uptime_of() {
@@ -193,7 +193,7 @@ build_raw() {
   build_uid_map
   awk -F'|' 'FILENAME == ARGV[1] { u[$1] = $2; next } { print $0 "|" (u[$3] != "" ? u[$3] : "") }' \
     "$tmp/uids" "$tmp/raw" >"$tmp/raw2"
-  _page=$(getconf PAGESIZE 2>/dev/null)
+  _page=$(getconf PAGE_SIZE 2>/dev/null || getconf PAGESIZE 2>/dev/null)
   case "$_page" in ''|*[!0-9]*) _page=4096 ;; esac
   _boot=$(cut -d' ' -f1 "$UPTIME_FILE" 2>/dev/null | cut -d. -f1)
   case "$_boot" in ''|*[!0-9]*) _boot=0 ;; esac
@@ -211,7 +211,7 @@ build_raw() {
       set -- $_statm
       _pages=${2:-}
       case "$_pages" in ''|*[!0-9]*) _pages=0 ;; esac
-      _rss=$((_pages * _page / 1024))
+      _rss=$(awk -v p="$_pages" -v s="$_page" 'BEGIN { printf "%.0f", p * s / 1024 }')
     fi
     _up=""
     if IFS= read -r _stat <"$PROC_DIR/$_pid/stat" 2>/dev/null; then

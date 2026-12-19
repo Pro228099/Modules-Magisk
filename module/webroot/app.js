@@ -153,14 +153,15 @@
         done = true;
         cleanup();
         reject(new Error('timeout'));
-      }, timeoutMs || 20000);
+      }, timeoutMs || 10000);
       function attach(ret) {
         if (ret && typeof ret.then === 'function') {
           ret.then(function (res) {
             if (done) return;
             if (typeof res === 'string') finish(0, res, '');
-            else if (res && typeof res === 'object') finish(res.errno, res.stdout, res.stderr);
-            else finish(0, '', '');
+            else if (res && typeof res === 'object') {
+              finish(res.errno != null ? res.errno : res.code, res.stdout, res.stderr);
+            } else finish(0, '', '');
           }).catch(function (err) {
             if (done) return;
             done = true;

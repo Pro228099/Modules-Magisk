@@ -20,6 +20,10 @@ if update.get("version") != prop.get("version"):
 if str(update.get("versionCode")) != prop.get("versionCode"):
     errors.append("versionCode: update.json=%r module.prop=%r" % (update.get("versionCode"), prop.get("versionCode")))
 
+expected_path = "/releases/download/%s/" % prop.get("version")
+if expected_path not in str(update.get("zipUrl", "")):
+    errors.append("zipUrl does not point to %s: %r" % (prop.get("version"), update.get("zipUrl")))
+
 if errors:
     print("\n".join(errors), file=sys.stderr)
     sys.exit(1)

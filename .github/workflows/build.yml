@@ -33,6 +33,9 @@ jobs:
             sudo apt-get install -y shellcheck
           fi
 
+      - name: Actionlint
+        uses: raven-actions/actionlint@v2
+
       - name: Shell syntax
         run: |
           for f in module/bin/* module/*.sh tests/*.sh scripts/build.sh; do

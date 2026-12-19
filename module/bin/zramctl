@@ -32,10 +32,46 @@ SETPROP_BIN=${ZRAM_SETPROP_BIN:-setprop}
 RESETPROP_BIN=${ZRAM_RESETPROP_BIN:-}
 STOP_BIN=${ZRAM_STOP_BIN:-stop}
 START_BIN=${ZRAM_START_BIN:-start}
+ZRAM_PROPS_CACHE=
+
+LOCK_DIR=$DATA_DIR/zram.lock
+LOCK_TRIES=${ZRAM_LOCK_TRIES:-50}
 
 zram_init_dirs() {
   mkdir -p "$DATA_DIR" 2>/dev/null
   chmod 700 "$DATA_DIR" 2>/dev/null
+  return 0
+}
+
+zram_lock_release() {
+  [ "${ZRAM_LOCK_HELD:-0}" = 1 ] || return 0
+  _lpid=$(cat "$LOCK_DIR/pid" 2>/dev/null)
+  if [ -z "$_lpid" ] || [ "$_lpid" = "$$" ]; then
+    rm -rf "$LOCK_DIR" 2>/dev/null
+  fi
+  ZRAM_LOCK_HELD=0
+}
+
+zram_lock_acquire() {
+  [ "${ZRAM_LOCK_HELD:-0}" = 1 ] && return 0
+  zram_init_dirs
+  _li=0
+  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+    _lpid=$(cat "$LOCK_DIR/pid" 2>/dev/null)
+    case "$_lpid" in ''|*[!0-9]*) _lpid= ;; esac
+    if [ -n "$_lpid" ] && kill -0 "$_lpid" 2>/dev/null; then
+      _li=$((_li + 1))
+      [ "$_li" -ge "$LOCK_TRIES" ] && return 1
+      sleep 0.2 2>/dev/null || sleep 1
+    else
+      rm -rf "$LOCK_DIR" 2>/dev/null
+      _li=$((_li + 1))
+      [ "$_li" -ge "$LOCK_TRIES" ] && return 1
+    fi
+  done
+  printf '%s\n' "$$" >"$LOCK_DIR/pid" 2>/dev/null
+  ZRAM_LOCK_HELD=1
+  trap 'zram_lock_release' 0 1 2 15
   return 0
 }
 
@@ -57,7 +93,7 @@ zram_write_defaults() {
     printf 'ENABLED=false\n'
     printf 'AUTO_START=true\n'
     printf 'CONFIGURED=false\n'
-    printf 'DEVICE=auto\n'
+    printf 'DEVICE=zram0\n'
     printf 'SIZE_PERCENT=50\n'
     printf 'SIZE_MB=0\n'
     printf 'ALGO=auto\n'
@@ -84,7 +120,7 @@ zram_write_defaults() {
     printf 'LMKD_KILL_TIMEOUT_MS=\n'
     printf 'LMKD_USE_MINFREE=\n'
     printf 'STOP_VENDOR_SWAP=false\n'
-    printf 'VENDOR_SWAP_SERVICE=vendor.swap-hal\n'
+    printf 'VENDOR_SWAP_SERVICE=auto\n'
   } >"$CONF"
   chmod 600 "$CONF" 2>/dev/null
 }
@@ -93,7 +129,7 @@ zram_load() {
   ENABLED=false
   AUTO_START=true
   CONFIGURED=false
-  DEVICE=auto
+  DEVICE=zram0
   SIZE_PERCENT=50
   SIZE_MB=0
   ALGO=auto
@@ -120,12 +156,11 @@ zram_load() {
   LMKD_KILL_TIMEOUT_MS=
   LMKD_USE_MINFREE=
   STOP_VENDOR_SWAP=false
-  VENDOR_SWAP_SERVICE=vendor.swap-hal
+  VENDOR_SWAP_SERVICE=auto
 
   [ -f "$CONF" ] || return 0
+  _conf=$(tr -d '\r' <"$CONF" 2>/dev/null)
   while IFS='=' read -r _k _v || [ -n "$_k" ]; do
-    _k=$(printf '%s' "$_k" | tr -d '\r')
-    _v=$(printf '%s' "$_v" | tr -d '\r')
     case "$_k" in
       ENABLED) case "$_v" in true|false) ENABLED=$_v ;; esac ;;
       AUTO_START) case "$_v" in true|false) AUTO_START=$_v ;; esac ;;
@@ -196,10 +231,12 @@ zram_load() {
         ;;
       STOP_VENDOR_SWAP) case "$_v" in true|false) STOP_VENDOR_SWAP=$_v ;; esac ;;
       VENDOR_SWAP_SERVICE)
-        if printf '%s' "$_v" | grep -Eq '^[A-Za-z0-9._-]+$'; then VENDOR_SWAP_SERVICE=$_v; fi
+        if printf '%s' "$_v" | grep -Eq '^(auto|[A-Za-z0-9._-]+)$'; then VENDOR_SWAP_SERVICE=$_v; fi
         ;;
     esac
-  done <"$CONF"
+  done <<EOF
+$_conf
+EOF
 }
 
 zram_save_key() {
@@ -207,17 +244,23 @@ zram_save_key() {
   _val=$2
   zram_init_dirs
   [ -f "$CONF" ] || zram_write_defaults
-  if grep -q "^$_key=" "$CONF" 2>/dev/null; then
-    sed -i "s|^$_key=.*|$_key=$_val|" "$CONF"
-  else
-    printf '%s=%s\n' "$_key" "$_val" >>"$CONF"
-  fi
+  _ktmp="$CONF.tmp.$$"
+  awk -v k="$_key" -v v="$_val" '
+    BEGIN { done = 0 }
+    index($0, k "=") == 1 { if (!done) { print k "=" v; done = 1 } next }
+    { print }
+    END { if (!done) print k "=" v }
+  ' "$CONF" >"$_ktmp" && mv "$_ktmp" "$CONF"
   chmod 600 "$CONF" 2>/dev/null
 }
 
 zram_find_device() {
   if [ "$DEVICE" != auto ]; then
     printf '%s\n' "$DEVICE"
+    return 0
+  fi
+  if [ -f "$SYS_BLOCK/zram0/disksize" ]; then
+    printf 'zram0\n'
     return 0
   fi
   _d=""
@@ -285,12 +328,12 @@ zram_bytes_close() {
 }
 
 zram_available_algos() {
-  _raw=$(zram_read comp_algorithm)
+  _raw=${1:-$(zram_read comp_algorithm)}
   printf '%s\n' "$_raw" | tr ' ' '\n' | sed 's/^\[//; s/\]$//' | sed '/^$/d' | tr '\n' ' ' | sed 's/ *$//'
 }
 
 zram_current_algo() {
-  _raw=$(zram_read comp_algorithm)
+  _raw=${1:-$(zram_read comp_algorithm)}
   _cur=$(printf '%s\n' "$_raw" | tr ' ' '\n' | sed -n 's/^\[\(.*\)\]$/\1/p' | head -n 1)
   [ -n "$_cur" ] || _cur=$(printf '%s\n' "$_raw" | awk '{print $1}')
   printf '%s\n' "$_cur"
@@ -304,11 +347,12 @@ zram_algo_available() {
 }
 
 zram_target_algo() {
-  if [ "$ALGO" != auto ] && zram_algo_available "$ALGO"; then
-    printf '%s\n' "$ALGO"
-    return 0
+  _avail=${1:-$(zram_available_algos)}
+  if [ "$ALGO" != auto ]; then
+    case " $_avail " in
+      *" $ALGO "*) printf '%s\n' "$ALGO"; return 0 ;;
+    esac
   fi
-  _avail=$(zram_available_algos)
   for _a in zstd lz4 lzo-rle lzo deflate; do
     case " $_avail " in
       *" $_a "*) printf '%s\n' "$_a"; return 0 ;;
@@ -318,9 +362,9 @@ zram_target_algo() {
 }
 
 zram_target_mb() {
-  _mt=$(zram_mem_total_kb)
+  _mt=${1:-$(zram_mem_total_kb)}
   case "$_mt" in ''|*[!0-9]*) _mt=0 ;; esac
-  _cur=$(zram_disksize_bytes)
+  _cur=${2:-$(zram_disksize_bytes)}
   _cur_mb=$(zram_bytes_to_mb "$_cur")
   _clamp=1
   if [ "$SIZE_MB" -gt 0 ]; then
@@ -500,6 +544,18 @@ zram_find_resetprop() {
 }
 
 zram_getprop() {
+  if [ -n "${ZRAM_PROPS_CACHE:-}" ]; then
+    printf '%s\n' "$ZRAM_PROPS_CACHE" | awk -v k="$1" '
+      index($0, "[" k "]: [") == 1 {
+        v = $0
+        sub(/^.*\]: \[/, "", v)
+        sub(/\]$/, "", v)
+        print v
+        exit
+      }
+    '
+    return 0
+  fi
   "$GETPROP_BIN" "$1" 2>/dev/null | tr -d '\r'
 }
 
@@ -544,11 +600,11 @@ zram_lmkd_config() {
   esac
 }
 
-zram_lmkd_all_empty() {
-  for _lk in $(zram_lmkd_keys); do
-    [ -n "$(zram_lmkd_config "$_lk")" ] && return 1
+zram_lmkd_preset_incomplete() {
+  for _lk in LMKD_USE_PSI LMKD_SWAP_FREE_LOW LMKD_PSI_PARTIAL_MS LMKD_PSI_COMPLETE_MS LMKD_CRITICAL_UPGRADE LMKD_USE_MINFREE; do
+    [ -n "$(zram_lmkd_config "$_lk")" ] || return 0
   done
-  return 0
+  return 1
 }
 
 zram_lmkd_running() {
@@ -607,11 +663,16 @@ zram_lmkd_save_original() {
 }
 
 zram_lmkd_restore_impl() {
+  _lfail=0
   if [ -f "$LMKD_ORIG" ]; then
     while IFS='=' read -r _lp _lv || [ -n "$_lp" ]; do
       [ -n "$_lp" ] || continue
-      zram_lmkd_setprop "$_lp" "$_lv"
+      zram_lmkd_setprop "$_lp" "$_lv" || _lfail=1
     done <"$LMKD_ORIG"
+    if [ "$_lfail" = 1 ]; then
+      zram_log "lmkd restore incomplete; keeping original"
+      return 1
+    fi
     rm -f "$LMKD_ORIG"
   fi
   if zram_lmkd_running; then
@@ -626,8 +687,8 @@ zram_lmkd_apply() {
   zram_init_dirs
   # Old configs may have LMKD_PRESET=light but empty keys. Fill the preset
   # once so enabling LMKD actually changes something.
-  if [ "$LMKD_ENABLED" = true ] && [ "$LMKD_PRESET" != custom ] && zram_lmkd_all_empty; then
-    zram_log "lmkd preset $LMKD_PRESET has empty keys; filling"
+  if [ "$LMKD_ENABLED" = true ] && [ "$LMKD_PRESET" != custom ] && zram_lmkd_preset_incomplete; then
+    zram_log "lmkd preset $LMKD_PRESET is incomplete; filling"
     cmd_lmkd_preset "$LMKD_PRESET" >/dev/null 2>&1
     zram_load
   fi
@@ -637,7 +698,7 @@ zram_lmkd_apply() {
       zram_log "lmkd disabled, skip"
       return 0
     fi
-    zram_lmkd_restore_impl
+    zram_lmkd_restore_impl || { printf 'lmkd restore incomplete\n' >&2; exit 1; }
     printf 'ok\n'
     return 0
   fi
@@ -691,17 +752,22 @@ zram_lmkd_status() {
   _la=1
   LMKD_FAIL_KEY=
   if [ "$LMKD_ENABLED" = true ]; then
-    for _lk in $(zram_lmkd_keys); do
-      _lv=$(zram_lmkd_config "$_lk")
-      [ -n "$_lv" ] || continue
-      _lp=$(zram_lmkd_prop "$_lk")
-      _lcur=$(zram_getprop "$_lp")
-      if [ "$_lcur" != "$_lv" ]; then
-        LMKD_FAIL_KEY=$_lk
-        _la=0
-        break
-      fi
-    done
+    if [ "$LMKD_PRESET" != custom ] && zram_lmkd_preset_incomplete; then
+      _la=0
+      LMKD_FAIL_KEY=LMKD_PRESET
+    else
+      for _lk in $(zram_lmkd_keys); do
+        _lv=$(zram_lmkd_config "$_lk")
+        [ -n "$_lv" ] || continue
+        _lp=$(zram_lmkd_prop "$_lk")
+        _lcur=$(zram_getprop "$_lp")
+        if [ "$_lcur" != "$_lv" ]; then
+          LMKD_FAIL_KEY=$_lk
+          _la=0
+          break
+        fi
+      done
+    fi
   fi
   printf 'lmkd_running=%s\n' "$_lr"
   printf 'lmkd_enabled=%s\n' "$LMKD_ENABLED"
@@ -712,16 +778,14 @@ zram_lmkd_status() {
   for _lk in $(zram_lmkd_keys); do
     _ln=$(printf '%s' "$_lk" | tr 'A-Z' 'a-z' | sed 's/^lmkd_//')
     _lv=$(zram_lmkd_config "$_lk")
-    _lp=$(zram_lmkd_prop "$_lk")
-    _lcur=$(zram_getprop "$_lp")
     printf 'lmkd_%s=%s\n' "$_ln" "$_lv"
-    printf 'lmkd_cur_%s=%s\n' "$_ln" "$_lcur"
   done
 }
 
 zram_save_original() {
   [ -f "$ORIG" ] && return 0
   _disksize=$(zram_disksize_bytes)
+  _mem_limit=$(zram_mem_limit_bytes)
   _algo=$(zram_current_algo)
   _info=$(zram_swap_info)
   _prio=$(printf '%s\n' "$_info" | awk '{print $4}')
@@ -731,6 +795,7 @@ zram_save_original() {
   {
     printf 'DEVICE=%s\n' "$DEV"
     printf 'DISKSIZE=%s\n' "$_disksize"
+    printf 'MEM_LIMIT=%s\n' "$_mem_limit"
     printf 'ALGO=%s\n' "$_algo"
     printf 'PRIORITY=%s\n' "$_prio"
     printf 'SWAP_ACTIVE=%s\n' "$_active"
@@ -741,6 +806,7 @@ zram_save_original() {
 zram_load_original() {
   O_DEVICE=
   O_DISKSIZE=0
+  O_MEM_LIMIT=0
   O_ALGO=
   O_PRIORITY=100
   O_ACTIVE=0
@@ -751,6 +817,7 @@ zram_load_original() {
     case "$_k" in
       DEVICE) O_DEVICE=$_v ;;
       DISKSIZE) case "$_v" in ''|*[!0-9]*) ;; *) O_DISKSIZE=$_v ;; esac ;;
+      MEM_LIMIT) case "$_v" in ''|*[!0-9]*) ;; *) O_MEM_LIMIT=$_v ;; esac ;;
       ALGO) O_ALGO=$_v ;;
       PRIORITY)
         if printf '%s' "$_v" | grep -Eq '^-?[0-9]+$'; then O_PRIORITY=$_v; fi
@@ -940,7 +1007,7 @@ zram_apply_zram() {
   [ "$_delay" -gt 0 ] && sleep "$_delay" 2>/dev/null
   _final=$(zram_disksize_bytes)
   _want_bytes=$_target_bytes
-  if [ "$_final" != "$_want_bytes" ]; then
+  if ! zram_bytes_close "$_final" "$_want_bytes"; then
     zram_log "post-check: disksize is $_final, expected $_want_bytes"
   fi
   zram_log "applied ${_target_mb}MB ${_target_algo} on $DEV"
@@ -968,7 +1035,7 @@ zram_restore_original() {
     zram_set_algo "$O_ALGO" || zram_log "restore algo $O_ALGO failed"
   fi
   if [ "$O_DISKSIZE" != 0 ]; then
-    zram_set_mem_limit 0
+    zram_set_mem_limit "$O_MEM_LIMIT"
     zram_set_disksize "$O_DISKSIZE" || { zram_log "restore disksize failed"; return 1; }
   fi
   if [ "$O_ACTIVE" = 1 ] && [ "$O_DISKSIZE" != 0 ]; then
@@ -981,6 +1048,16 @@ zram_restore_original() {
 }
 
 zram_vendor_swap() {
+  _svc=${1:-$(zram_vendor_service)}
+  case "$(zram_getprop "init.svc.$_svc")" in
+    running|restarting) printf '1\n'; return 0 ;;
+  esac
+  if command -v pidof >/dev/null 2>&1; then
+    pidof vendor.xiaomi.hardware.swap-service >/dev/null 2>&1 && { printf '1\n'; return 0; }
+    pidof "$_svc" >/dev/null 2>&1 && { printf '1\n'; return 0; }
+    printf '0\n'
+    return 0
+  fi
   for _vp in /proc/[0-9]*; do
     [ -r "$_vp/cmdline" ] || continue
     _vcmd=$(tr '\0' ' ' <"$_vp/cmdline" 2>/dev/null)
@@ -992,11 +1069,38 @@ zram_vendor_swap() {
 }
 
 zram_vendor_service() {
-  printf '%s\n' "${VENDOR_SWAP_SERVICE:-vendor.swap-hal}"
+  if [ -n "${ZRAM_VENDOR_SVC_CACHE:-}" ]; then
+    printf '%s\n' "$ZRAM_VENDOR_SVC_CACHE"
+    return 0
+  fi
+  _vcfg=${VENDOR_SWAP_SERVICE:-auto}
+  if [ "$_vcfg" != auto ]; then
+    ZRAM_VENDOR_SVC_CACHE=$_vcfg
+    printf '%s\n' "$_vcfg"
+    return 0
+  fi
+  _vdump=${ZRAM_PROPS_CACHE:-$("$GETPROP_BIN" 2>/dev/null)}
+  if [ -n "$_vdump" ]; then
+    _vsvc=$(printf '%s\n' "$_vdump" | sed -n 's/^\[init\.svc\.\([^]]*swap[^]]*\)\]: \[.*\]$/\1/p' | head -n 1)
+    if [ -n "$_vsvc" ]; then
+      ZRAM_VENDOR_SVC_CACHE=$_vsvc
+      printf '%s\n' "$_vsvc"
+      return 0
+    fi
+  fi
+  for _vsvc in vendor.swap-hal vendor.xiaomi.hardware.swap-service miui-swap miui.memory.swap vendor.miui.swap swap-hal; do
+    if [ -n "$(zram_getprop "init.svc.$_vsvc")" ]; then
+      ZRAM_VENDOR_SVC_CACHE=$_vsvc
+      printf '%s\n' "$_vsvc"
+      return 0
+    fi
+  done
+  ZRAM_VENDOR_SVC_CACHE=vendor.swap-hal
+  printf 'vendor.swap-hal\n'
 }
 
 zram_vendor_state() {
-  _svc=$(zram_vendor_service)
+  _svc=${1:-$(zram_vendor_service)}
   zram_getprop "init.svc.$_svc"
 }
 
@@ -1036,44 +1140,45 @@ zram_vendor_start() {
 
 zram_vendor_apply() {
   zram_load
+  zram_init_dirs
   [ "$STOP_VENDOR_SWAP" = true ] || return 0
   zram_vendor_stop >/dev/null 2>&1 || zram_log "vendor swap stop failed"
   return 0
 }
 
-zram_applied() {
+zram_applied_from() {
+  _ac=$1
+  _ae=$2
+  _as=$3
+  _asw=$4
+  _acur=$5
+  _atgt=$6
+  _acuralgo=$7
+  _atgtalgo=$8
+  _aml=$9
+  _avm=${10}
   APPLIED=0
   APPLIED_REASON=not_configured
-  VM_FAIL_KEY=
-  if [ "$CONFIGURED" = true ] || [ "$ENABLED" = true ]; then
-    _target_mb=$(zram_target_mb)
-    _target_algo=$(zram_target_algo)
-    _cur_mb=$(zram_bytes_to_mb "$(zram_disksize_bytes)")
-    _cur_algo=$(zram_current_algo)
-    _ml_ok=1
-    if [ "$MEM_LIMIT_MB" -gt 0 ] && [ -f "$SYS/mem_limit" ]; then
-      _cur_ml=$(zram_bytes_to_mb "$(zram_mem_limit_bytes)")
-      [ "$_cur_ml" -eq "$MEM_LIMIT_MB" ] || _ml_ok=0
-    fi
-    if [ "$ENABLED" = true ]; then
-      if [ "$SUPPORTED" != 1 ]; then
+  if [ "$_ac" = true ] || [ "$_ae" = true ]; then
+    if [ "$_ae" = true ]; then
+      if [ "$_as" != 1 ]; then
         APPLIED_REASON=unsupported
-      elif ! zram_swap_active; then
+      elif [ "$_asw" != 1 ]; then
         APPLIED_REASON=swap_off
-      elif ! zram_size_close "$_cur_mb" "$_target_mb"; then
+      elif ! zram_size_close "$_acur" "$_atgt"; then
         APPLIED_REASON=size
-      elif [ "$_cur_algo" != "$_target_algo" ]; then
+      elif [ "$_acuralgo" != "$_atgtalgo" ]; then
         APPLIED_REASON=algo
-      elif [ "$_ml_ok" -ne 1 ]; then
+      elif [ "$_aml" -ne 1 ]; then
         APPLIED_REASON=mem_limit
-      elif ! zram_vm_ok; then
+      elif [ "$_avm" -ne 1 ]; then
         APPLIED_REASON=vm
       else
         APPLIED=1
         APPLIED_REASON=ok
       fi
     else
-      if [ "$SUPPORTED" != 1 ] || ! zram_swap_active; then
+      if [ "$_as" != 1 ] || [ "$_asw" != 1 ]; then
         APPLIED=1
         APPLIED_REASON=ok
       else
@@ -1086,14 +1191,16 @@ zram_applied() {
 cmd_status() {
   zram_load
   zram_resolve
+  ZRAM_PROPS_CACHE=$("$GETPROP_BIN" 2>/dev/null)
   _mt=$(zram_mem_total_kb)
   case "$_mt" in ''|*[!0-9]*) _mt=0 ;; esac
   _disksize=$(zram_disksize_bytes)
   _disksize_mb=$(zram_bytes_to_mb "$_disksize")
-  _target_mb=$(zram_target_mb)
-  _cur_algo=$(zram_current_algo)
-  _target_algo=$(zram_target_algo)
-  _avail=$(zram_available_algos)
+  _target_mb=$(zram_target_mb "$_mt" "$_disksize")
+  _algo_raw=$(zram_read comp_algorithm)
+  _avail=$(zram_available_algos "$_algo_raw")
+  _cur_algo=$(zram_current_algo "$_algo_raw")
+  _target_algo=$(zram_target_algo "$_avail")
   _used=$(zram_mem_used_bytes)
   case "$_used" in ''|*[!0-9]*) _used=0 ;; esac
   _orig=$(zram_stat_field 1)
@@ -1126,13 +1233,30 @@ cmd_status() {
   _other_mb=$((_other_kb / 1024))
   _other=0
   [ "$_other_mb" -gt 0 ] && _other=1
+  _ml_ok=1
+  if [ "$MEM_LIMIT_MB" -gt 0 ] && [ -f "$SYS/mem_limit" ]; then
+    [ "$_ml_mb" -eq "$MEM_LIMIT_MB" ] || _ml_ok=0
+  fi
+  _vm_ok=1
+  VM_FAIL_KEY=
+  if [ "$ENABLED" = true ]; then
+    zram_vm_ok || _vm_ok=0
+  fi
+  zram_applied_from "$CONFIGURED" "$ENABLED" "$SUPPORTED" "$_swap_active" \
+    "$_disksize_mb" "$_target_mb" "$_cur_algo" "$_target_algo" "$_ml_ok" "$_vm_ok"
+  zram_vendor_service >/dev/null
+  _vsvc=$ZRAM_VENDOR_SVC_CACHE
+  _vswap=$(zram_vendor_swap "$_vsvc")
+  _vstate=$(zram_vendor_state "$_vsvc")
 
   printf 'supported=%s\n' "$SUPPORTED"
   printf 'configured=%s\n' "$CONFIGURED"
   printf 'enabled=%s\n' "$ENABLED"
   printf 'auto_start=%s\n' "$AUTO_START"
   printf 'device=%s\n' "$DEV"
+  printf 'device_cfg=%s\n' "$DEVICE"
   printf 'device_node=%s\n' "$NODE"
+  printf 'devices=%s\n' "$(for _dp in "$SYS_BLOCK"/zram*; do [ -e "$_dp/disksize" ] && printf '%s ' "${_dp##*/}"; done | sed 's/ *$//')"
   printf 'mem_total_mb=%s\n' "$((_mt / 1024))"
   printf 'size_percent=%s\n' "$SIZE_PERCENT"
   printf 'size_mb=%s\n' "$SIZE_MB"
@@ -1160,13 +1284,12 @@ cmd_status() {
   printf 'vfs_cache_pressure=%s\n' "$VFS_CACHE_PRESSURE"
   printf 'watermark_boost_factor=%s\n' "$WATERMARK_BOOST_FACTOR"
   printf 'watermark_scale_factor=%s\n' "$WATERMARK_SCALE_FACTOR"
-  zram_applied
   printf 'applied=%s\n' "$APPLIED"
   printf 'applied_reason=%s\n' "$APPLIED_REASON"
   printf 'vm_fail_key=%s\n' "$VM_FAIL_KEY"
-  printf 'vendor_swap=%s\n' "$(zram_vendor_swap)"
-  printf 'vendor_swap_service=%s\n' "$(zram_vendor_service)"
-  printf 'vendor_swap_state=%s\n' "$(zram_vendor_state)"
+  printf 'vendor_swap=%s\n' "$_vswap"
+  printf 'vendor_swap_service=%s\n' "$_vsvc"
+  printf 'vendor_swap_state=%s\n' "$_vstate"
   printf 'vendor_swap_stop=%s\n' "$STOP_VENDOR_SWAP"
   printf 'original_saved=%s\n' "$_orig_saved"
   zram_lmkd_status
@@ -1315,7 +1438,7 @@ cmd_set() {
       case "$_val" in true|false) ;; *) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;; esac
       ;;
     VENDOR_SWAP_SERVICE)
-      if ! printf '%s' "$_val" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+      if ! printf '%s' "$_val" | grep -Eq '^(auto|[A-Za-z0-9._-]+)$'; then
         printf 'bad value for %s\n' "$_key" >&2
         exit 2
       fi
@@ -1423,7 +1546,7 @@ cmd_lmkd_preset() {
 cmd_lmkd_restore() {
   zram_load
   zram_init_dirs
-  zram_lmkd_restore_impl
+  zram_lmkd_restore_impl || { printf 'lmkd restore incomplete\n' >&2; exit 1; }
   zram_save_key LMKD_ENABLED false
   zram_save_key LMKD_AUTO_START false
   printf 'ok\n'
@@ -1468,21 +1591,25 @@ zramctl — swap в сжатой памяти (zram)
 EOF
 }
 
+zram_begin() {
+  zram_lock_acquire || { printf 'busy: another zram operation is running\n' >&2; exit 3; }
+}
+
 case "${1:-status}" in
   status) cmd_status ;;
-  enable) cmd_enable ;;
-  disable) cmd_disable ;;
-  apply) cmd_apply "${2:-}" ;;
-  set) cmd_set "${2:-}" "${3:-}" ;;
-  preset) cmd_preset "${2:-}" ;;
-  restore) cmd_restore ;;
-  uninstall) cmd_uninstall ;;
-  lmkd-preset) cmd_lmkd_preset "${2:-}" ;;
-  lmkd-apply) zram_lmkd_apply "${2:-}" ;;
-  lmkd-restore) cmd_lmkd_restore ;;
-  vendor-stop) zram_load; zram_init_dirs; zram_vendor_stop ;;
-  vendor-start) zram_load; zram_init_dirs; zram_vendor_start ;;
-  vendor-apply) zram_vendor_apply ;;
+  enable) zram_begin; cmd_enable ;;
+  disable) zram_begin; cmd_disable ;;
+  apply) zram_begin; cmd_apply "${2:-}" ;;
+  set) zram_begin; cmd_set "${2:-}" "${3:-}" ;;
+  preset) zram_begin; cmd_preset "${2:-}" ;;
+  restore) zram_begin; cmd_restore ;;
+  uninstall) zram_begin; cmd_uninstall ;;
+  lmkd-preset) zram_begin; cmd_lmkd_preset "${2:-}" ;;
+  lmkd-apply) zram_begin; zram_lmkd_apply "${2:-}" ;;
+  lmkd-restore) zram_begin; cmd_lmkd_restore ;;
+  vendor-stop) zram_begin; zram_load; zram_init_dirs; zram_vendor_stop ;;
+  vendor-start) zram_begin; zram_load; zram_init_dirs; zram_vendor_start ;;
+  vendor-apply) zram_begin; zram_vendor_apply ;;
   _bytes-to-mb) zram_bytes_to_mb "${2:-0}" ;;
   _mb-to-bytes) zram_mb_to_bytes "${2:-0}" ;;
   log) cmd_log "${2:-200}" ;;

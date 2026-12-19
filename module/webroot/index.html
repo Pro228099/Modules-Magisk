@@ -367,6 +367,12 @@
       <section class="card options-card">
         <div class="z-form">
           <label class="field">
+            <span data-i18n-z="deviceSelect">Устройство</span>
+            <select id="z-device-select" class="t-sort">
+              <option value="auto" data-i18n-z="deviceAuto">Авто</option>
+            </select>
+          </label>
+          <label class="field">
             <span data-i18n-z="sizeLabel">Размер</span>
             <select id="z-size-preset" class="t-sort">
               <option value="25" data-i18n-z="sizeEconomy">Экономный · 25% RAM</option>
@@ -405,7 +411,7 @@
             </label>
             <label class="field">
               <span data-i18n-z="memLimitLabel">Лимит памяти, МБ</span>
-              <input id="z-mem-limit" type="number" min="0" step="256" inputmode="numeric" class="t-search">
+              <input id="z-mem-limit" type="number" min="0" max="2097152" step="256" inputmode="numeric" class="t-search">
             </label>
           </div>
           <p class="hint" data-i18n-z="swappinessHint">Насколько агрессивно ядро выгружает анонимные страницы в swap. Для zram обычно 100–150; 0 — не выгружать.</p>

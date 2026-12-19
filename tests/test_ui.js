@@ -105,6 +105,34 @@ t('zram algoDescription fallback', () => assert.ok(zram.algoDescription('weird',
 t('zram validVm range', () => assert.ok(zram.validVm('swappiness', '200') && !zram.validVm('swappiness', '201')));
 t('zram validVm empty allowed', () => assert.ok(zram.validVm('swappiness', '')));
 t('zram validVm rejects text', () => assert.ok(!zram.validVm('swappiness', 'abc')));
+t('zram formatSize zero ru', () => assert.strictEqual(zram.formatSize(0, 'ru'), '0 МБ'));
+t('zram formatSize zero en', () => assert.strictEqual(zram.formatSize(0, 'en'), '0 MB'));
+t('zram statusHint applied', () => {
+  const h = zram.statusHint({ supported: '1', configured: 'true', enabled: 'true', applied: '1' }, 'ru');
+  assert.strictEqual(h.key, 'hintEnabled');
+});
+t('zram statusHint vm reason', () => {
+  const h = zram.statusHint({
+    supported: '1', configured: 'true', enabled: 'true', applied: '0',
+    applied_reason: 'vm', vm_fail_key: 'swappiness'
+  }, 'ru');
+  assert.strictEqual(h.key, 'hintReasonVm');
+  assert.strictEqual(h.params.key, 'swappiness');
+});
+t('zram lmkdHint applied', () => {
+  const h = zram.lmkdHint({ lmkd_running: '1', lmkd_enabled: 'true', lmkd_applied: '1', lmkd_preset: 'light' });
+  assert.strictEqual(h.key, 'lmkdApplied');
+  assert.strictEqual(h.applied, true);
+});
+t('zram lmkdHint not applied', () => {
+  const h = zram.lmkdHint({ lmkd_running: '1', lmkd_enabled: 'true', lmkd_applied: '0', lmkd_fail_key: 'LMKD_USE_PSI' });
+  assert.strictEqual(h.key, 'lmkdNotAppliedKey');
+  assert.strictEqual(h.failKey, 'LMKD_USE_PSI');
+});
+t('zram lmkdHint incomplete preset', () => {
+  const h = zram.lmkdHint({ lmkd_running: '1', lmkd_enabled: 'true', lmkd_applied: '0', lmkd_fail_key: 'LMKD_PRESET' });
+  assert.strictEqual(h.key, 'lmkdNotAppliedPreset');
+});
 
 if (failures.length) {
   console.error(failures.map((f) => 'FAIL ' + f).join('\n'));

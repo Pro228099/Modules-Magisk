@@ -83,7 +83,7 @@
 
   function formatSize(mb, lang) {
     var v = num(mb, 0);
-    if (v <= 0) return '—';
+    if (v <= 0) return lang === 'en' ? '0 MB' : '0 МБ';
     var unit = lang === 'en' ? ' GB' : ' ГБ';
     if (v >= 1024) {
       var gb = v / 1024;
@@ -134,6 +134,63 @@
     return max != null && Number(value) <= max;
   }
 
+  function statusHint(status, lang) {
+    if (!status) return { key: 'unknown' };
+    var supported = status.supported === '1';
+    var configured = status.configured === 'true';
+    var enabled = status.enabled === 'true';
+    var applied = status.applied === '1';
+    if (!supported) return { key: 'hintUnsupported' };
+    if (!configured) return { key: 'hintNotConfigured' };
+    if (!enabled) return { key: 'hintDisabled' };
+    if (applied) return { key: 'hintEnabled' };
+    var reason = status.applied_reason || '';
+    if (reason === 'size') {
+      return { key: 'hintReasonSize', params: {
+        cur: formatSize(num(status.disksize_mb, 0), lang),
+        target: formatSize(targetMb(status), lang)
+      } };
+    }
+    if (reason === 'algo') {
+      return { key: 'hintReasonAlgo', params: {
+        cur: status.algo_effective || '—',
+        target: status.algo_target || '—'
+      } };
+    }
+    if (reason === 'mem_limit') {
+      return { key: 'hintReasonMemLimit', params: {
+        cur: status.mem_limit_mb || '0',
+        target: status.mem_limit_cfg_mb || '0'
+      } };
+    }
+    if (reason === 'vm') {
+      return { key: 'hintReasonVm', params: { key: status.vm_fail_key || 'ro.lmk.*' } };
+    }
+    if (reason === 'swap_off') return { key: 'hintReasonSwapOff' };
+    return { key: 'hintNotApplied' };
+  }
+
+  function lmkdHint(status) {
+    if (!status) return { key: 'unknown' };
+    if (status.lmkd_running !== '1') return { key: 'lmkdNotRunning' };
+    if (status.lmkd_enabled !== 'true') return { key: 'lmkdOff' };
+    var applied = status.lmkd_applied === '1';
+    if (!applied && status.lmkd_fail_key === 'LMKD_PRESET') {
+      return {
+        key: 'lmkdNotAppliedPreset',
+        applied: false,
+        preset: status.lmkd_preset || 'custom',
+        failKey: ''
+      };
+    }
+    return {
+      key: applied ? 'lmkdApplied' : 'lmkdNotAppliedKey',
+      applied: applied,
+      preset: status.lmkd_preset || 'custom',
+      failKey: status.lmkd_fail_key || 'ro.lmk.*'
+    };
+  }
+
   if (typeof document === 'undefined') {
     if (typeof module !== 'undefined' && module.exports) {
       module.exports = {
@@ -145,7 +202,9 @@
         sizePreset: sizePreset,
         formatSize: formatSize,
         algoDescription: algoDescription,
-        validVm: validVm
+        validVm: validVm,
+        statusHint: statusHint,
+        lmkdHint: lmkdHint
       };
     }
     return;
@@ -161,6 +220,8 @@
       autoStart: 'Применять при загрузке',
       autoStartHint: 'После перезагрузки применить выбранное состояние, когда система уже настроит zram.',
       device: 'Устройство',
+      deviceSelect: 'Устройство',
+      deviceAuto: 'Авто (zram0, иначе активный)',
       size: 'Размер',
       algorithm: 'Алгоритм',
       compression: 'Сжатие',
@@ -229,7 +290,7 @@
       vendorSwapHint: 'Обнаружен вендорский swap-service (Xiaomi Integrated Memory Swap). Он может перезаписывать размер zram0; отключите «Расширение памяти» в настройках.',
       vendorTitle: 'Вендорский swap (Xiaomi)',
       vendorStopBoot: 'Останавливать при загрузке',
-      vendorStopBootHint: 'Останавливать vendor.swap-hal в service.sh, чтобы он не перезаписывал zram0.',
+      vendorStopBootHint: 'Останавливать vendor.swap-hal в service.sh, чтобы он не перезаписывал zram0. Применится после перезагрузки.',
       vendorStopNow: 'Остановить сейчас',
       vendorStartNow: 'Запустить обратно',
       vendorHint: 'Xiaomi Integrated Memory Swap (vendor.swap-hal) может перезаписывать размер zram0. Остановка отключит его; вернуть — кнопкой или перезагрузкой.',
@@ -238,6 +299,8 @@
       vendorStopped: 'остановлен',
       vendorStopConfirm: 'Остановить vendor.swap-hal? Xiaomi Integrated Memory Swap перестанет управлять swap, пока вы не запустите его обратно или не перезагрузитесь.',
       vendorStartConfirm: 'Запустить vendor.swap-hal обратно? Он может снова перезаписать размер zram0.',
+      vendorStartBlocked: 'Сначала выключите «Останавливать при загрузке», иначе сервис снова остановится после перезагрузки.',
+      vendorBootSaved: 'Сохранено. Применится после перезагрузки.',
       vendorStoppedToast: 'Вендорский swap остановлен, zram применён',
       vendorStartedToast: 'Вендорский swap запущен обратно',
       version: 'Версия',
@@ -272,6 +335,7 @@
       lmkdApplied: 'применено',
       lmkdNotApplied: 'не применено',
       lmkdNotAppliedKey: 'не применено: {key}',
+      lmkdNotAppliedPreset: 'не применено: пресет не заполнен',
       lmkdRestartConfirm: 'Применить настройки LMKD и перезапустить lmkd? Это может кратко повлиять на управление памятью.',
       lmkdRestoreConfirm: 'Вернуть системные значения ro.lmk.* и выключить ослабление? lmkd будет перезапущен.',
       lmkdAppliedToast: 'LMKD обновлён, lmkd перезапущен',
@@ -284,6 +348,8 @@
       autoStart: 'Apply on boot',
       autoStartHint: 'After reboot apply the selected state once the system has configured zram.',
       device: 'Device',
+      deviceSelect: 'Device',
+      deviceAuto: 'Auto (zram0, otherwise active)',
       size: 'Size',
       algorithm: 'Algorithm',
       compression: 'Compression',
@@ -352,7 +418,7 @@
       vendorSwapHint: 'Vendor swap-service detected (Xiaomi Integrated Memory Swap). It may overwrite zram0 size; disable Memory Extension in settings.',
       vendorTitle: 'Vendor swap (Xiaomi)',
       vendorStopBoot: 'Stop on boot',
-      vendorStopBootHint: 'Stop vendor.swap-hal in service.sh so it cannot overwrite zram0.',
+      vendorStopBootHint: 'Stop vendor.swap-hal in service.sh so it cannot overwrite zram0. Applies after reboot.',
       vendorStopNow: 'Stop now',
       vendorStartNow: 'Start back',
       vendorHint: 'Xiaomi Integrated Memory Swap (vendor.swap-hal) may overwrite zram0 size. Stopping it disables the feature; use the button or reboot to restore it.',
@@ -361,6 +427,8 @@
       vendorStopped: 'stopped',
       vendorStopConfirm: 'Stop vendor.swap-hal? Xiaomi Integrated Memory Swap will stop managing swap until you start it back or reboot.',
       vendorStartConfirm: 'Start vendor.swap-hal back? It may overwrite zram0 size again.',
+      vendorStartBlocked: 'Turn off “Stop on boot” first, otherwise the service will be stopped again after reboot.',
+      vendorBootSaved: 'Saved. Applies after reboot.',
       vendorStoppedToast: 'Vendor swap stopped, zram applied',
       vendorStartedToast: 'Vendor swap started back',
       version: 'Version',
@@ -395,6 +463,7 @@
       lmkdApplied: 'applied',
       lmkdNotApplied: 'not applied',
       lmkdNotAppliedKey: 'not applied: {key}',
+      lmkdNotAppliedPreset: 'not applied: preset is incomplete',
       lmkdRestartConfirm: 'Apply LMKD settings and restart lmkd? This may briefly affect memory management.',
       lmkdRestoreConfirm: 'Restore the system ro.lmk.* values and turn relaxation off? lmkd will be restarted.',
       lmkdAppliedToast: 'LMKD updated, lmkd restarted',
@@ -426,6 +495,7 @@
     'z-lmkd-upgrade', 'z-lmkd-downgrade', 'z-lmkd-apply', 'z-lmkd-restore'
   ];
   var VENDOR_CONTROLS = ['z-vendor-stop-boot', 'z-vendor-stop-now', 'z-vendor-start-now'];
+  var DEVICE_CONTROLS = ['z-device-select'];
 
   function t(key, params) {
     var table = I18N[state.lang] || I18N.ru;
@@ -457,13 +527,14 @@
     if (state.busy) return;
     var zramOk = state.bridge && state.status && state.status.supported === '1';
     MM.setDisabled(ZRAM_CONTROLS, !zramOk);
+    MM.setDisabled(DEVICE_CONTROLS, !state.bridge);
     MM.setDisabled(LMKD_CONTROLS, !state.bridge);
     MM.setDisabled(VENDOR_CONTROLS, !state.bridge);
   }
 
   function setBusy(value) {
     state.busy = value;
-    MM.setDisabled(ZRAM_CONTROLS.concat(LMKD_CONTROLS).concat(VENDOR_CONTROLS).concat(['z-refresh', 'z-log-refresh']), value);
+    MM.setDisabled(ZRAM_CONTROLS.concat(DEVICE_CONTROLS).concat(LMKD_CONTROLS).concat(VENDOR_CONTROLS).concat(['z-refresh', 'z-log-refresh']), value);
     if (!value) syncSupported();
   }
 
@@ -554,8 +625,45 @@
     state.formLoaded = true;
     updateSizeHint();
     updateAlgoDesc();
+    populateDevices(status);
     populateLmkd(status);
     populateVendor(status);
+  }
+
+  function populateDevices(status) {
+    var sel = $('z-device-select');
+    if (!sel) return;
+    var current = (status && (status.device_cfg || status.device)) || 'zram0';
+    var list = String((status && status.devices) || '').split(/\s+/).filter(function (part) { return !!part; });
+    if (!list.length && status && status.device) list = [status.device];
+    var seen = {};
+    sel.innerHTML = '';
+    function add(value, label) {
+      if (!value || seen[value]) return;
+      seen[value] = 1;
+      var option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      sel.appendChild(option);
+    }
+    add('auto', t('deviceAuto'));
+    list.forEach(function (device) { add(device, device); });
+    if (current !== 'auto' && !seen[current]) add(current, current);
+    sel.value = current;
+  }
+
+  function saveDevice(value) {
+    if (!state.bridge) {
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    ctl('set DEVICE ' + MM.shQuote(value)).then(function () {
+      MM.toast(t('saved'));
+      state.formLoaded = false;
+      return refreshStatus(true);
+    }).catch(function (err) {
+      MM.toast(err.message || String(err), 'err');
+    });
   }
 
   var LMKD_PRESET_LABELS = {
@@ -569,6 +677,17 @@
     light: { swapFreeLow: 5, psiPartial: 100, psiComplete: 1000, usePsi: 'true', critical: 'false', minfree: 'false' },
     balanced: { swapFreeLow: 3, psiPartial: 150, psiComplete: 1200, usePsi: 'true', critical: 'false', minfree: 'false' },
     aggressive: { swapFreeLow: 2, psiPartial: 200, psiComplete: 1500, usePsi: 'true', critical: 'false', minfree: 'false' }
+  };
+
+  var LMKD_LIMITS = {
+    LMKD_SWAP_FREE_LOW: 100,
+    LMKD_PSI_PARTIAL_MS: 10000,
+    LMKD_PSI_COMPLETE_MS: 10000,
+    LMKD_THR_MIN: 100,
+    LMKD_THR_MAX: 100,
+    LMKD_UPGRADE_PRESSURE: 100,
+    LMKD_DOWNGRADE_PRESSURE: 100,
+    LMKD_KILL_TIMEOUT_MS: 10000
   };
 
   function fillLmkdPreset(preset) {
@@ -618,18 +737,20 @@
       el.textContent = t('unknown');
       return;
     }
-    if (status.lmkd_running !== '1') {
+    var view = lmkdHint(status);
+    if (view.key === 'lmkdNotRunning') {
       el.textContent = t('lmkdNotRunning');
       return;
     }
-    if (status.lmkd_enabled !== 'true') {
+    if (view.key === 'lmkdOff') {
       el.textContent = t('lmkdRunning') + ' · ' + t('lmkdOff');
       return;
     }
-    var presetKey = LMKD_PRESET_LABELS[status.lmkd_preset] || 'lmkdPresetCustom';
-    var appliedText = status.lmkd_applied === '1'
-      ? t('lmkdApplied')
-      : t('lmkdNotAppliedKey', { key: status.lmkd_fail_key || 'ro.lmk.*' });
+    var presetKey = LMKD_PRESET_LABELS[view.preset] || 'lmkdPresetCustom';
+    var appliedText;
+    if (view.applied) appliedText = t('lmkdApplied');
+    else if (view.key === 'lmkdNotAppliedPreset') appliedText = t('lmkdNotAppliedPreset');
+    else appliedText = t('lmkdNotAppliedKey', { key: view.failKey });
     el.textContent = t('lmkdRunning') + ' · ' + t(presetKey) + ' · ' + appliedText;
   }
 
@@ -676,6 +797,10 @@
       MM.toast(t('error', { e: value }), 'err');
       return;
     }
+    if (numeric && value !== '' && LMKD_LIMITS[key] != null && Number(value) > LMKD_LIMITS[key]) {
+      MM.toast(t('error', { e: value }), 'err');
+      return;
+    }
     ctl('set ' + key + ' ' + MM.shQuote(value)).then(function () {
       MM.toast(t('saved'));
       var preset = $('z-lmkd-preset');
@@ -699,9 +824,9 @@
         return;
       }
       setBusy(true);
-      var first = enabled ? ctl('set LMKD_ENABLED true') : ctl('lmkd-restore');
+      var first = enabled ? ctl('set LMKD_ENABLED true') : ctl('lmkd-restore', 30000);
       return first.then(function () {
-        if (enabled) return ctl('lmkd-apply');
+        if (enabled) return ctl('lmkd-apply', 30000);
       }).then(function () {
         MM.toast(enabled ? t('lmkdAppliedToast') : t('lmkdRestoredToast'));
         state.lmkdLoaded = false;
@@ -761,7 +886,7 @@
     MM.confirm(enabled ? t('lmkdRestartConfirm') : t('lmkdRestoreConfirm')).then(function (ok) {
       if (!ok) return;
       setBusy(true);
-      return ctl('lmkd-apply').then(function () {
+      return ctl('lmkd-apply', 30000).then(function () {
         MM.toast(enabled ? t('lmkdAppliedToast') : t('lmkdRestoredToast'));
         state.lmkdLoaded = false;
         return refreshStatus(true);
@@ -782,7 +907,7 @@
     MM.confirm(t('lmkdRestoreConfirm')).then(function (ok) {
       if (!ok) return;
       setBusy(true);
-      return ctl('lmkd-restore').then(function () {
+      return ctl('lmkd-restore', 30000).then(function () {
         MM.toast(t('lmkdRestoredToast'));
         state.lmkdLoaded = false;
         return refreshStatus(true);
@@ -813,6 +938,12 @@
       service: status.vendor_swap_service || 'vendor.swap-hal',
       state: stateLabel
     });
+    var startBtn = $('z-vendor-start-now');
+    if (startBtn) {
+      var blocked = status.vendor_swap_stop === 'true';
+      startBtn.disabled = blocked || !state.bridge;
+      startBtn.title = blocked ? t('vendorStartBlocked') : '';
+    }
   }
 
   function populateVendor(status) {
@@ -830,7 +961,7 @@
       return;
     }
     ctl('set STOP_VENDOR_SWAP ' + (enabled ? 'true' : 'false')).then(function () {
-      MM.toast(t('saved'));
+      MM.toast(enabled ? t('vendorBootSaved') : t('saved'));
       return refreshStatus(true);
     }).catch(function (err) {
       if (el) el.checked = !enabled;
@@ -847,7 +978,7 @@
       if (!ok) return;
       setBusy(true);
       return ctl('vendor-stop').then(function () {
-        return ctl('apply');
+        return ctl('apply', 120000);
       }).then(function () {
         MM.toast(t('vendorStoppedToast'));
         return refreshStatus(true);
@@ -863,6 +994,10 @@
   function startVendorNow() {
     if (!state.bridge) {
       MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    if (state.status && state.status.vendor_swap_stop === 'true') {
+      MM.toast(t('vendorStartBlocked'), 'err');
       return;
     }
     MM.confirm(t('vendorStartConfirm')).then(function (ok) {
@@ -959,41 +1094,8 @@
     }
 
     if (hint) {
-      if (!supported) {
-        hint.textContent = t('hintUnsupported');
-      } else if (!configured) {
-        hint.textContent = t('hintNotConfigured');
-      } else if (!enabled) {
-        hint.textContent = t('hintDisabled');
-      } else if (!applied) {
-        var target = targetMb(status);
-        var current = num(status.disksize_mb, 0);
-        var reason = status.applied_reason || '';
-        if (reason === 'size') {
-          hint.textContent = t('hintReasonSize', {
-            cur: formatSize(current, state.lang),
-            target: formatSize(target, state.lang)
-          });
-        } else if (reason === 'algo') {
-          hint.textContent = t('hintReasonAlgo', {
-            cur: status.algo_effective || '—',
-            target: status.algo_target || '—'
-          });
-        } else if (reason === 'mem_limit') {
-          hint.textContent = t('hintReasonMemLimit', {
-            cur: status.mem_limit_mb || '0',
-            target: status.mem_limit_cfg_mb || '0'
-          });
-        } else if (reason === 'vm') {
-          hint.textContent = t('hintReasonVm', { key: status.vm_fail_key || 'vm.*' });
-        } else if (reason === 'swap_off') {
-          hint.textContent = t('hintReasonSwapOff');
-        } else {
-          hint.textContent = t('hintNotApplied');
-        }
-      } else {
-        hint.textContent = t('hintEnabled');
-      }
+      var hintView = statusHint(status, state.lang);
+      hint.textContent = t(hintView.key, hintView.params);
     }
     if (otherSwap) {
       if (status.other_swap === '1') {
@@ -1014,6 +1116,7 @@
       }
     }
     if (version) version.textContent = t('version') + ' ' + (status.version || '—');
+    populateDevices(status);
     renderLmkd(status);
     renderVendor(status);
     syncSupported();
@@ -1025,7 +1128,7 @@
       return Promise.resolve();
     }
     if (!force && (document.hidden || !isActive())) return Promise.resolve();
-    return MM.run("sh '" + state.modDir + "/bin/zramctl' status 2>&1").then(function (out) {
+    return MM.run("sh '" + state.modDir + "/bin/zramctl' status 2>&1", 10000).then(function (out) {
       state.status = parseStatus(out);
       renderStatus();
       if (!state.formLoaded) populateForm(state.status);
@@ -1042,8 +1145,8 @@
     });
   }
 
-  function ctl(args) {
-    return MM.run("sh '" + state.modDir + "/bin/zramctl' " + args);
+  function ctl(args, timeoutMs) {
+    return MM.run("sh '" + state.modDir + "/bin/zramctl' " + args, timeoutMs || 10000);
   }
 
   function saveKey(key, value) {
@@ -1072,7 +1175,7 @@
         return;
       }
       setBusy(true);
-      return ctl(enabled ? 'enable' : 'disable').then(function () {
+      return ctl(enabled ? 'enable' : 'disable', 120000).then(function () {
         MM.toast(enabled ? t('enabledToast') : t('disabledToast'));
         return refreshStatus(true);
       }).catch(function (err) {
@@ -1179,6 +1282,14 @@
       MM.toast(t('error', { e: value }), 'err');
       return;
     }
+    if (value !== '' && key === 'PRIORITY' && Number(value) > 32767) {
+      MM.toast(t('error', { e: value }), 'err');
+      return;
+    }
+    if (value !== '' && key === 'MEM_LIMIT_MB' && Number(value) > 2097152) {
+      MM.toast(t('error', { e: value }), 'err');
+      return;
+    }
     saveKey(key, value);
   }
 
@@ -1206,7 +1317,7 @@
       var proceed = needConfirm ? MM.confirm(needConfirm) : Promise.resolve(true);
       return proceed.then(function (ok) {
         if (!ok) return;
-        return ctl('apply').then(function () {
+        return ctl('apply', 120000).then(function () {
           MM.toast(t('appliedToast'));
           return refreshStatus(true);
         }).catch(function (err) {
@@ -1227,7 +1338,7 @@
     MM.confirm(t('confirmRestore')).then(function (ok) {
       if (!ok) return;
       setBusy(true);
-      return ctl('restore').then(function () {
+      return ctl('restore', 120000).then(function () {
         MM.toast(t('restoredToast'));
         state.formLoaded = false;
         return refreshStatus(true);
@@ -1250,7 +1361,7 @@
     MM.confirm(t('confirmSwapOff')).then(function (ok) {
       if (!ok) return;
       setBusy(true);
-      return ctl('disable').then(function () {
+      return ctl('disable', 120000).then(function () {
         MM.toast(t('disabledToast'));
         state.formLoaded = false;
         return refreshStatus(true);
@@ -1366,6 +1477,9 @@
     });
     $('z-vendor-stop-now').addEventListener('click', stopVendorNow);
     $('z-vendor-start-now').addEventListener('click', startVendorNow);
+    $('z-device-select').addEventListener('change', function (event) {
+      saveDevice(event.target.value);
+    });
     document.addEventListener('visibilitychange', function () {
       if (!document.hidden && state.bridge) refreshStatus(false);
     });

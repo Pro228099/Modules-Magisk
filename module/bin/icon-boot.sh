@@ -19,6 +19,17 @@ AP=$(command -v app_process 2>/dev/null || command -v app_process64 2>/dev/null)
 [ -n "$AP" ] || exit 0
 mkdir -p "$ICON_DIR" 2>/dev/null || exit 0
 
+LOCK=$ICON_DIR/.lock
+if ! mkdir "$LOCK" 2>/dev/null; then
+  _lp=$(cat "$LOCK/pid" 2>/dev/null)
+  case "$_lp" in ''|*[!0-9]*) _lp= ;; esac
+  [ -n "$_lp" ] && kill -0 "$_lp" 2>/dev/null && exit 0
+  rm -rf "$LOCK" 2>/dev/null
+  mkdir "$LOCK" 2>/dev/null || exit 0
+fi
+printf '%s\n' "$$" >"$LOCK/pid" 2>/dev/null
+trap 'rm -rf "$LOCK" 2>/dev/null' 0 1 2 15
+
 if [ "${1:-}" != "--now" ]; then
   i=0
   while [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ] && [ "$i" -lt 90 ]; do
@@ -44,5 +55,6 @@ fi
 
 printf '%s start ap=%s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$AP" >>"$LOG" 2>/dev/null
 CLASSPATH="$DEX" "$AP" /system/bin com.modulesmagisk.AppIcons "$ICON_DIR" >>"$LOG" 2>&1
+find "$ICON_DIR" -maxdepth 1 -name '*.png' -mtime +30 -delete 2>/dev/null || true
 COUNT=$(ls "$ICON_DIR"/*.png 2>/dev/null | wc -l | tr -d ' ')
 printf '%s done count=%s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$COUNT" >>"$LOG" 2>/dev/null
