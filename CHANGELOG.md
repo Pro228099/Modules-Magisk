@@ -1,3 +1,7 @@
+## v2.3.1 (2026-12-19)
+
+- fix(zram): explain why applied=0 in the UI and status
+
 ## v2.3.0 (2026-12-19)
 
 - feat(lmkd): add gentle LMKD relaxation presets to Zram
