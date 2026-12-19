@@ -1,3 +1,7 @@
+## v2.1.15 (2026-12-19)
+
+- fix(tasks): drop unsupported deviceidle whitelist -s
+
 ## v2.1.14 (2026-12-19)
 
 - fix(tasks): remove system allowlist entries on autostart disable
