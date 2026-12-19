@@ -19,6 +19,7 @@ fi
 # --- Zram: применить после вендорской настройки swap (late_start) ---
 if [ -f "$MODDIR/bin/zramctl" ]; then
   sh "$MODDIR/bin/zramctl" apply --boot >/dev/null 2>&1
+  sh "$MODDIR/bin/zramctl" lmkd-apply --late >/dev/null 2>&1
 fi
 
 # --- Migration: stop the removed Private DNS daemon and restore its setting ---

@@ -13,6 +13,8 @@ CONF=${ZRAM_CONF:-$DATA_DIR/zram.conf}
 LOG=${ZRAM_LOG:-$DATA_DIR/zram.log}
 ORIG=$DATA_DIR/original
 ORIG_VM=$DATA_DIR/original.vm
+LMKD_ORIG=$DATA_DIR/lmkd.original
+LMKD_RESTART_FLAG=$DATA_DIR/lmkd.restart
 
 SYS_BLOCK=${ZRAM_SYS_BLOCK:-/sys/block}
 SWAPS_FILE=${ZRAM_SWAPS_FILE:-/proc/swaps}
@@ -25,6 +27,9 @@ MKSWAP_BIN=${ZRAM_MKSWAP_BIN:-mkswap}
 SWAPON_BIN=${ZRAM_SWAPON_BIN:-swapon}
 SWAPOFF_BIN=${ZRAM_SWAPOFF_BIN:-swapoff}
 RESET_BIN=${ZRAM_RESET_BIN:-}
+GETPROP_BIN=${ZRAM_GETPROP_BIN:-getprop}
+SETPROP_BIN=${ZRAM_SETPROP_BIN:-setprop}
+RESETPROP_BIN=${ZRAM_RESETPROP_BIN:-}
 
 MB_BYTES=1048576
 
@@ -63,6 +68,21 @@ zram_write_defaults() {
     printf 'VFS_CACHE_PRESSURE=\n'
     printf 'WATERMARK_BOOST_FACTOR=\n'
     printf 'WATERMARK_SCALE_FACTOR=\n'
+    printf 'LMKD_ENABLED=false\n'
+    printf 'LMKD_PRESET=light\n'
+    printf 'LMKD_AUTO_START=true\n'
+    printf 'LMKD_USE_PSI=\n'
+    printf 'LMKD_SWAP_FREE_LOW=\n'
+    printf 'LMKD_PSI_PARTIAL_MS=\n'
+    printf 'LMKD_PSI_COMPLETE_MS=\n'
+    printf 'LMKD_THR_MIN=\n'
+    printf 'LMKD_THR_MAX=\n'
+    printf 'LMKD_CRITICAL_UPGRADE=\n'
+    printf 'LMKD_UPGRADE_PRESSURE=\n'
+    printf 'LMKD_DOWNGRADE_PRESSURE=\n'
+    printf 'LMKD_KILL_HEAVIEST=\n'
+    printf 'LMKD_KILL_TIMEOUT_MS=\n'
+    printf 'LMKD_USE_MINFREE=\n'
   } >"$CONF"
   chmod 600 "$CONF" 2>/dev/null
 }
@@ -82,6 +102,21 @@ zram_load() {
   VFS_CACHE_PRESSURE=
   WATERMARK_BOOST_FACTOR=
   WATERMARK_SCALE_FACTOR=
+  LMKD_ENABLED=false
+  LMKD_PRESET=light
+  LMKD_AUTO_START=true
+  LMKD_USE_PSI=
+  LMKD_SWAP_FREE_LOW=
+  LMKD_PSI_PARTIAL_MS=
+  LMKD_PSI_COMPLETE_MS=
+  LMKD_THR_MIN=
+  LMKD_THR_MAX=
+  LMKD_CRITICAL_UPGRADE=
+  LMKD_UPGRADE_PRESSURE=
+  LMKD_DOWNGRADE_PRESSURE=
+  LMKD_KILL_HEAVIEST=
+  LMKD_KILL_TIMEOUT_MS=
+  LMKD_USE_MINFREE=
 
   [ -f "$CONF" ] || return 0
   while IFS='=' read -r _k _v || [ -n "$_k" ]; do
@@ -123,6 +158,37 @@ zram_load() {
         ;;
       WATERMARK_SCALE_FACTOR)
         case "$_v" in '') WATERMARK_SCALE_FACTOR= ;; *[!0-9]*) ;; *) [ "$_v" -le 1000000 ] && WATERMARK_SCALE_FACTOR=$_v ;; esac
+        ;;
+      LMKD_ENABLED) case "$_v" in true|false) LMKD_ENABLED=$_v ;; esac ;;
+      LMKD_AUTO_START) case "$_v" in true|false) LMKD_AUTO_START=$_v ;; esac ;;
+      LMKD_PRESET) case "$_v" in light|balanced|aggressive|custom) LMKD_PRESET=$_v ;; esac ;;
+      LMKD_USE_PSI) case "$_v" in true|false|'') LMKD_USE_PSI=$_v ;; esac ;;
+      LMKD_CRITICAL_UPGRADE) case "$_v" in true|false|'') LMKD_CRITICAL_UPGRADE=$_v ;; esac ;;
+      LMKD_KILL_HEAVIEST) case "$_v" in true|false|'') LMKD_KILL_HEAVIEST=$_v ;; esac ;;
+      LMKD_USE_MINFREE) case "$_v" in true|false|'') LMKD_USE_MINFREE=$_v ;; esac ;;
+      LMKD_SWAP_FREE_LOW)
+        case "$_v" in '') LMKD_SWAP_FREE_LOW= ;; *[!0-9]*) ;; *) [ "$_v" -le 100 ] && LMKD_SWAP_FREE_LOW=$_v ;; esac
+        ;;
+      LMKD_PSI_PARTIAL_MS)
+        case "$_v" in '') LMKD_PSI_PARTIAL_MS= ;; *[!0-9]*) ;; *) [ "$_v" -le 10000 ] && LMKD_PSI_PARTIAL_MS=$_v ;; esac
+        ;;
+      LMKD_PSI_COMPLETE_MS)
+        case "$_v" in '') LMKD_PSI_COMPLETE_MS= ;; *[!0-9]*) ;; *) [ "$_v" -le 10000 ] && LMKD_PSI_COMPLETE_MS=$_v ;; esac
+        ;;
+      LMKD_THR_MIN)
+        case "$_v" in '') LMKD_THR_MIN= ;; *[!0-9]*) ;; *) [ "$_v" -le 100 ] && LMKD_THR_MIN=$_v ;; esac
+        ;;
+      LMKD_THR_MAX)
+        case "$_v" in '') LMKD_THR_MAX= ;; *[!0-9]*) ;; *) [ "$_v" -le 100 ] && LMKD_THR_MAX=$_v ;; esac
+        ;;
+      LMKD_UPGRADE_PRESSURE)
+        case "$_v" in '') LMKD_UPGRADE_PRESSURE= ;; *[!0-9]*) ;; *) [ "$_v" -le 100 ] && LMKD_UPGRADE_PRESSURE=$_v ;; esac
+        ;;
+      LMKD_DOWNGRADE_PRESSURE)
+        case "$_v" in '') LMKD_DOWNGRADE_PRESSURE= ;; *[!0-9]*) ;; *) [ "$_v" -le 100 ] && LMKD_DOWNGRADE_PRESSURE=$_v ;; esac
+        ;;
+      LMKD_KILL_TIMEOUT_MS)
+        case "$_v" in '') LMKD_KILL_TIMEOUT_MS= ;; *[!0-9]*) ;; *) [ "$_v" -le 10000 ] && LMKD_KILL_TIMEOUT_MS=$_v ;; esac
         ;;
     esac
   done <"$CONF"
@@ -374,6 +440,228 @@ zram_restore_vm() {
     fi
   done <"$ORIG_VM"
   rm -f "$ORIG_VM"
+}
+
+zram_find_resetprop() {
+  if [ -n "$RESETPROP_BIN" ] && [ -x "$RESETPROP_BIN" ]; then
+    printf '%s\n' "$RESETPROP_BIN"
+    return 0
+  fi
+  _rp=$(command -v resetprop 2>/dev/null)
+  if [ -n "$_rp" ]; then
+    printf '%s\n' "$_rp"
+    return 0
+  fi
+  for _rp in /data/adb/magisk/resetprop /data/adb/ksu/bin/resetprop /data/adb/ap/bin/resetprop; do
+    if [ -x "$_rp" ]; then
+      printf '%s\n' "$_rp"
+      return 0
+    fi
+  done
+  return 1
+}
+
+zram_getprop() {
+  "$GETPROP_BIN" "$1" 2>/dev/null | tr -d '\r'
+}
+
+zram_lmkd_keys() {
+  printf '%s\n' \
+    LMKD_USE_PSI LMKD_SWAP_FREE_LOW LMKD_PSI_PARTIAL_MS LMKD_PSI_COMPLETE_MS \
+    LMKD_THR_MIN LMKD_THR_MAX LMKD_CRITICAL_UPGRADE LMKD_UPGRADE_PRESSURE \
+    LMKD_DOWNGRADE_PRESSURE LMKD_KILL_HEAVIEST LMKD_KILL_TIMEOUT_MS LMKD_USE_MINFREE
+}
+
+zram_lmkd_prop() {
+  case "$1" in
+    LMKD_USE_PSI) printf 'ro.lmk.use_psi\n' ;;
+    LMKD_SWAP_FREE_LOW) printf 'ro.lmk.swap_free_low_percentage\n' ;;
+    LMKD_PSI_PARTIAL_MS) printf 'ro.lmk.psi_partial_stall_ms\n' ;;
+    LMKD_PSI_COMPLETE_MS) printf 'ro.lmk.psi_complete_stall_ms\n' ;;
+    LMKD_THR_MIN) printf 'ro.lmk.thr_min\n' ;;
+    LMKD_THR_MAX) printf 'ro.lmk.thr_max\n' ;;
+    LMKD_CRITICAL_UPGRADE) printf 'ro.lmk.critical_upgrade\n' ;;
+    LMKD_UPGRADE_PRESSURE) printf 'ro.lmk.upgrade_pressure\n' ;;
+    LMKD_DOWNGRADE_PRESSURE) printf 'ro.lmk.downgrade_pressure\n' ;;
+    LMKD_KILL_HEAVIEST) printf 'ro.lmk.kill_heaviest_task\n' ;;
+    LMKD_KILL_TIMEOUT_MS) printf 'ro.lmk.kill_timeout_ms\n' ;;
+    LMKD_USE_MINFREE) printf 'ro.lmk.use_minfree_levels\n' ;;
+  esac
+}
+
+zram_lmkd_config() {
+  case "$1" in
+    LMKD_USE_PSI) printf '%s\n' "$LMKD_USE_PSI" ;;
+    LMKD_SWAP_FREE_LOW) printf '%s\n' "$LMKD_SWAP_FREE_LOW" ;;
+    LMKD_PSI_PARTIAL_MS) printf '%s\n' "$LMKD_PSI_PARTIAL_MS" ;;
+    LMKD_PSI_COMPLETE_MS) printf '%s\n' "$LMKD_PSI_COMPLETE_MS" ;;
+    LMKD_THR_MIN) printf '%s\n' "$LMKD_THR_MIN" ;;
+    LMKD_THR_MAX) printf '%s\n' "$LMKD_THR_MAX" ;;
+    LMKD_CRITICAL_UPGRADE) printf '%s\n' "$LMKD_CRITICAL_UPGRADE" ;;
+    LMKD_UPGRADE_PRESSURE) printf '%s\n' "$LMKD_UPGRADE_PRESSURE" ;;
+    LMKD_DOWNGRADE_PRESSURE) printf '%s\n' "$LMKD_DOWNGRADE_PRESSURE" ;;
+    LMKD_KILL_HEAVIEST) printf '%s\n' "$LMKD_KILL_HEAVIEST" ;;
+    LMKD_KILL_TIMEOUT_MS) printf '%s\n' "$LMKD_KILL_TIMEOUT_MS" ;;
+    LMKD_USE_MINFREE) printf '%s\n' "$LMKD_USE_MINFREE" ;;
+  esac
+}
+
+zram_lmkd_running() {
+  [ "$(zram_getprop init.svc.lmkd)" = running ]
+}
+
+zram_lmkd_restart() {
+  if "$SETPROP_BIN" ctl.restart lmkd >/dev/null 2>&1; then
+    zram_log "lmkd restarted"
+    return 0
+  fi
+  "$SETPROP_BIN" ctl.stop lmkd >/dev/null 2>&1
+  sleep 0.5 2>/dev/null || sleep 1
+  "$SETPROP_BIN" ctl.start lmkd >/dev/null 2>&1
+  zram_log "lmkd restarted via stop/start"
+  return 0
+}
+
+zram_lmkd_setprop() {
+  _lp=$1
+  _lv=$2
+  _rp=$(zram_find_resetprop 2>/dev/null) || _rp=""
+  if [ -z "$_rp" ]; then
+    zram_log "resetprop not found"
+    return 1
+  fi
+  if [ -n "$_lv" ]; then
+    if "$_rp" -n "$_lp" "$_lv" >/dev/null 2>&1; then
+      zram_log "lmkd $_lp=$_lv"
+      return 0
+    fi
+  else
+    if "$_rp" --delete "$_lp" >/dev/null 2>&1 || "$_rp" -n "$_lp" "" >/dev/null 2>&1; then
+      zram_log "lmkd $_lp reset"
+      return 0
+    fi
+  fi
+  zram_log "lmkd $_lp write failed"
+  return 1
+}
+
+zram_lmkd_save_original() {
+  [ -f "$LMKD_ORIG" ] || : >"$LMKD_ORIG"
+  for _lk in $(zram_lmkd_keys); do
+    _lv=$(zram_lmkd_config "$_lk")
+    [ -n "$_lv" ] || continue
+    _lp=$(zram_lmkd_prop "$_lk")
+    [ -n "$_lp" ] || continue
+    if grep -q "^$_lp=" "$LMKD_ORIG" 2>/dev/null; then
+      continue
+    fi
+    _lcur=$(zram_getprop "$_lp")
+    printf '%s=%s\n' "$_lp" "$_lcur" >>"$LMKD_ORIG"
+  done
+  chmod 600 "$LMKD_ORIG" 2>/dev/null
+}
+
+zram_lmkd_restore_impl() {
+  if [ -f "$LMKD_ORIG" ]; then
+    while IFS='=' read -r _lp _lv || [ -n "$_lp" ]; do
+      [ -n "$_lp" ] || continue
+      zram_lmkd_setprop "$_lp" "$_lv"
+    done <"$LMKD_ORIG"
+    rm -f "$LMKD_ORIG"
+  fi
+  if zram_lmkd_running; then
+    zram_lmkd_restart
+  fi
+  zram_log "lmkd restored"
+}
+
+zram_lmkd_apply() {
+  _lmode=${1:-}
+  zram_load
+  zram_init_dirs
+  if [ "$LMKD_ENABLED" != true ]; then
+    rm -f "$LMKD_RESTART_FLAG"
+    if [ "$_lmode" = --boot ] || [ "$_lmode" = --late ]; then
+      zram_log "lmkd disabled, skip"
+      return 0
+    fi
+    zram_lmkd_restore_impl
+    printf 'ok\n'
+    return 0
+  fi
+  if { [ "$_lmode" = --boot ] || [ "$_lmode" = --late ]; } && [ "$LMKD_AUTO_START" != true ]; then
+    rm -f "$LMKD_RESTART_FLAG"
+    zram_log "lmkd auto_start off, skip"
+    return 0
+  fi
+
+  _was_running=0
+  zram_lmkd_running && _was_running=1
+  zram_lmkd_save_original
+  for _lk in $(zram_lmkd_keys); do
+    _lv=$(zram_lmkd_config "$_lk")
+    [ -n "$_lv" ] || continue
+    _lp=$(zram_lmkd_prop "$_lk")
+    [ -n "$_lp" ] || continue
+    zram_lmkd_setprop "$_lp" "$_lv" || zram_log "lmkd $_lk apply failed"
+  done
+
+  if [ "$_lmode" = --boot ]; then
+    # post-fs-data must not call setprop (it can deadlock boot). If lmkd is
+    # already running, defer the restart to service.sh.
+    if [ "$_was_running" = 1 ]; then
+      : >"$LMKD_RESTART_FLAG"
+      zram_log "lmkd applied; restart deferred to service.sh"
+    else
+      zram_log "lmkd applied; lmkd will read properties at start"
+    fi
+  elif [ "$_lmode" = --late ]; then
+    if [ -f "$LMKD_RESTART_FLAG" ] && zram_lmkd_running; then
+      rm -f "$LMKD_RESTART_FLAG"
+      zram_lmkd_restart
+    else
+      rm -f "$LMKD_RESTART_FLAG"
+      zram_log "lmkd applied; restart not needed"
+    fi
+  else
+    rm -f "$LMKD_RESTART_FLAG"
+    if zram_lmkd_running; then
+      zram_lmkd_restart
+    fi
+  fi
+  zram_log "lmkd applied: preset $LMKD_PRESET"
+  printf 'ok\n'
+}
+
+zram_lmkd_status() {
+  _lr=0
+  zram_lmkd_running && _lr=1
+  _la=1
+  if [ "$LMKD_ENABLED" = true ]; then
+    for _lk in $(zram_lmkd_keys); do
+      _lv=$(zram_lmkd_config "$_lk")
+      [ -n "$_lv" ] || continue
+      _lp=$(zram_lmkd_prop "$_lk")
+      _lcur=$(zram_getprop "$_lp")
+      if [ "$_lcur" != "$_lv" ]; then
+        _la=0
+        break
+      fi
+    done
+  fi
+  printf 'lmkd_running=%s\n' "$_lr"
+  printf 'lmkd_enabled=%s\n' "$LMKD_ENABLED"
+  printf 'lmkd_preset=%s\n' "$LMKD_PRESET"
+  printf 'lmkd_auto_start=%s\n' "$LMKD_AUTO_START"
+  printf 'lmkd_applied=%s\n' "$_la"
+  for _lk in $(zram_lmkd_keys); do
+    _ln=$(printf '%s' "$_lk" | tr 'A-Z' 'a-z' | sed 's/^lmkd_//')
+    _lv=$(zram_lmkd_config "$_lk")
+    _lp=$(zram_lmkd_prop "$_lk")
+    _lcur=$(zram_getprop "$_lp")
+    printf 'lmkd_%s=%s\n' "$_ln" "$_lv"
+    printf 'lmkd_cur_%s=%s\n' "$_ln" "$_lcur"
+  done
 }
 
 zram_save_original() {
@@ -700,6 +988,7 @@ cmd_status() {
   printf 'watermark_scale_factor=%s\n' "$WATERMARK_SCALE_FACTOR"
   printf 'applied=%s\n' "$(zram_applied)"
   printf 'original_saved=%s\n' "$_orig_saved"
+  zram_lmkd_status
   printf 'version=%s\n' "$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1)"
 }
 
@@ -797,6 +1086,7 @@ cmd_uninstall() {
       zram_log "swapoff failed during uninstall"
     fi
   fi
+  zram_lmkd_restore_impl
   zram_restore_vm
   zram_log "module removed: swap disabled"
   printf 'ok\n'
@@ -831,6 +1121,36 @@ cmd_set() {
         exit 2
       fi
       ;;
+    LMKD_ENABLED|LMKD_AUTO_START)
+      case "$_val" in true|false) ;; *) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;; esac
+      ;;
+    LMKD_PRESET)
+      case "$_val" in light|balanced|aggressive|custom) ;; *) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;; esac
+      ;;
+    LMKD_USE_PSI|LMKD_CRITICAL_UPGRADE|LMKD_KILL_HEAVIEST|LMKD_USE_MINFREE)
+      case "$_val" in true|false|'') ;; *) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;; esac
+      ;;
+    LMKD_SWAP_FREE_LOW)
+      case "$_val" in
+        '') ;;
+        *[!0-9]*) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;;
+      esac
+      if [ -n "$_val" ] && [ "$_val" -gt 100 ]; then printf 'bad value for %s\n' "$_key" >&2; exit 2; fi
+      ;;
+    LMKD_PSI_PARTIAL_MS|LMKD_PSI_COMPLETE_MS|LMKD_KILL_TIMEOUT_MS)
+      case "$_val" in
+        '') ;;
+        *[!0-9]*) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;;
+      esac
+      if [ -n "$_val" ] && [ "$_val" -gt 10000 ]; then printf 'bad value for %s\n' "$_key" >&2; exit 2; fi
+      ;;
+    LMKD_THR_MIN|LMKD_THR_MAX|LMKD_UPGRADE_PRESSURE|LMKD_DOWNGRADE_PRESSURE)
+      case "$_val" in
+        '') ;;
+        *[!0-9]*) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;;
+      esac
+      if [ -n "$_val" ] && [ "$_val" -gt 100 ]; then printf 'bad value for %s\n' "$_key" >&2; exit 2; fi
+      ;;
     ALGO)
       if ! printf '%s' "$_val" | grep -Eq '^(auto|[a-z0-9][a-z0-9_-]*)$'; then
         printf 'bad value for %s\n' "$_key" >&2
@@ -856,6 +1176,11 @@ cmd_set() {
   elif [ "$_key" = ENABLED ]; then
     zram_save_key CONFIGURED true
   fi
+  case "$_key" in
+    LMKD_USE_PSI|LMKD_SWAP_FREE_LOW|LMKD_PSI_PARTIAL_MS|LMKD_PSI_COMPLETE_MS|LMKD_THR_MIN|LMKD_THR_MAX|LMKD_CRITICAL_UPGRADE|LMKD_UPGRADE_PRESSURE|LMKD_DOWNGRADE_PRESSURE|LMKD_KILL_HEAVIEST|LMKD_KILL_TIMEOUT_MS|LMKD_USE_MINFREE)
+      zram_save_key LMKD_PRESET custom
+      ;;
+  esac
   printf 'ok\n'
 }
 
@@ -870,6 +1195,44 @@ cmd_preset() {
   esac
   zram_save_key SIZE_PERCENT "$_pct"
   zram_save_key SIZE_MB "$_mb"
+  printf 'ok\n'
+}
+
+cmd_lmkd_preset() {
+  _lp=${1:-}
+  case "$_lp" in
+    light) _lsfl=5; _lsp=100; _lsc=1000 ;;
+    balanced) _lsfl=3; _lsp=150; _lsc=1200 ;;
+    aggressive) _lsfl=2; _lsp=200; _lsc=1500 ;;
+    custom)
+      zram_save_key LMKD_PRESET custom
+      printf 'ok\n'
+      return 0
+      ;;
+    *) printf 'unknown preset: %s\n' "$_lp" >&2; exit 2 ;;
+  esac
+  zram_save_key LMKD_PRESET "$_lp"
+  zram_save_key LMKD_USE_PSI true
+  zram_save_key LMKD_SWAP_FREE_LOW "$_lsfl"
+  zram_save_key LMKD_PSI_PARTIAL_MS "$_lsp"
+  zram_save_key LMKD_PSI_COMPLETE_MS "$_lsc"
+  zram_save_key LMKD_CRITICAL_UPGRADE false
+  zram_save_key LMKD_USE_MINFREE false
+  zram_save_key LMKD_THR_MIN ""
+  zram_save_key LMKD_THR_MAX ""
+  zram_save_key LMKD_UPGRADE_PRESSURE ""
+  zram_save_key LMKD_DOWNGRADE_PRESSURE ""
+  zram_save_key LMKD_KILL_HEAVIEST ""
+  zram_save_key LMKD_KILL_TIMEOUT_MS ""
+  printf 'ok\n'
+}
+
+cmd_lmkd_restore() {
+  zram_load
+  zram_init_dirs
+  zram_lmkd_restore_impl
+  zram_save_key LMKD_ENABLED false
+  zram_save_key LMKD_AUTO_START false
   printf 'ok\n'
 }
 
@@ -892,12 +1255,20 @@ zramctl — swap в сжатой памяти (zram)
   preset NAME         economy|balanced|aggressive|system
   restore             вернуть системные настройки zram
   uninstall           выключить swap перед удалением модуля
+  lmkd-preset NAME    light|balanced|aggressive|custom
+  lmkd-apply [--boot] применить LMKD (--boot для post-fs-data)
+  lmkd-restore        вернуть системные LMKD
   log [N]             последние N строк лога
   version             версия модуля
 
 Ключи: ENABLED AUTO_START CONFIGURED DEVICE SIZE_PERCENT SIZE_MB ALGO
         PRIORITY MEM_LIMIT_MB SWAPPINESS PAGE_CLUSTER VFS_CACHE_PRESSURE
         WATERMARK_BOOST_FACTOR WATERMARK_SCALE_FACTOR
+        LMKD_ENABLED LMKD_PRESET LMKD_AUTO_START LMKD_USE_PSI
+        LMKD_SWAP_FREE_LOW LMKD_PSI_PARTIAL_MS LMKD_PSI_COMPLETE_MS
+        LMKD_THR_MIN LMKD_THR_MAX LMKD_CRITICAL_UPGRADE LMKD_UPGRADE_PRESSURE
+        LMKD_DOWNGRADE_PRESSURE LMKD_KILL_HEAVIEST LMKD_KILL_TIMEOUT_MS
+        LMKD_USE_MINFREE
 EOF
 }
 
@@ -910,6 +1281,9 @@ case "${1:-status}" in
   preset) cmd_preset "${2:-}" ;;
   restore) cmd_restore ;;
   uninstall) cmd_uninstall ;;
+  lmkd-preset) cmd_lmkd_preset "${2:-}" ;;
+  lmkd-apply) zram_lmkd_apply "${2:-}" ;;
+  lmkd-restore) cmd_lmkd_restore ;;
   log) cmd_log "${2:-200}" ;;
   version) sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1 ;;
   -h|--help|help) usage ;;

@@ -226,7 +226,30 @@
       sizeHintSystemEmpty: 'Системного zram нет. При включении будет создан размер 50% RAM.',
       sizeHintCustom: '{mb} МБ. Максимум для этого устройства — {max} МБ (200% RAM).',
       sizeHintTarget: '≈ {mb} МБ ({pct}% RAM).',
-      noOriginal: 'Нет сохранённого системного состояния. Перезагрузите устройство или включите модуль заново.'
+      noOriginal: 'Нет сохранённого системного состояния. Перезагрузите устройство или включите модуль заново.',
+      lmkdTitle: 'LMKD — мягкое ослабление (осторожно)',
+      lmkdEnabled: 'Ослаблять LMKD',
+      lmkdEnabledHint: 'LMKD решает, когда убивать приложения. Ослабление даёт zram заполниться сильнее, но слишком сильное может вызвать лаги и OOM.',
+      lmkdBoot: 'Применять при загрузке',
+      lmkdBootHint: 'Выставлять ro.lmk.* в post-fs-data, до старта lmkd.',
+      lmkdPreset: 'Пресет',
+      lmkdPresetLight: 'Мягкое',
+      lmkdPresetBalanced: 'Среднее',
+      lmkdPresetAggressive: 'Сильное',
+      lmkdPresetCustom: 'Свои значения',
+      notChange: 'не менять',
+      lmkdHint: 'Пресеты задают swap_free_low_percentage, psi_partial_stall_ms, psi_complete_stall_ms, use_psi, critical_upgrade и use_minfree_levels. Остальные поля — для тонкой настройки. «Применить LMKD» перезапускает lmkd, чтобы он перечитал свойства; это может кратко повлиять на управление памятью.',
+      lmkdApply: 'Применить LMKD',
+      lmkdRestore: 'Вернуть системные',
+      lmkdRunning: 'LMKD работает',
+      lmkdNotRunning: 'LMKD не найден',
+      lmkdOff: 'ослабление выключено',
+      lmkdApplied: 'применено',
+      lmkdNotApplied: 'не применено',
+      lmkdRestartConfirm: 'Применить настройки LMKD и перезапустить lmkd? Это может кратко повлиять на управление памятью.',
+      lmkdRestoreConfirm: 'Вернуть системные значения ro.lmk.* и выключить ослабление? lmkd будет перезапущен.',
+      lmkdAppliedToast: 'LMKD обновлён, lmkd перезапущен',
+      lmkdRestoredToast: 'Системные значения LMKD восстановлены'
     },
     en: {
       status: 'Status',
@@ -300,7 +323,30 @@
       sizeHintSystemEmpty: 'There is no system zram. Enabling will create a 50% RAM device.',
       sizeHintCustom: '{mb} MB. The maximum for this device is {max} MB (200% RAM).',
       sizeHintTarget: '≈ {mb} MB ({pct}% RAM).',
-      noOriginal: 'No saved system state. Reboot the device or enable the module again.'
+      noOriginal: 'No saved system state. Reboot the device or enable the module again.',
+      lmkdTitle: 'LMKD — gentle relaxation (careful)',
+      lmkdEnabled: 'Relax LMKD',
+      lmkdEnabledHint: 'LMKD decides when to kill apps. Relaxation lets zram fill more, but too much can cause lag and OOM.',
+      lmkdBoot: 'Apply on boot',
+      lmkdBootHint: 'Set ro.lmk.* in post-fs-data before lmkd starts.',
+      lmkdPreset: 'Preset',
+      lmkdPresetLight: 'Light',
+      lmkdPresetBalanced: 'Balanced',
+      lmkdPresetAggressive: 'Strong',
+      lmkdPresetCustom: 'Custom',
+      notChange: 'do not change',
+      lmkdHint: 'Presets set swap_free_low_percentage, psi_partial_stall_ms, psi_complete_stall_ms, use_psi, critical_upgrade and use_minfree_levels. Other fields are for fine tuning. “Apply LMKD” restarts lmkd so it rereads the properties; this may briefly affect memory management.',
+      lmkdApply: 'Apply LMKD',
+      lmkdRestore: 'Restore system',
+      lmkdRunning: 'LMKD is running',
+      lmkdNotRunning: 'LMKD not found',
+      lmkdOff: 'relaxation is off',
+      lmkdApplied: 'applied',
+      lmkdNotApplied: 'not applied',
+      lmkdRestartConfirm: 'Apply LMKD settings and restart lmkd? This may briefly affect memory management.',
+      lmkdRestoreConfirm: 'Restore the system ro.lmk.* values and turn relaxation off? lmkd will be restarted.',
+      lmkdAppliedToast: 'LMKD updated, lmkd restarted',
+      lmkdRestoredToast: 'System LMKD values restored'
     }
   };
 
@@ -310,9 +356,23 @@
     modDir: '/data/adb/modules/modules_magisk',
     status: null,
     formLoaded: false,
+    lmkdLoaded: false,
     busy: false,
     inited: false
   };
+
+  var ZRAM_CONTROLS = [
+    'z-enabled', 'z-auto-start', 'z-size-preset', 'z-size-mb', 'z-algo',
+    'z-swappiness', 'z-page-cluster', 'z-priority', 'z-mem-limit',
+    'z-vfs', 'z-wm-boost', 'z-wm-scale', 'z-apply', 'z-restore', 'z-swapoff'
+  ];
+  var LMKD_CONTROLS = [
+    'z-lmkd-enabled', 'z-lmkd-boot', 'z-lmkd-preset', 'z-lmkd-use-psi',
+    'z-lmkd-swap-low', 'z-lmkd-psi-partial', 'z-lmkd-psi-complete',
+    'z-lmkd-critical', 'z-lmkd-minfree', 'z-lmkd-kill-heaviest',
+    'z-lmkd-kill-timeout', 'z-lmkd-thr-min', 'z-lmkd-thr-max',
+    'z-lmkd-upgrade', 'z-lmkd-downgrade', 'z-lmkd-apply', 'z-lmkd-restore'
+  ];
 
   function t(key, params) {
     var table = I18N[state.lang] || I18N.ru;
@@ -342,22 +402,14 @@
 
   function syncSupported() {
     if (state.busy) return;
-    var ok = state.bridge && state.status && state.status.supported === '1';
-    MM.setDisabled([
-      'z-enabled', 'z-auto-start', 'z-size-preset', 'z-size-mb', 'z-algo',
-      'z-swappiness', 'z-page-cluster', 'z-priority', 'z-mem-limit',
-      'z-vfs', 'z-wm-boost', 'z-wm-scale', 'z-apply', 'z-restore', 'z-swapoff'
-    ], !ok);
+    var zramOk = state.bridge && state.status && state.status.supported === '1';
+    MM.setDisabled(ZRAM_CONTROLS, !zramOk);
+    MM.setDisabled(LMKD_CONTROLS, !state.bridge);
   }
 
   function setBusy(value) {
     state.busy = value;
-    MM.setDisabled([
-      'z-enabled', 'z-auto-start', 'z-size-preset', 'z-size-mb', 'z-algo',
-      'z-swappiness', 'z-page-cluster', 'z-priority', 'z-mem-limit',
-      'z-vfs', 'z-wm-boost', 'z-wm-scale', 'z-apply', 'z-restore', 'z-swapoff',
-      'z-refresh', 'z-log-refresh'
-    ], value);
+    MM.setDisabled(ZRAM_CONTROLS.concat(LMKD_CONTROLS).concat(['z-refresh', 'z-log-refresh']), value);
     if (!value) syncSupported();
   }
 
@@ -448,6 +500,185 @@
     state.formLoaded = true;
     updateSizeHint();
     updateAlgoDesc();
+    populateLmkd(status);
+  }
+
+  var LMKD_PRESET_LABELS = {
+    light: 'lmkdPresetLight',
+    balanced: 'lmkdPresetBalanced',
+    aggressive: 'lmkdPresetAggressive',
+    custom: 'lmkdPresetCustom'
+  };
+
+  function renderLmkd(status) {
+    var el = $('z-lmkd-status');
+    if (!el) return;
+    if (!state.bridge) {
+      el.textContent = t('noBridge');
+      return;
+    }
+    if (!status) {
+      el.textContent = t('unknown');
+      return;
+    }
+    if (status.lmkd_running !== '1') {
+      el.textContent = t('lmkdNotRunning');
+      return;
+    }
+    if (status.lmkd_enabled !== 'true') {
+      el.textContent = t('lmkdRunning') + ' · ' + t('lmkdOff');
+      return;
+    }
+    var presetKey = LMKD_PRESET_LABELS[status.lmkd_preset] || 'lmkdPresetCustom';
+    el.textContent = t('lmkdRunning') + ' · ' + t(presetKey) + ' · ' +
+      (status.lmkd_applied === '1' ? t('lmkdApplied') : t('lmkdNotApplied'));
+  }
+
+  function populateLmkd(status) {
+    if (!status) return;
+    var enabled = $('z-lmkd-enabled');
+    var boot = $('z-lmkd-boot');
+    if (!enabled || !boot) return;
+    enabled.checked = status.lmkd_enabled === 'true';
+    boot.checked = status.lmkd_auto_start === 'true';
+    $('z-lmkd-preset').value = status.lmkd_preset || 'light';
+    $('z-lmkd-use-psi').value = status.lmkd_use_psi || '';
+    $('z-lmkd-swap-low').value = status.lmkd_swap_free_low || '';
+    $('z-lmkd-psi-partial').value = status.lmkd_psi_partial_ms || '';
+    $('z-lmkd-psi-complete').value = status.lmkd_psi_complete_ms || '';
+    $('z-lmkd-critical').value = status.lmkd_critical_upgrade || '';
+    $('z-lmkd-minfree').value = status.lmkd_use_minfree || '';
+    $('z-lmkd-kill-heaviest').value = status.lmkd_kill_heaviest || '';
+    $('z-lmkd-kill-timeout').value = status.lmkd_kill_timeout_ms || '';
+    $('z-lmkd-thr-min').value = status.lmkd_thr_min || '';
+    $('z-lmkd-thr-max').value = status.lmkd_thr_max || '';
+    $('z-lmkd-upgrade').value = status.lmkd_upgrade_pressure || '';
+    $('z-lmkd-downgrade').value = status.lmkd_downgrade_pressure || '';
+    state.lmkdLoaded = true;
+    renderLmkd(status);
+  }
+
+  function saveLmkdValue(key, id, numeric) {
+    var el = $(id);
+    if (!el) return;
+    var value = String(el.value || '').trim();
+    if (numeric && value !== '' && !/^\d+$/.test(value)) {
+      MM.toast(t('error', { e: value }), 'err');
+      return;
+    }
+    ctl('set ' + key + ' ' + MM.shQuote(value)).then(function () {
+      MM.toast(t('saved'));
+      var preset = $('z-lmkd-preset');
+      if (preset && key !== 'LMKD_PRESET') preset.value = 'custom';
+      return refreshStatus(true);
+    }).catch(function (err) {
+      MM.toast(err.message || String(err), 'err');
+    });
+  }
+
+  function applyLmkdEnabled(enabled) {
+    var el = $('z-lmkd-enabled');
+    if (!state.bridge) {
+      if (el) el.checked = !enabled;
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    MM.confirm(enabled ? t('lmkdRestartConfirm') : t('lmkdRestoreConfirm')).then(function (ok) {
+      if (!ok) {
+        if (el) el.checked = !enabled;
+        return;
+      }
+      setBusy(true);
+      var first = enabled ? ctl('set LMKD_ENABLED true') : ctl('lmkd-restore');
+      return first.then(function () {
+        if (enabled) return ctl('lmkd-apply');
+      }).then(function () {
+        MM.toast(enabled ? t('lmkdAppliedToast') : t('lmkdRestoredToast'));
+        state.lmkdLoaded = false;
+        return refreshStatus(true);
+      }).catch(function (err) {
+        MM.toast(err.message || String(err), 'err');
+        state.lmkdLoaded = false;
+        return refreshStatus(true);
+      }).then(function () {
+        setBusy(false);
+      });
+    });
+  }
+
+  function applyLmkdBoot(enabled) {
+    var el = $('z-lmkd-boot');
+    if (!state.bridge) {
+      if (el) el.checked = !enabled;
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    ctl('set LMKD_AUTO_START ' + (enabled ? 'true' : 'false')).then(function () {
+      MM.toast(t('saved'));
+      return refreshStatus(true);
+    }).catch(function (err) {
+      if (el) el.checked = !enabled;
+      MM.toast(err.message || String(err), 'err');
+    });
+  }
+
+  function onLmkdPresetChange() {
+    var preset = $('z-lmkd-preset');
+    if (!preset) return;
+    if (!state.bridge) {
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    ctl('lmkd-preset ' + preset.value).then(function () {
+      MM.toast(t('saved'));
+      state.lmkdLoaded = false;
+      return refreshStatus(true);
+    }).catch(function (err) {
+      MM.toast(err.message || String(err), 'err');
+    });
+  }
+
+  function applyLmkdNow() {
+    if (!state.bridge) {
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    var enabled = state.status && state.status.lmkd_enabled === 'true';
+    MM.confirm(enabled ? t('lmkdRestartConfirm') : t('lmkdRestoreConfirm')).then(function (ok) {
+      if (!ok) return;
+      setBusy(true);
+      return ctl('lmkd-apply').then(function () {
+        MM.toast(enabled ? t('lmkdAppliedToast') : t('lmkdRestoredToast'));
+        state.lmkdLoaded = false;
+        return refreshStatus(true);
+      }).catch(function (err) {
+        MM.toast(err.message || String(err), 'err');
+        return refreshStatus(true);
+      }).then(function () {
+        setBusy(false);
+      });
+    });
+  }
+
+  function restoreLmkd() {
+    if (!state.bridge) {
+      MM.toast(t('noBridge'), 'err');
+      return;
+    }
+    MM.confirm(t('lmkdRestoreConfirm')).then(function (ok) {
+      if (!ok) return;
+      setBusy(true);
+      return ctl('lmkd-restore').then(function () {
+        MM.toast(t('lmkdRestoredToast'));
+        state.lmkdLoaded = false;
+        return refreshStatus(true);
+      }).catch(function (err) {
+        MM.toast(err.message || String(err), 'err');
+        return refreshStatus(true);
+      }).then(function () {
+        setBusy(false);
+      });
+    });
   }
 
   function renderStatus() {
@@ -481,6 +712,7 @@
         warning.hidden = !!state.bridge;
         warning.textContent = state.bridge ? '' : t('noBridge');
       }
+      renderLmkd(null);
       syncSupported();
       return;
     }
@@ -555,6 +787,7 @@
       }
     }
     if (version) version.textContent = t('version') + ' ' + (status.version || '—');
+    renderLmkd(status);
     syncSupported();
   }
 
@@ -573,6 +806,7 @@
         updateAlgoDesc();
         updateSizeHint();
       }
+      if (!state.lmkdLoaded) populateLmkd(state.status);
     }).catch(function () {
       state.status = null;
       renderStatus();
@@ -853,6 +1087,51 @@
     $('z-swapoff').addEventListener('click', swapOff);
     $('z-refresh').addEventListener('click', function () { refreshStatus(true); });
     $('z-log-refresh').addEventListener('click', loadLog);
+    $('z-lmkd-enabled').addEventListener('change', function (event) {
+      applyLmkdEnabled(event.target.checked);
+    });
+    $('z-lmkd-boot').addEventListener('change', function (event) {
+      applyLmkdBoot(event.target.checked);
+    });
+    $('z-lmkd-preset').addEventListener('change', onLmkdPresetChange);
+    $('z-lmkd-use-psi').addEventListener('change', function () {
+      saveLmkdValue('LMKD_USE_PSI', 'z-lmkd-use-psi', false);
+    });
+    $('z-lmkd-swap-low').addEventListener('change', function () {
+      saveLmkdValue('LMKD_SWAP_FREE_LOW', 'z-lmkd-swap-low', true);
+    });
+    $('z-lmkd-psi-partial').addEventListener('change', function () {
+      saveLmkdValue('LMKD_PSI_PARTIAL_MS', 'z-lmkd-psi-partial', true);
+    });
+    $('z-lmkd-psi-complete').addEventListener('change', function () {
+      saveLmkdValue('LMKD_PSI_COMPLETE_MS', 'z-lmkd-psi-complete', true);
+    });
+    $('z-lmkd-critical').addEventListener('change', function () {
+      saveLmkdValue('LMKD_CRITICAL_UPGRADE', 'z-lmkd-critical', false);
+    });
+    $('z-lmkd-minfree').addEventListener('change', function () {
+      saveLmkdValue('LMKD_USE_MINFREE', 'z-lmkd-minfree', false);
+    });
+    $('z-lmkd-kill-heaviest').addEventListener('change', function () {
+      saveLmkdValue('LMKD_KILL_HEAVIEST', 'z-lmkd-kill-heaviest', false);
+    });
+    $('z-lmkd-kill-timeout').addEventListener('change', function () {
+      saveLmkdValue('LMKD_KILL_TIMEOUT_MS', 'z-lmkd-kill-timeout', true);
+    });
+    $('z-lmkd-thr-min').addEventListener('change', function () {
+      saveLmkdValue('LMKD_THR_MIN', 'z-lmkd-thr-min', true);
+    });
+    $('z-lmkd-thr-max').addEventListener('change', function () {
+      saveLmkdValue('LMKD_THR_MAX', 'z-lmkd-thr-max', true);
+    });
+    $('z-lmkd-upgrade').addEventListener('change', function () {
+      saveLmkdValue('LMKD_UPGRADE_PRESSURE', 'z-lmkd-upgrade', true);
+    });
+    $('z-lmkd-downgrade').addEventListener('change', function () {
+      saveLmkdValue('LMKD_DOWNGRADE_PRESSURE', 'z-lmkd-downgrade', true);
+    });
+    $('z-lmkd-apply').addEventListener('click', applyLmkdNow);
+    $('z-lmkd-restore').addEventListener('click', restoreLmkd);
     document.addEventListener('visibilitychange', function () {
       if (!document.hidden && state.bridge) refreshStatus(false);
     });

@@ -140,6 +140,31 @@
 - Исходное состояние сохраняется в `/data/adb/modules_magisk/zram/original` и
   `original.vm`; логи — в `zram/zram.log`.
 
+**LMKD — мягкое ослабление.** В блоке «Дополнительно» есть отдельный раздел
+LMKD. Важно: LMKD **не сжимает и не разжимает zram** — он решает, когда убивать
+приложения при нехватке памяти. Ослабление позволяет zram заполниться сильнее и
+реже убивать приложения, но слишком сильное может вызвать лаги и OOM.
+
+- **Пресеты** «Мягкое / Среднее / Сильное» задают
+  `swap_free_low_percentage`, `psi_partial_stall_ms`, `psi_complete_stall_ms`,
+  `use_psi`, `critical_upgrade` и `use_minfree_levels`.
+- **Ручная настройка** — остальные `ro.lmk.*` поля (`thr_min`, `thr_max`,
+  `upgrade_pressure`, `downgrade_pressure`, `kill_heaviest_task`,
+  `kill_timeout_ms`) можно задать вручную; пустое поле = не менять.
+- **«Применять при загрузке»** — свойства выставляются в `post-fs-data` через
+  `resetprop`, до старта lmkd.
+- **«Применить LMKD»** — выставляет свойства сейчас и перезапускает lmkd
+  (`ctl.restart`), чтобы он их перечитал. Это может кратко повлиять на
+  управление памятью.
+- **«Вернуть системные»** — возвращает сохранённые исходные значения
+  `ro.lmk.*` и выключает ослабление. Исходные значения хранятся в
+  `zram/lmkd.original`.
+- LMKD **не отключается**: модуль умеет только ослаблять его. Если прошивка
+  игнорирует `ro.lmk.*` (свои значения зашиты в lmkd), эффекта не будет, но
+  модуль ничего не сломает.
+- Начинайте с «Мягкого» и следите за лагами/перезапусками приложений. Если
+  уменьшаете zram, ослабление LMKD лучше не усиливать.
+
 ### 5. Bluetooth — блокировка медиа-сигналов наушников
 
 Отключает **AVRCP Target**: Bluetooth-устройства (наушники, гарнитуры, авто)
@@ -207,7 +232,7 @@ CI на каждый пуш в `main` поднимает patch-версию, с�
 |-----|------|
 | hosts (config, подписки, кэш, пауза) | `/data/adb/modules_magisk/hosts/` |
 | уведомления (config, state, log, lock) | `/data/adb/modules_magisk/notifications/` |
-| zram (config, log, original, original.vm) | `/data/adb/modules_magisk/zram/` |
+| zram (config, log, original, original.vm, lmkd.original) | `/data/adb/modules_magisk/zram/` |
 | Bluetooth (config, log) | `/data/adb/modules_magisk/bluetooth/` |
 | задачи (бэкап деблоата) | `/data/adb/modules_magisk/tasks/` |
 
@@ -253,9 +278,9 @@ module/
   bin/appicons.dex     helper реальных иконок (собирается CI)
   bin/dns-cleanup.sh   миграция: остановить старый DNS-демон
   bin/btctl            CLI блокировки Bluetooth (AVRCP)
-  bin/zramctl          CLI zram: размер, алгоритм, swappiness, swap
+  bin/zramctl          CLI zram: размер, алгоритм, swappiness, swap, LMKD
   bt.conf              шаблон конфига Bluetooth
-  zram.conf            шаблон конфига Zram
+  zram.conf            шаблон конфига Zram + LMKD
   webroot/             единый WebUI: index.html, style.css,
                        app.js (мост/навигация/i18n), hosts.js,
                        notifications.js, tasks.js, zram.js, bt.js,
@@ -288,6 +313,10 @@ update.json            апдейтер Magisk
   swap до перезагрузки; после удаления прошивка вернёт своё значение при
   следующей загрузке. `mem_limit`, `vm.*` и `watermark_*` зависят от ядра:
   отсутствующие файлы пропускаются. `zram writeback` не поддерживается.
+- LMKD-ослабление зависит от прошивки: часть ROM игнорирует `ro.lmk.*` или
+  задаёт свои значения. Модуль не отключает LMKD. Слишком сильное ослабление
+  может привести к лагам и OOM; начинайте с «Мягкого». Перезапуск lmkd при
+  «Применить LMKD» может кратко повлиять на управление памятью.
 - Реальные иконки извлекает `appicons.dex` через `app_process`; на прошивках,
   где hidden API/`app_process` заблокированы, остаётся буквенный аватар.
 - «Автозапуск» — эвристика: boot-receivers, jobs, alarms, **persistent**
@@ -326,8 +355,9 @@ MIT — см. [LICENSE](LICENSE).
 pause), a silent-mode / Do Not Disturb **scheduler**, a **task manager** (apps
 by PSS, processes, uptime, force-stop/kill, copy list, autostart tab, real icons
 with letter fallback), a **zram** swap tuner (size, algorithm, swappiness,
-priority, memory limit, statistics), a **Bluetooth** media-control blocker and
-a **system-app debloater** with a backup and restore. A bottom **Logs** screen copies a diagnostics bundle. Works on Magisk,
+priority, memory limit, statistics, optional gentle LMKD relaxation with
+presets), a **Bluetooth** media-control blocker and a **system-app debloater**
+with a backup and restore. A bottom **Logs** screen copies a diagnostics bundle. Works on Magisk,
 KernelSU and APatch; Android 8+ (API 26). Auto-updates through `updateJson`.
 Data lives under `/data/adb/modules_magisk/`. Remove the old separate modules
 before installing this one.

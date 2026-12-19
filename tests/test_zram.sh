@@ -14,9 +14,11 @@ DEV=$TMP/dev/block
 VM=$TMP/vm
 CALLS=$TMP/calls
 SWAPS=$TMP/swaps
-mkdir -p "$BIN" "$SYS" "$DEV" "$VM"
+PROPS=$TMP/props
+mkdir -p "$BIN" "$SYS" "$DEV" "$VM" "$PROPS"
 : >"$CALLS"
 : >"$DEV/zram0"
+printf 'running\n' >"$PROPS/init.svc.lmkd"
 
 printf '0\n' >"$SYS/disksize"
 printf 'lzo lz4 [zstd]\n' >"$SYS/comp_algorithm"
@@ -65,6 +67,22 @@ printf 'swapoff %s\n' "$1" >>"$ZRAM_TEST_CALLS"
 tmp="$ZRAM_TEST_SWAPS.tmp"
 awk -v n="$1" 'NR==1 || $1!=n' "$ZRAM_TEST_SWAPS" >"$tmp" && mv "$tmp" "$ZRAM_TEST_SWAPS"
 EOF
+cat >"$BIN/getprop" <<'EOF'
+#!/bin/sh
+cat "$ZRAM_TEST_PROPS/$1" 2>/dev/null
+EOF
+cat >"$BIN/resetprop" <<'EOF'
+#!/bin/sh
+case "$1" in
+  -n) printf '%s' "$3" >"$ZRAM_TEST_PROPS/$2" ;;
+  --delete) rm -f "$ZRAM_TEST_PROPS/$2" ;;
+esac
+printf 'resetprop %s\n' "$*" >>"$ZRAM_TEST_CALLS"
+EOF
+cat >"$BIN/setprop" <<'EOF'
+#!/bin/sh
+printf 'setprop %s %s\n' "$1" "$2" >>"$ZRAM_TEST_CALLS"
+EOF
 chmod +x "$BIN"/*
 
 export PATH=/usr/bin:/bin
@@ -84,6 +102,10 @@ export ZRAM_MKSWAP_BIN="$BIN/mkswap"
 export ZRAM_SWAPON_BIN="$BIN/swapon"
 export ZRAM_SWAPOFF_BIN="$BIN/swapoff"
 export ZRAM_RESET_BIN="$BIN/reset"
+export ZRAM_TEST_PROPS="$PROPS"
+export ZRAM_GETPROP_BIN="$BIN/getprop"
+export ZRAM_SETPROP_BIN="$BIN/setprop"
+export ZRAM_RESETPROP_BIN="$BIN/resetprop"
 
 pass=0
 fail=0
@@ -254,6 +276,104 @@ check 'restore swap active' 1 "$(get swap_active)"
 check 'restore negative priority plain swapon' 'swapon 0' "$(calls | grep '^swapon ' | head -1 | cut -d' ' -f1-2)"
 check 'restore enabled false' false "$(get enabled)"
 check 'restore auto_start false' false "$(get auto_start)"
+
+# --- LMKD defaults ---
+check 'lmkd running' 1 "$(get lmkd_running)"
+check 'lmkd disabled' false "$(get lmkd_enabled)"
+check 'lmkd preset default' light "$(get lmkd_preset)"
+check 'lmkd auto_start default' true "$(get lmkd_auto_start)"
+check 'lmkd applied when disabled' 1 "$(get lmkd_applied)"
+
+# --- LMKD presets ---
+check 'lmkd preset light ok' ok "$(sh "$CTL" lmkd-preset light 2>&1)"
+check 'lmkd preset light name' light "$(get lmkd_preset)"
+check 'lmkd light swap low' 5 "$(get lmkd_swap_free_low)"
+check 'lmkd light psi partial' 100 "$(get lmkd_psi_partial_ms)"
+check 'lmkd light psi complete' 1000 "$(get lmkd_psi_complete_ms)"
+check 'lmkd light use psi' true "$(get lmkd_use_psi)"
+check 'lmkd light critical' false "$(get lmkd_critical_upgrade)"
+check 'lmkd light minfree' false "$(get lmkd_use_minfree)"
+check 'lmkd preset balanced ok' ok "$(sh "$CTL" lmkd-preset balanced 2>&1)"
+check 'lmkd balanced swap low' 3 "$(get lmkd_swap_free_low)"
+check 'lmkd balanced psi partial' 150 "$(get lmkd_psi_partial_ms)"
+check 'lmkd balanced psi complete' 1200 "$(get lmkd_psi_complete_ms)"
+check 'lmkd preset aggressive ok' ok "$(sh "$CTL" lmkd-preset aggressive 2>&1)"
+check 'lmkd aggressive swap low' 2 "$(get lmkd_swap_free_low)"
+check 'lmkd aggressive psi partial' 200 "$(get lmkd_psi_partial_ms)"
+check 'lmkd aggressive psi complete' 1500 "$(get lmkd_psi_complete_ms)"
+sh "$CTL" set LMKD_SWAP_FREE_LOW 4 >/dev/null
+check 'lmkd manual switches to custom' custom "$(get lmkd_preset)"
+
+# --- LMKD apply / restore ---
+sh "$CTL" lmkd-preset light >/dev/null
+sh "$CTL" set LMKD_ENABLED true >/dev/null
+clear_calls
+check 'lmkd apply ok' ok "$(sh "$CTL" lmkd-apply 2>&1)"
+check 'lmkd prop use_psi' true "$(cat "$PROPS/ro.lmk.use_psi" 2>/dev/null)"
+check 'lmkd prop swap low' 5 "$(cat "$PROPS/ro.lmk.swap_free_low_percentage" 2>/dev/null)"
+check 'lmkd prop psi partial' 100 "$(cat "$PROPS/ro.lmk.psi_partial_stall_ms" 2>/dev/null)"
+check 'lmkd prop psi complete' 1000 "$(cat "$PROPS/ro.lmk.psi_complete_stall_ms" 2>/dev/null)"
+check 'lmkd prop critical' false "$(cat "$PROPS/ro.lmk.critical_upgrade" 2>/dev/null)"
+check 'lmkd prop minfree' false "$(cat "$PROPS/ro.lmk.use_minfree_levels" 2>/dev/null)"
+check 'lmkd applied' 1 "$(get lmkd_applied)"
+check 'lmkd restart called' 1 "$(calls | grep -c 'setprop ctl.restart lmkd')"
+check 'lmkd original saved empty' 1 "$(grep -c '^ro.lmk.use_psi=$' "$TMP/data/lmkd.original" 2>/dev/null)"
+check 'lmkd restore ok' ok "$(sh "$CTL" lmkd-restore 2>&1)"
+check 'lmkd prop restored' 0 "$([ -f "$PROPS/ro.lmk.use_psi" ] && echo 1 || echo 0)"
+check 'lmkd disabled after restore' false "$(get lmkd_enabled)"
+check 'lmkd auto_start off after restore' false "$(get lmkd_auto_start)"
+check 'lmkd original removed' 0 "$([ -f "$TMP/data/lmkd.original" ] && echo 1 || echo 0)"
+
+# --- LMKD boot ---
+sh "$CTL" lmkd-preset light >/dev/null
+sh "$CTL" set LMKD_ENABLED true >/dev/null
+sh "$CTL" set LMKD_AUTO_START true >/dev/null
+clear_calls
+sh "$CTL" lmkd-apply --boot >/dev/null 2>&1
+check 'lmkd boot prop' 5 "$(cat "$PROPS/ro.lmk.swap_free_low_percentage" 2>/dev/null)"
+check 'lmkd boot no restart' 0 "$(calls | grep -c 'setprop ctl.restart lmkd')"
+check 'lmkd boot restart flag' 1 "$([ -f "$TMP/data/lmkd.restart" ] && echo 1 || echo 0)"
+clear_calls
+sh "$CTL" lmkd-apply --late >/dev/null 2>&1
+check 'lmkd late restart' 1 "$(calls | grep -c 'setprop ctl.restart lmkd')"
+check 'lmkd late flag cleared' 0 "$([ -f "$TMP/data/lmkd.restart" ] && echo 1 || echo 0)"
+sh "$CTL" lmkd-restore >/dev/null
+
+# lmkd not running yet: post-fs-data sets props, no restart is needed.
+printf 'stopped\n' >"$PROPS/init.svc.lmkd"
+sh "$CTL" lmkd-preset light >/dev/null
+sh "$CTL" set LMKD_ENABLED true >/dev/null
+sh "$CTL" set LMKD_AUTO_START true >/dev/null
+clear_calls
+sh "$CTL" lmkd-apply --boot >/dev/null 2>&1
+check 'lmkd boot no-running flag' 0 "$([ -f "$TMP/data/lmkd.restart" ] && echo 1 || echo 0)"
+sh "$CTL" lmkd-apply --late >/dev/null 2>&1
+check 'lmkd late no-running restart' 0 "$(calls | grep -c 'setprop ctl.restart lmkd')"
+printf 'running\n' >"$PROPS/init.svc.lmkd"
+sh "$CTL" lmkd-restore >/dev/null
+
+sh "$CTL" set LMKD_ENABLED true >/dev/null
+sh "$CTL" set LMKD_AUTO_START false >/dev/null
+clear_calls
+sh "$CTL" lmkd-apply --boot >/dev/null 2>&1
+check 'lmkd boot skip' '' "$(calls)"
+sh "$CTL" set LMKD_ENABLED false >/dev/null
+sh "$CTL" set LMKD_AUTO_START true >/dev/null
+clear_calls
+sh "$CTL" lmkd-apply --boot >/dev/null 2>&1
+check 'lmkd boot disabled skip' '' "$(calls)"
+
+# --- LMKD validation ---
+if sh "$CTL" lmkd-preset bogus >/dev/null 2>&1; then
+  fail=$((fail + 1)); printf 'FAIL invalid lmkd preset accepted\n'
+else
+  pass=$((pass + 1)); printf 'PASS invalid lmkd preset rejected\n'
+fi
+if sh "$CTL" set LMKD_SWAP_FREE_LOW 101 >/dev/null 2>&1; then
+  fail=$((fail + 1)); printf 'FAIL invalid lmkd value accepted\n'
+else
+  pass=$((pass + 1)); printf 'PASS invalid lmkd value rejected\n'
+fi
 
 # --- log ---
 if sh "$CTL" log 200 | grep -q 'applied'; then

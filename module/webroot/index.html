@@ -432,6 +432,108 @@
         <p class="hint" data-i18n-z="wmHint">watermark_boost_factor — boost резерва при фрагментации (0 отключает). watermark_scale_factor — размер резерва памяти. Пусто — не менять.</p>
       </details>
 
+      <details class="bulk" id="z-lmkd">
+        <summary data-i18n-z="lmkdTitle">LMKD — мягкое ослабление (осторожно)</summary>
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong data-i18n-z="lmkdEnabled">Ослаблять LMKD</strong>
+            <small data-i18n-z="lmkdEnabledHint">LMKD решает, когда убивать приложения. Ослабление даёт zram заполниться сильнее, но слишком сильное может вызвать лаги и OOM.</small>
+          </span>
+          <input type="checkbox" id="z-lmkd-enabled">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+        <label class="switch-row">
+          <span class="switch-text">
+            <strong data-i18n-z="lmkdBoot">Применять при загрузке</strong>
+            <small data-i18n-z="lmkdBootHint">Выставлять ro.lmk.* в post-fs-data, до старта lmkd.</small>
+          </span>
+          <input type="checkbox" id="z-lmkd-boot">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+
+        <div class="z-grid">
+          <label class="field">
+            <span data-i18n-z="lmkdPreset">Пресет</span>
+            <select id="z-lmkd-preset" class="t-sort">
+              <option value="light" data-i18n-z="lmkdPresetLight">Мягкое</option>
+              <option value="balanced" data-i18n-z="lmkdPresetBalanced">Среднее</option>
+              <option value="aggressive" data-i18n-z="lmkdPresetAggressive">Сильное</option>
+              <option value="custom" data-i18n-z="lmkdPresetCustom">Свои значения</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>use_psi</span>
+            <select id="z-lmkd-use-psi" class="t-sort">
+              <option value="" data-i18n-z="notChange">не менять</option>
+              <option value="true">true</option>
+              <option value="false">false</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>swap_free_low_percentage</span>
+            <input id="z-lmkd-swap-low" type="number" min="0" max="100" step="1" inputmode="numeric" class="t-search" placeholder="—">
+          </label>
+          <label class="field">
+            <span>psi_partial_stall_ms</span>
+            <input id="z-lmkd-psi-partial" type="number" min="0" max="10000" step="10" inputmode="numeric" class="t-search" placeholder="—">
+          </label>
+          <label class="field">
+            <span>psi_complete_stall_ms</span>
+            <input id="z-lmkd-psi-complete" type="number" min="0" max="10000" step="10" inputmode="numeric" class="t-search" placeholder="—">
+          </label>
+          <label class="field">
+            <span>critical_upgrade</span>
+            <select id="z-lmkd-critical" class="t-sort">
+              <option value="" data-i18n-z="notChange">не менять</option>
+              <option value="true">true</option>
+              <option value="false">false</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>use_minfree_levels</span>
+            <select id="z-lmkd-minfree" class="t-sort">
+              <option value="" data-i18n-z="notChange">не менять</option>
+              <option value="true">true</option>
+              <option value="false">false</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>kill_heaviest_task</span>
+            <select id="z-lmkd-kill-heaviest" class="t-sort">
+              <option value="" data-i18n-z="notChange">не менять</option>
+              <option value="true">true</option>
+              <option value="false">false</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>kill_timeout_ms</span>
+            <input id="z-lmkd-kill-timeout" type="number" min="0" max="10000" step="10" inputmode="numeric" class="t-search" placeholder="—">
+          </label>
+          <label class="field">
+            <span>thr_min</span>
+            <input id="z-lmkd-thr-min" type="number" min="0" max="100" step="1" inputmode="numeric" class="t-search" placeholder="—">
+          </label>
+          <label class="field">
+            <span>thr_max</span>
+            <input id="z-lmkd-thr-max" type="number" min="0" max="100" step="1" inputmode="numeric" class="t-search" placeholder="—">
+          </label>
+          <label class="field">
+            <span>upgrade_pressure</span>
+            <input id="z-lmkd-upgrade" type="number" min="0" max="100" step="1" inputmode="numeric" class="t-search" placeholder="—">
+          </label>
+          <label class="field">
+            <span>downgrade_pressure</span>
+            <input id="z-lmkd-downgrade" type="number" min="0" max="100" step="1" inputmode="numeric" class="t-search" placeholder="—">
+          </label>
+        </div>
+        <p class="hint" id="z-lmkd-status"></p>
+        <p class="hint" data-i18n-z="lmkdHint">Пресеты задают swap_free_low_percentage, psi_partial_stall_ms, psi_complete_stall_ms, use_psi, critical_upgrade и use_minfree_levels. Остальные поля — для тонкой настройки. «Применить LMKD» перезапускает lmkd, чтобы он перечитал свойства; это может кратко повлиять на управление памятью.</p>
+        <div class="actions-row">
+          <button class="btn primary" id="z-lmkd-apply" type="button" data-i18n-z="lmkdApply">Применить LMKD</button>
+          <button class="btn" id="z-lmkd-restore" type="button" data-i18n-z="lmkdRestore">Вернуть системные</button>
+        </div>
+      </details>
+
       <div class="actions-row">
         <button class="btn primary" id="z-apply" type="button" data-i18n-z="applyNow">Применить сейчас</button>
         <button class="btn" id="z-restore" type="button" data-i18n-z="restoreSystem">Сбросить к системному</button>
