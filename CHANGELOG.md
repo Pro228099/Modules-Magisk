@@ -1,3 +1,7 @@
+## v2.3.3 (2026-12-19)
+
+- fix(zram): verify actual disksize and report LMKD fail key
+
 ## v2.3.2 (2026-12-19)
 
 - feat(zram): show LMKD preset values and reduce false not-applied
