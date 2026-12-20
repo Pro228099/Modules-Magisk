@@ -1,3 +1,7 @@
+## v2.4.5 (2026-12-20)
+
+- fix(zram): accept manual VM keys from the WebUI
+
 ## v2.4.4 (2026-12-20)
 
 - fix(notifications): ringer/DND switch, legacy rules and disable errors
