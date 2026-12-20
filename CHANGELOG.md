@@ -1,3 +1,7 @@
+## v2.4.4 (2026-12-20)
+
+- fix(notifications): ringer/DND switch, legacy rules and disable errors
+
 ## v2.4.3 (2026-12-19)
 
 - ci: make actionlint find the workflow and avoid ls in run scripts
