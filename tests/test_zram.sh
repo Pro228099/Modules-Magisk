@@ -485,6 +485,14 @@ printf '5925502976\n' >"$SYS/disksize"
 check 'large readback 5651' 5651 "$(get disksize_mb)"
 check 'large readback applied' 1 "$(get applied)"
 
+# --- manual VM keys must be accepted (uppercase UI keys) ---
+printf '100\n' >"$VM/swappiness"
+check 'set swappiness ok' ok "$(sh "$CTL" set SWAPPINESS 150 2>&1)"
+check 'swappiness saved' 150 "$(get swappiness)"
+sh "$CTL" apply >/dev/null 2>&1
+check 'swappiness applied' 150 "$(cat "$VM/swappiness")"
+check 'swappiness reported' 150 "$(get swappiness)"
+
 # --- lock: a live pid blocks mutating commands ---
 mkdir -p "$TMP/data/zram.lock"
 printf '%s\n' "$$" >"$TMP/data/zram.lock/pid"

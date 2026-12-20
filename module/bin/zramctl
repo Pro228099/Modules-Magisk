@@ -1423,7 +1423,8 @@ cmd_set() {
         '') ;;
         *[!0-9]*) printf 'bad value for %s\n' "$_key" >&2; exit 2 ;;
       esac
-      if [ -n "$_val" ] && ! zram_vm_valid "$_key" "$_val"; then
+      _vmkey=$(printf '%s' "$_key" | tr 'A-Z' 'a-z')
+      if [ -n "$_val" ] && ! zram_vm_valid "$_vmkey" "$_val"; then
         printf 'bad value for %s\n' "$_key" >&2
         exit 2
       fi
