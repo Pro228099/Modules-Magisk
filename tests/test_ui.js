@@ -5,6 +5,7 @@ const { execFileSync } = require('child_process');
 const path = require('path');
 const ui = require(path.join(__dirname, '..', 'module', 'webroot', 'hosts.js'));
 const zram = require(path.join(__dirname, '..', 'module', 'webroot', 'zram.js'));
+const notif = require(path.join(__dirname, '..', 'module', 'webroot', 'notifications.js'));
 
 let passed = 0;
 const failures = [];
@@ -132,6 +133,18 @@ t('zram lmkdHint not applied', () => {
 t('zram lmkdHint incomplete preset', () => {
   const h = zram.lmkdHint({ lmkd_running: '1', lmkd_enabled: 'true', lmkd_applied: '0', lmkd_fail_key: 'LMKD_PRESET' });
   assert.strictEqual(h.key, 'lmkdNotAppliedPreset');
+});
+t('notifications zero rules stay empty', () => {
+  assert.strictEqual(notif.rulesFromParsed({ rules: [] }, true).length, 0);
+});
+t('notifications no config gets default rule', () => {
+  assert.strictEqual(notif.rulesFromParsed({ rules: [] }, false).length, 1);
+});
+t('notifications parse empty config', () => {
+  assert.strictEqual(notif.parseConfig('# empty\n').rules.length, 0);
+});
+t('notifications modeToPair dnd none', () => {
+  assert.deepStrictEqual(notif.modeToPair(6), { dnd: 2, ringer: 0 });
 });
 
 if (failures.length) {

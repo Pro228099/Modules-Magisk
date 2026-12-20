@@ -18,6 +18,7 @@ nss_init_dirs() {
 
 nss_log() {
   [ -n "$NSS_LOG" ] || return 0
+  nss_init_dirs
   printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$NSS_LOG" 2>/dev/null
   size=$(wc -c <"$NSS_LOG" 2>/dev/null | tr -d ' ')
   case "$size" in ''|*[!0-9]*) size=0;; esac
@@ -163,13 +164,29 @@ nss_scan() {
         # shellcheck disable=SC2086
         set -- $rest
         IFS=$old_ifs
-        [ $# -eq 6 ] || continue
+        [ $# -eq 5 ] || [ $# -eq 6 ] || continue
         enabled=$1
         days=$2
         start=$3
         end=$4
-        dnd=$5
-        ringer=$6
+        if [ $# -eq 5 ]; then
+          # Legacy UI format: enabled|days|start|end|mode.
+          case "$5" in
+            0) dnd=0; ringer=0 ;;
+            1) dnd=0; ringer=3 ;;
+            2) dnd=0; ringer=2 ;;
+            3) dnd=0; ringer=1 ;;
+            4) dnd=1; ringer=0 ;;
+            5) dnd=3; ringer=0 ;;
+            6) dnd=2; ringer=0 ;;
+            *) continue ;;
+          esac
+        elif [ $# -eq 6 ]; then
+          dnd=$5
+          ringer=$6
+        else
+          continue
+        fi
         case "$days" in
           *' '*) days=$(printf '%s' "$days" | tr -d ' ') ;;
         esac
@@ -217,6 +234,7 @@ nss_ringer_cache_read() {
 }
 
 nss_ringer_cache_write() {
+  nss_init_dirs
   case "$1" in
     0|1|2) printf '%s %s\n' "$(date +%s 2>/dev/null)" "$1" >"$NSS_RINGER_CACHE" 2>/dev/null ;;
   esac
@@ -425,6 +443,7 @@ nss_baseline_exists() {
 nss_write_baseline() {
   _bd=$1
   _br=$2
+  nss_init_dirs
   {
     printf 'saved_dnd=%s\n' "$_bd"
     printf 'saved_ringer=%s\n' "$_br"
@@ -470,6 +489,7 @@ nss_recover_baseline() {
 }
 
 nss_save_state() {
+  nss_init_dirs
   # Keep the pre-schedule baseline separate from the working state: if the
   # state file is lost mid-schedule, we must not capture the already-applied
   # rule values as the "original".
@@ -685,7 +705,9 @@ nss_acquire_lock() {
 
 nss_release_lock() {
   pid=$(cat "$NSS_LOCK/pid" 2>/dev/null)
-  [ "$pid" = "$$" ] && rm -rf "$NSS_LOCK" 2>/dev/null
+  if [ -z "$pid" ] || [ "$pid" = "$$" ]; then
+    rm -rf "$NSS_LOCK" 2>/dev/null
+  fi
   return 0
 }
 
@@ -757,9 +779,14 @@ nss_set_enabled() {
   case "$_val" in 0|1) ;; *) return 2 ;; esac
   nss_config_set enabled "$_val"
   if [ "$_val" = 1 ]; then
-    nss_start_daemon
+    nss_tick >/dev/null 2>&1 || nss_log "enable: initial tick failed; daemon will retry"
+    nss_start_daemon || { nss_log "enable: failed to start daemon"; return 1; }
   else
-    nss_restore_all
+    if ! nss_restore_all; then
+      # Keep the daemon alive: nss_tick sees enabled=0 and retries the restore.
+      nss_log "disable: restore failed; keeping daemon for retry"
+      return 1
+    fi
     nss_stop_daemon
   fi
   return 0
@@ -767,13 +794,17 @@ nss_set_enabled() {
 
 nss_tick() {
   nss_acquire_lock || return 0
+  nss_scan
   if [ "$(nss_is_enabled)" != 1 ]; then
     nss_load_state
-    [ "$state_active" = 1 ] && nss_restore_state
+    if [ "$state_active" = 1 ]; then
+      nss_restore_state
+    elif nss_baseline_exists; then
+      nss_recover_baseline
+    fi
     nss_release_lock
     return 0
   fi
-  nss_scan
   nss_load_state
   if [ "$active_count" -gt 0 ] && { [ "$desired_dnd" != 0 ] || [ "$desired_ringer" != 0 ]; }; then
     if [ "$state_active" != 1 ]; then
@@ -781,6 +812,12 @@ nss_tick() {
       nss_load_state
     fi
     if [ "$desired_dnd" != 0 ]; then
+      # If a previous ringer rule touched the ringer, restore it before DND.
+      # DND does not necessarily change the ringer, so leaving it silent would
+      # make priority/alarms DND behave like total silence.
+      if [ "$ringer_touched" = 1 ]; then
+        nss_sync_ringer 0
+      fi
       # DND modes: DND owns the ringer; never set a ringer mode alongside it.
       if [ "$desired_ringer" != 0 ] && [ "$ringer_ignored" = 0 ]; then
         nss_log "DND=$desired_dnd controls the ringer; ringer action ignored"

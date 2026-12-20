@@ -9,6 +9,8 @@ trap 'rm -rf "$TMP"' EXIT
 export NSS_DATA_DIR="$TMP/data"
 export NSS_CONFIG="$NSS_DATA_DIR/config"
 export NSS_STATE="$NSS_DATA_DIR/state"
+export NSS_BASELINE="$NSS_DATA_DIR/baseline"
+export NSS_RINGER_CACHE="$NSS_DATA_DIR/ringer.cache"
 export NSS_LOG="$NSS_DATA_DIR/test.log"
 export NSS_LOCK="$NSS_DATA_DIR/lock"
 export NSS_CMD_LOG="$TMP/cmd.log"
@@ -39,7 +41,7 @@ write_config() {
 }
 
 reset_env() {
-  rm -f "$NSS_STATE" "$NSS_BASELINE" "$NSS_CMD_LOG"
+  rm -f "$NSS_STATE" "$NSS_BASELINE" "$NSS_CMD_LOG" "$NSS_LOG"
   NSS_TEST_DND=0
   NSS_TEST_RINGER=2
   NSS_TEST_WEEKDAY=1
@@ -241,6 +243,34 @@ check 'ringer tx api 30' '32' "$(nss_ringer_tx_code 30)"
 check 'ringer tx api 33' '35' "$(nss_ringer_tx_code 33)"
 check 'ringer tx api 34' '42' "$(nss_ringer_tx_code 34)"
 
+# 13a. Legacy 5-field rule (mode) is still understood by the scheduler.
+reset_env
+write_config 'rule=1|1|09:00|17:00|6'
+NSS_TEST_NOW_MIN=600
+nss_scan
+check 'legacy mode rule active' '1' "$active_count"
+check 'legacy mode dnd' '2' "$desired_dnd"
+check 'legacy mode ringer' '0' "$desired_ringer"
+
+# 13b. Switching from a ringer rule to a DND rule restores the ringer first.
+reset_env
+write_config 'rule=1|1|09:00|17:00|0|1'
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'ringer rule sets ringer silent' '0' "$NSS_TEST_RINGER"
+write_config 'rule=1|1|17:00|22:00|1|0'
+NSS_TEST_NOW_MIN=1080
+nss_tick
+check 'dnd rule sets dnd priority' '1' "$NSS_TEST_DND"
+check 'dnd rule restores ringer baseline' '2' "$NSS_TEST_RINGER"
+
+# 13c. Switching back from DND to a ringer rule turns DND off.
+write_config 'rule=1|1|22:00|23:00|0|2'
+NSS_TEST_NOW_MIN=1350
+nss_tick
+check 'ringer rule turns dnd off' '0' "$NSS_TEST_DND"
+check 'ringer rule sets vibrate' '1' "$NSS_TEST_RINGER"
+
 # 14. Master switch: a disabled module leaves DND/ringer untouched.
 reset_env
 write_config 'enabled=0' 'rule=1|1|09:00|17:00|2|1'
@@ -249,6 +279,27 @@ check 'disabled is_enabled' '0' "$(nss_is_enabled)"
 nss_tick
 check 'disabled tick applies nothing' '0' "$(cmd_lines)"
 check 'disabled tick leaves dnd' '0' "$NSS_TEST_DND"
+
+# 14a. Disabling an active schedule restores the saved baseline (restore=1).
+reset_env
+write_config 'restore=1' 'rule=1|1|09:00|17:00|2|0'
+NSS_TEST_DND=3
+NSS_TEST_RINGER=1
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'disable setup dnd applied' '2' "$NSS_TEST_DND"
+write_config 'enabled=0' 'restore=1' 'rule=1|1|09:00|17:00|2|0'
+nss_tick
+check 'disable restores dnd baseline' '3' "$NSS_TEST_DND"
+check 'disable restores ringer baseline' '1' "$NSS_TEST_RINGER"
+
+# 14b. A failed restore keeps enabled=0 and returns an error (daemon retries).
+reset_env
+write_config 'enabled=1'
+( nss_restore_all() { return 1; }; nss_set_enabled 0 ) >/dev/null 2>&1
+rc=$?
+check 'disable restore failure rc' '1' "$rc"
+check 'disable writes enabled=0' '0' "$(sed -n 's/^enabled=//p' "$NSS_CONFIG")"
 
 # 15. Re-enabled module applies the rule again.
 write_config 'enabled=1' 'rule=1|1|09:00|17:00|2|1'

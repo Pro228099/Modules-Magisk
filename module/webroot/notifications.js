@@ -288,6 +288,23 @@
     return lines.join('\n') + '\n';
   }
 
+  function rulesFromParsed(parsed, hasConfig) {
+    if (!hasConfig) return [defaultRule()];
+    return parsed.rules;
+  }
+
+  if (typeof document === 'undefined') {
+    if (typeof module !== 'undefined' && module.exports) {
+      module.exports = {
+        parseConfig: parseConfig,
+        modeToPair: modeToPair,
+        pairToMode: pairToMode,
+        rulesFromParsed: rulesFromParsed
+      };
+    }
+    return;
+  }
+
   function markDirty() {
     state.dirty = true;
     updateDirty();
@@ -306,6 +323,14 @@
   function setBusy(value) {
     state.busy = value;
     updateDirty();
+    ['n-enabled', 'n-restore', 'n-addRule', 'n-log-refresh'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.disabled = value;
+    });
+    Array.prototype.forEach.call(
+      document.querySelectorAll('#n-rules input, #n-rules select, #n-rules button'),
+      function (el) { el.disabled = value; }
+    );
   }
 
   function dndLabel(value) {
@@ -527,7 +552,7 @@
     catch (e) { MM.toast(t('saveFailed') + ': ' + e.message, 'err'); return; }
     var cmd = "mkdir -p '" + CFG_DIR + "' && printf %s '" + b64 + "' | base64 -d > '" + CFG_DIR + "/config.tmp' && mv '" + CFG_DIR + "/config.tmp' '" + CFG_DIR + "/config' && { chmod 600 '" + CFG_DIR + "/config' 2>/dev/null; sh '" + state.modDir + "/bin/notif-ctl.sh' tick; }";
     setBusy(true);
-    MM.run(cmd).then(function () {
+    MM.run(cmd, 30000).then(function () {
       state.dirty = false;
       state.noConfig = false;
       MM.toast(t('saved'));
@@ -574,7 +599,7 @@
       }
       var parsed = parseConfig(out);
       state.noConfig = false;
-      state.rules = parsed.rules.length ? parsed.rules : [defaultRule()];
+      state.rules = rulesFromParsed(parsed, true);
       state.restore = parsed.restore;
       state.enabled = parsed.enabled;
     }).catch(function (err) {
@@ -594,14 +619,18 @@
     }
     setBusy(true);
     var cmd = "sh '" + state.modDir + "/bin/notif-ctl.sh' " + (enabled ? 'enable' : 'disable');
-    MM.run(cmd).then(function () {
+    MM.run(cmd, 30000).then(function () {
       state.enabled = enabled;
       MM.toast(enabled ? t('moduleOn') : t('moduleOffToast'));
       return refreshStatus();
     }).catch(function (err) {
+      // The ctl already wrote enabled=<attempted value>; keep the UI in sync
+      // with the config even when the daemon/restore failed.
+      state.enabled = enabled;
       var el = document.getElementById('n-enabled');
-      if (el) el.checked = !enabled;
+      if (el) el.checked = enabled;
       MM.toast(t('saveFailed') + ': ' + err.message, 'err');
+      return refreshStatus();
     }).then(function () { setBusy(false); });
   }
 
@@ -718,6 +747,7 @@
     state.lang = next;
     applyI18n();
     renderRules();
+    if (state.busy) setBusy(true);
     renderStatus();
   }
 
