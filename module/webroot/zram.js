@@ -76,7 +76,7 @@
     var mb = num(status && status.size_mb, 0);
     var pct = num(status && status.size_percent, 0);
     if (mb > 0) return 'custom';
-    if (pct === 25 || pct === 50 || pct === 75) return String(pct);
+    if (pct === 25 || pct === 50 || pct === 75 || pct === 100) return String(pct);
     if (pct > 0) return 'custom';
     return 'system';
   }
@@ -231,6 +231,7 @@
       sizeEconomy: 'Экономный · 25% RAM',
       sizeBalanced: 'Сбалансированный · 50% RAM',
       sizeAggressive: 'Агрессивный · 75% RAM',
+      sizeFull: 'Максимальный · 100% RAM',
       sizeSystem: 'Системный · не менять',
       sizeCustom: 'Свой размер…',
       sizeMbLabel: 'Свой размер, МБ',
@@ -359,6 +360,7 @@
       sizeEconomy: 'Economy · 25% RAM',
       sizeBalanced: 'Balanced · 50% RAM',
       sizeAggressive: 'Aggressive · 75% RAM',
+      sizeFull: 'Full · 100% RAM',
       sizeSystem: 'System · keep current',
       sizeCustom: 'Custom size…',
       sizeMbLabel: 'Custom size, MB',
@@ -1228,6 +1230,8 @@
       args = 'preset economy';
     } else if (value === '75') {
       args = 'preset aggressive';
+    } else if (value === '100') {
+      args = 'preset full';
     } else {
       args = 'preset balanced';
     }

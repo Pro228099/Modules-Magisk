@@ -99,6 +99,7 @@ t('zram sizePreset preset', () => assert.strictEqual(zram.sizePreset({ size_perc
 t('zram sizePreset custom mb', () => assert.strictEqual(zram.sizePreset({ size_percent: '0', size_mb: '1024' }), 'custom'));
 t('zram sizePreset system', () => assert.strictEqual(zram.sizePreset({ size_percent: '0', size_mb: '0' }), 'system'));
 t('zram sizePreset custom percent', () => assert.strictEqual(zram.sizePreset({ size_percent: '60', size_mb: '0' }), 'custom'));
+t('zram sizePreset full', () => assert.strictEqual(zram.sizePreset({ size_percent: '100', size_mb: '0' }), '100'));
 t('zram formatSize mb', () => assert.strictEqual(zram.formatSize(512, 'ru'), '512 МБ'));
 t('zram formatSize gb', () => assert.strictEqual(zram.formatSize(12288, 'en'), '12 GB'));
 t('zram algoDescription known', () => assert.ok(zram.algoDescription('zstd', 'ru').indexOf('zstd') !== -1));

@@ -1507,6 +1507,7 @@ cmd_preset() {
     economy) _pct=25; _mb=0 ;;
     balanced) _pct=50; _mb=0 ;;
     aggressive) _pct=75; _mb=0 ;;
+    full) _pct=100; _mb=0 ;;
     system) _pct=0; _mb=0 ;;
     *) printf 'unknown preset: %s\n' "$_p" >&2; exit 2 ;;
   esac
@@ -1569,7 +1570,7 @@ zramctl — swap в сжатой памяти (zram)
   disable             выключить swap и освободить zram
   apply [--boot]      применить конфиг (--boot для загрузки)
   set KEY VALUE       изменить настройку без применения
-  preset NAME         economy|balanced|aggressive|system
+  preset NAME         economy|balanced|aggressive|full|system
   restore             вернуть системные настройки zram
   uninstall           выключить swap перед удалением модуля
   lmkd-preset NAME    light|balanced|aggressive|custom

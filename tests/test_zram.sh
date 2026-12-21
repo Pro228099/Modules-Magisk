@@ -219,6 +219,10 @@ sh "$CTL" preset economy >/dev/null
 check 'preset percent' 25 "$(get size_percent)"
 check 'preset mb cleared' 0 "$(get size_mb)"
 check 'preset target' 2048 "$(get target_mb)"
+sh "$CTL" preset full >/dev/null
+check 'preset full percent' 100 "$(get size_percent)"
+check 'preset full mb cleared' 0 "$(get size_mb)"
+check 'preset full target' 8192 "$(get target_mb)"
 
 # Saved config values are exposed separately from the live ones.
 sh "$CTL" set MEM_LIMIT_MB 512 >/dev/null
