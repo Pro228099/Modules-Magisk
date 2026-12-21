@@ -183,7 +183,7 @@ nss_tick
 check 'tick restores dnd' '0' "$NSS_TEST_DND"
 check 'tick keeps ringer' '2' "$NSS_TEST_RINGER"
 check 'tick removes state' '0' "$([ -f "$NSS_STATE" ] && printf '1' || printf '0')"
-check 'restore command count' '2' "$(cmd_lines)"
+check 'restore command count' '3' "$(cmd_lines)"
 check 'restore last command' 'dnd=0' "$(cmd_last 1)"
 
 # 9. restore=0 turns the modes off instead of restoring the old values.
@@ -336,15 +336,17 @@ NSS_TEST_NOW_MIN=600
 nss_tick
 check 'dnd rule applies' '2' "$NSS_TEST_DND"
 check 'dnd touched' '1' "$(sed -n 's/^dnd_touched=//p' "$NSS_STATE")"
-check 'ringer untouched' '0' "$(sed -n 's/^ringer_touched=//p' "$NSS_STATE")"
+check 'ringer tracked for restore' '1' "$(sed -n 's/^ringer_touched=//p' "$NSS_STATE")"
 NSS_TEST_DND=0
 nss_tick
 check 'external dnd re-applied' '2' "$NSS_TEST_DND"
 check 'external change logged' '1' "$(grep -c 'changed externally' "$NSS_LOG")"
+NSS_TEST_RINGER=0
+nss_tick
 NSS_TEST_NOW_MIN=1200
 nss_tick
 check 'dnd restored' '1' "$NSS_TEST_DND"
-check 'ringer untouched at end' '2' "$NSS_TEST_RINGER"
+check 'dnd restores ringer' '2' "$NSS_TEST_RINGER"
 
 # 18. Old separate module detection for the UI warning.
 mkdir -p "$TMP/oldmod"
@@ -354,7 +356,7 @@ touch "$TMP/oldmod/disable"
 out=$(NSS_OLD_MODULE_DIR="$TMP/oldmod" sh "$ROOT/module/bin/notif-ctl.sh" status 2>/dev/null)
 check 'disabled old module ignored' '0' "$(printf '%s\n' "$out" | sed -n 's/^old_module=//p')"
 
-# 19. DND owns the ringer: DND=alarms must not fight a separate ringer action.
+# 19. DND wins over a separate ringer action, but the ringer is restored.
 reset_env
 : >"$NSS_LOG"
 write_config 'rule=1|1|09:00|17:00|3|2'
@@ -363,11 +365,12 @@ NSS_TEST_RINGER=2
 NSS_TEST_NOW_MIN=600
 nss_tick
 check 'dnd owns ringer: dnd applied' '3' "$NSS_TEST_DND"
-check 'dnd owns ringer: ringer untouched' '2' "$NSS_TEST_RINGER"
+check 'dnd owns ringer: ringer baseline' '2' "$NSS_TEST_RINGER"
 check 'dnd owns ringer: no ringer command' '0' "$(cmd_ringer_lines)"
 NSS_TEST_RINGER=0
 nss_tick
-check 'dnd owns ringer: no re-apply' '0' "$NSS_TEST_RINGER"
+check 'dnd owns ringer: ringer restored' '2' "$NSS_TEST_RINGER"
+check 'dnd owns ringer: ringer command' '1' "$(cmd_ringer_lines)"
 check 'dnd owns ringer: logged once' '1' "$(grep -c 'controls the ringer' "$NSS_LOG")"
 
 # 20. Sound mode: DND off and normal ringer.

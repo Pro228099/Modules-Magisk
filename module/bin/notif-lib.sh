@@ -473,8 +473,8 @@ nss_recover_baseline() {
   nss_load_baseline || { rm -f "$NSS_BASELINE" 2>/dev/null; return 0; }
   failed=0
   if [ "$restore" = 1 ]; then
-    if [ -n "$base_ringer" ]; then nss_apply_ringer_raw "$base_ringer" || failed=1; fi
-    if [ -n "$base_dnd" ]; then nss_apply_dnd "$base_dnd" || failed=1; fi
+    nss_apply_ringer_raw "${base_ringer:-2}" || failed=1
+    nss_apply_dnd "${base_dnd:-0}" || failed=1
   else
     nss_apply_dnd 0 || failed=1
     nss_apply_ringer_raw 2 || failed=1
@@ -642,24 +642,20 @@ nss_restore_state() {
   [ "$state_active" = 1 ] || return 0
   failed=0
   # Restore the ringer before DND: DND is the authoritative final state and
-  # may itself set the ringer mode.
+  # may itself set the ringer mode. If the baseline value is unknown, fall
+  # back to normal ringer / DND off instead of leaving the phone silent.
+  if [ "$restore" = 1 ]; then
+    _rtarget=${saved_ringer:-2}
+    _dtarget=${saved_dnd:-0}
+  else
+    _rtarget=2
+    _dtarget=0
+  fi
   if [ "$ringer_touched" = 1 ]; then
-    if [ "$restore" = 1 ]; then
-      if [ -n "$saved_ringer" ]; then
-        nss_apply_ringer_raw "$saved_ringer" || failed=1
-      fi
-    else
-      nss_apply_ringer_raw 2 || failed=1
-    fi
+    nss_apply_ringer_raw "$_rtarget" || failed=1
   fi
   if [ "$dnd_touched" = 1 ]; then
-    if [ "$restore" = 1 ]; then
-      if [ -n "$saved_dnd" ]; then
-        nss_apply_dnd "$saved_dnd" || failed=1
-      fi
-    else
-      nss_apply_dnd 0 || failed=1
-    fi
+    nss_apply_dnd "$_dtarget" || failed=1
   fi
   if [ "$failed" = 1 ]; then
     nss_log 'restore failed; will retry'
@@ -825,6 +821,10 @@ nss_tick() {
         nss_mark_touched ringer_ignored
       fi
       nss_sync_dnd "$desired_dnd"
+      # DND may change the ringer as a side effect (and some ROMs do it
+      # asynchronously). Track the ringer so it is restored when DND ends.
+      ringer_touched=1
+      nss_mark_touched ringer_touched
     elif [ "$desired_ringer" != 0 ]; then
       # Ringer modes (sound/vibrate/silent): DND must be off.
       nss_sync_dnd_off
