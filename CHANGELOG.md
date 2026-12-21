@@ -1,3 +1,7 @@
+## v2.4.9 (2026-12-21)
+
+- feat(notifications): simplify mode presets
+
 ## v2.4.8 (2026-12-21)
 
 - fix(notifications): stop ringer/DND oscillation
