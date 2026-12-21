@@ -1,3 +1,7 @@
+## v2.4.6 (2026-12-21)
+
+- feat(zram): add 100% RAM size preset
+
 ## v2.4.5 (2026-12-20)
 
 - fix(zram): accept manual VM keys from the WebUI
