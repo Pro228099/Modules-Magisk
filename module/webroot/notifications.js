@@ -37,9 +37,9 @@
       modeSound: 'Звук',
       modeVibrate: 'Вибрация',
       modeSilent: 'Беззвучно',
-      modeDndPriority: 'Не беспокоить: приоритетные',
-      modeDndAlarms: 'Не беспокоить: только будильники',
-      modeDndNone: 'Не беспокоить: полная тишина',
+      modeDndPriority: 'Приоритетные',
+      modeDndAlarms: 'Только будильники',
+      modeDndNone: 'Полная тишина',
       dndOff: 'Не менять',
       dndPriority: 'Приоритетные',
       dndNone: 'Полная тишина',
@@ -106,9 +106,9 @@
       modeSound: 'Sound',
       modeVibrate: 'Vibrate',
       modeSilent: 'Silent',
-      modeDndPriority: 'DND: Priority',
-      modeDndAlarms: 'DND: Alarms only',
-      modeDndNone: 'DND: Total silence',
+      modeDndPriority: 'Priority',
+      modeDndAlarms: 'Alarms only',
+      modeDndNone: 'Total silence',
       dndOff: "Don't change",
       dndPriority: 'Priority',
       dndNone: 'Total silence',
@@ -264,6 +264,10 @@
           if ([0, 1, 2, 3].indexOf(dnd) < 0 || [0, 1, 2, 3].indexOf(ringer) < 0) return;
           mode = pairToMode(dnd, ringer);
         }
+        // The old "sound" and "alarms only" presets were removed from the UI.
+        // Keep old configs valid: sound -> don't change, alarms -> priority.
+        if (mode === 1) mode = 0;
+        else if (mode === 5) mode = 4;
         parsed.rules.push({
           enabled: parts[0] === '1',
           days: days,
@@ -299,6 +303,7 @@
         parseConfig: parseConfig,
         modeToPair: modeToPair,
         pairToMode: pairToMode,
+        modeChoices: modeChoices,
         rulesFromParsed: rulesFromParsed
       };
     }
@@ -351,9 +356,18 @@
     }
   }
 
+  function modeChoices() {
+    return [
+      [0, 'modeDontChange'],
+      [2, 'modeVibrate'],
+      [3, 'modeSilent'],
+      [4, 'modeDndPriority'],
+      [6, 'modeDndNone']
+    ];
+  }
+
   function modeOptions(selected) {
-    return [[0, 'modeDontChange'], [1, 'modeSound'], [2, 'modeVibrate'], [3, 'modeSilent'],
-      [4, 'modeDndPriority'], [5, 'modeDndAlarms'], [6, 'modeDndNone']].map(function (item) {
+    return modeChoices().map(function (item) {
       return '<option value="' + item[0] + '"' + (Number(selected) === item[0] ? ' selected' : '') + '>' + esc(t(item[1])) + '</option>';
     }).join('');
   }

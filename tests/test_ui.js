@@ -147,6 +147,17 @@ t('notifications parse empty config', () => {
 t('notifications modeToPair dnd none', () => {
   assert.deepStrictEqual(notif.modeToPair(6), { dnd: 2, ringer: 0 });
 });
+t('notifications visible mode choices', () => {
+  assert.deepStrictEqual(notif.modeChoices().map((item) => item[0]), [0, 2, 3, 4, 6]);
+});
+t('notifications legacy sound maps to dont-change', () => {
+  const rule = notif.parseConfig('rule=1|1|09:00|17:00|0|3\n').rules[0];
+  assert.strictEqual(rule.mode, 0);
+});
+t('notifications legacy alarms map to priority', () => {
+  const rule = notif.parseConfig('rule=1|1|09:00|17:00|3|0\n').rules[0];
+  assert.strictEqual(rule.mode, 4);
+});
 
 if (failures.length) {
   console.error(failures.map((f) => 'FAIL ' + f).join('\n'));
