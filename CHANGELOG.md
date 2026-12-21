@@ -1,3 +1,7 @@
+## v2.4.8 (2026-12-21)
+
+- fix(notifications): stop ringer/DND oscillation
+
 ## v2.4.7 (2026-12-21)
 
 - fix(notifications): restore ringer after DND ends
