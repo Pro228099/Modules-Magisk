@@ -369,9 +369,13 @@ check 'dnd owns ringer: ringer baseline' '2' "$NSS_TEST_RINGER"
 check 'dnd owns ringer: no ringer command' '0' "$(cmd_ringer_lines)"
 NSS_TEST_RINGER=0
 nss_tick
-check 'dnd owns ringer: ringer restored' '2' "$NSS_TEST_RINGER"
-check 'dnd owns ringer: ringer command' '1' "$(cmd_ringer_lines)"
+check 'dnd owns ringer: ringer left to dnd' '0' "$NSS_TEST_RINGER"
+check 'dnd owns ringer: no ringer command' '0' "$(cmd_ringer_lines)"
 check 'dnd owns ringer: logged once' '1' "$(grep -c 'controls the ringer' "$NSS_LOG")"
+NSS_TEST_NOW_MIN=1200
+nss_tick
+check 'dnd owns ringer: dnd restored' '0' "$NSS_TEST_DND"
+check 'dnd owns ringer: ringer restored at end' '2' "$NSS_TEST_RINGER"
 
 # 20. Sound mode: DND off and normal ringer.
 reset_env

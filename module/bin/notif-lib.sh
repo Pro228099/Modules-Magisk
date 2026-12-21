@@ -508,6 +508,7 @@ nss_save_state() {
     printf 'dnd_touched=0\n'
     printf 'ringer_touched=0\n'
     printf 'ringer_ignored=0\n'
+    printf 'dnd_ringer_fixed=0\n'
   } >"$NSS_STATE.tmp"
   chmod 600 "$NSS_STATE.tmp" 2>/dev/null
   mv "$NSS_STATE.tmp" "$NSS_STATE" 2>/dev/null
@@ -521,6 +522,7 @@ nss_load_state() {
   dnd_touched=0
   ringer_touched=0
   ringer_ignored=0
+  dnd_ringer_fixed=0
   [ -f "$NSS_STATE" ] || return 0
   while IFS='=' read -r k v; do
     case "$k" in
@@ -530,6 +532,7 @@ nss_load_state() {
       dnd_touched) dnd_touched=$v ;;
       ringer_touched) ringer_touched=$v ;;
       ringer_ignored) ringer_ignored=$v ;;
+      dnd_ringer_fixed) dnd_ringer_fixed=$v ;;
     esac
   done <"$NSS_STATE"
   case "$state_active" in 0|1) ;; *) state_active=0 ;; esac
@@ -538,6 +541,7 @@ nss_load_state() {
   case "$dnd_touched" in 0|1) ;; *) dnd_touched=0 ;; esac
   case "$ringer_touched" in 0|1) ;; *) ringer_touched=0 ;; esac
   case "$ringer_ignored" in 0|1) ;; *) ringer_ignored=0 ;; esac
+  case "$dnd_ringer_fixed" in 0|1) ;; *) dnd_ringer_fixed=0 ;; esac
 }
 
 nss_mark_touched() {
@@ -808,11 +812,15 @@ nss_tick() {
       nss_load_state
     fi
     if [ "$desired_dnd" != 0 ]; then
-      # If a previous ringer rule touched the ringer, restore it before DND.
-      # DND does not necessarily change the ringer, so leaving it silent would
-      # make priority/alarms DND behave like total silence.
-      if [ "$ringer_touched" = 1 ]; then
-        nss_sync_ringer 0
+      # Restore a ringer left by a previous ringer rule only once, on the
+      # first DND tick. Doing it every minute makes ringer NORMAL turn DND
+      # off, then we re-apply DND, and the phone oscillates.
+      if [ "$dnd_ringer_fixed" != 1 ]; then
+        if [ "$ringer_touched" = 1 ]; then
+          nss_sync_ringer 0
+        fi
+        dnd_ringer_fixed=1
+        nss_mark_touched dnd_ringer_fixed
       fi
       # DND modes: DND owns the ringer; never set a ringer mode alongside it.
       if [ "$desired_ringer" != 0 ] && [ "$ringer_ignored" = 0 ]; then
@@ -822,7 +830,8 @@ nss_tick() {
       fi
       nss_sync_dnd "$desired_dnd"
       # DND may change the ringer as a side effect (and some ROMs do it
-      # asynchronously). Track the ringer so it is restored when DND ends.
+      # asynchronously). Track the ringer so it is restored when DND ends,
+      # but do not touch it while DND is active.
       ringer_touched=1
       nss_mark_touched ringer_touched
     elif [ "$desired_ringer" != 0 ]; then
