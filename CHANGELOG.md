@@ -1,3 +1,7 @@
+## v2.4.7 (2026-12-21)
+
+- fix(notifications): restore ringer after DND ends
+
 ## v2.4.6 (2026-12-21)
 
 - feat(zram): add 100% RAM size preset
