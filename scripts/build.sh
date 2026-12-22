@@ -23,26 +23,54 @@ mv "$STAGE/module.prop.tmp" "$STAGE/module.prop"
 
 # --- mmctl: the single Rust backend ---
 MMCTL_BIN=${MMCTL_BIN:-}
+MMCTL_ALLOW_HOST=${MMCTL_ALLOW_HOST:-0}
 if [ -z "$MMCTL_BIN" ] && [ -d "$ROOT/rust" ] && command -v cargo >/dev/null 2>&1; then
   MMCTL_TARGET=${MMCTL_TARGET:-aarch64-linux-android}
   if command -v rustup >/dev/null 2>&1 && rustup target list --installed 2>/dev/null | grep -qx "$MMCTL_TARGET"; then
     ( cd "$ROOT/rust" && cargo build --release --target "$MMCTL_TARGET" )
     MMCTL_BIN="$ROOT/rust/target/$MMCTL_TARGET/release/mmctl"
   else
-    printf 'mmctl: target %s is not installed; falling back to a local mmctl build\n' "$MMCTL_TARGET" >&2
+    printf 'mmctl: target %s is not installed\n' "$MMCTL_TARGET" >&2
   fi
 fi
-if [ -z "$MMCTL_BIN" ] && [ -f "$ROOT/rust/target/release/mmctl" ]; then
-  MMCTL_BIN="$ROOT/rust/target/release/mmctl"
-  printf 'mmctl: using host release %s (not an Android build)\n' "$MMCTL_BIN" >&2
-fi
-if [ -z "$MMCTL_BIN" ] && [ -f "$ROOT/module/bin/mmctl" ]; then
-  MMCTL_BIN="$ROOT/module/bin/mmctl"
-  printf 'mmctl: using existing %s (not a fresh Android build)\n' "$MMCTL_BIN" >&2
+if [ -z "$MMCTL_BIN" ] && [ "$MMCTL_ALLOW_HOST" = 1 ]; then
+  for candidate in "$ROOT/rust/target/release/mmctl" "$ROOT/module/bin/mmctl"; do
+    if [ -f "$candidate" ]; then
+      MMCTL_BIN=$candidate
+      printf 'mmctl: MMCTL_ALLOW_HOST=1, using %s (not an Android build)\n' "$MMCTL_BIN" >&2
+      break
+    fi
+  done
 fi
 if [ -z "$MMCTL_BIN" ] || [ ! -f "$MMCTL_BIN" ]; then
-  printf 'mmctl: no binary; install the aarch64-linux-android target or set MMCTL_BIN\n' >&2
+  printf 'mmctl: no AArch64 binary; install the aarch64-linux-android target, set MMCTL_BIN, or use MMCTL_ALLOW_HOST=1 for a local smoke build\n' >&2
   exit 1
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+  printf 'mmctl: python3 is required to verify the ELF header\n' >&2
+  exit 1
+fi
+if ! python3 - "$MMCTL_BIN" <<'PY'
+import struct
+import sys
+
+with open(sys.argv[1], 'rb') as handle:
+    header = handle.read(20)
+if len(header) < 20 or header[:4] != b'\x7fELF':
+    sys.exit(1)
+if header[4] != 2:
+    sys.exit(1)
+endian = '<' if header[5] == 1 else '>'
+machine = struct.unpack_from(endian + 'H', header, 18)[0]
+sys.exit(0 if machine == 183 else 1)
+PY
+then
+  if [ "$MMCTL_ALLOW_HOST" = 1 ]; then
+    printf 'mmctl: warning: %s is not an AArch64 ELF (MMCTL_ALLOW_HOST=1)\n' "$MMCTL_BIN" >&2
+  else
+    printf 'mmctl: %s is not an AArch64 ELF\n' "$MMCTL_BIN" >&2
+    exit 1
+  fi
 fi
 cp "$MMCTL_BIN" "$STAGE/bin/mmctl"
 

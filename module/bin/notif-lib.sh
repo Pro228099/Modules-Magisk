@@ -230,10 +230,10 @@ nss_config_set() {
     printf '# modules_magisk notifications v1\n' >"$NSS_CONFIG"
   fi
   if grep -q "^$_key=" "$NSS_CONFIG" 2>/dev/null; then
-    sed -i "s/^$_key=.*/$_key=$_val/" "$NSS_CONFIG"
-  else
-    printf '%s=%s\n' "$_key" "$_val" >>"$NSS_CONFIG"
+    grep -v "^$_key=" "$NSS_CONFIG" >"$NSS_CONFIG.tmp" 2>/dev/null || :
+    mv "$NSS_CONFIG.tmp" "$NSS_CONFIG" 2>/dev/null || :
   fi
+  printf '%s=%s\n' "$_key" "$_val" >>"$NSS_CONFIG"
   chmod 600 "$NSS_CONFIG" 2>/dev/null
 }
 

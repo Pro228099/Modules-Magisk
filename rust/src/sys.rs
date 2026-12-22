@@ -7,6 +7,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -88,6 +89,7 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
             .open(&tmp)?;
         file.write_all(data)?;
         file.flush()?;
+        file.sync_all()?;
     }
     if let Some(mode) = mode {
         let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(mode));
@@ -227,13 +229,22 @@ pub fn command(program: &str, args: &[&str]) -> Option<Output> {
 /// Runs a program with a deadline. On timeout the child is killed and `None`
 /// is returned, so a stuck `dumpsys`/`settings` cannot hold a lock forever.
 pub fn command_timeout(program: &str, args: &[&str], timeout: Duration) -> Option<Output> {
-    let mut child = std::process::Command::new(program)
+    let mut command = std::process::Command::new(program);
+    command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::piped());
+    // SAFETY: setpgid in pre_exec is async-signal-safe. The process group
+    // lets a timeout kill any children that inherited the pipes.
+    unsafe {
+        command.pre_exec(|| {
+            let _ = libc::setpgid(0, 0);
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().ok()?;
+    let pgid = child.id() as i32;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let out_reader = std::thread::spawn(move || {
@@ -256,6 +267,10 @@ pub fn command_timeout(program: &str, args: &[&str], timeout: Duration) -> Optio
             Ok(Some(status)) => break Some(status),
             Ok(None) => {
                 if started.elapsed() >= timeout {
+                    // SAFETY: killpg targets only the process group we created.
+                    unsafe {
+                        libc::killpg(pgid, libc::SIGKILL);
+                    }
                     let _ = child.kill();
                     let _ = child.wait();
                     break None;
@@ -263,6 +278,10 @@ pub fn command_timeout(program: &str, args: &[&str], timeout: Duration) -> Optio
                 std::thread::sleep(Duration::from_millis(25));
             }
             Err(_) => {
+                // SAFETY: killpg targets only the process group we created.
+                unsafe {
+                    libc::killpg(pgid, libc::SIGKILL);
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 break None;
@@ -329,7 +348,9 @@ pub struct FileLock {
 }
 
 impl FileLock {
-    pub fn acquire(path: &Path) -> io::Result<Self> {
+    /// Tries `LOCK_EX|LOCK_NB` up to `tries` times, sleeping 200 ms between
+    /// attempts. Returns `WouldBlock` when the lock stays busy.
+    pub fn acquire(path: &Path, tries: u32) -> io::Result<Self> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -339,12 +360,21 @@ impl FileLock {
             .create(true)
             .truncate(false)
             .open(path)?;
-        // SAFETY: the fd is owned by `file` for the whole call.
-        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
-        if rc != 0 {
-            return Err(io::Error::last_os_error());
+        let attempts = tries.max(1);
+        let mut attempt = 0;
+        loop {
+            // SAFETY: the fd is owned by `file` for the whole call.
+            let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if rc == 0 {
+                return Ok(Self { file });
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::WouldBlock || attempt + 1 >= attempts {
+                return Err(error);
+            }
+            attempt += 1;
+            std::thread::sleep(Duration::from_millis(200));
         }
-        Ok(Self { file })
     }
 }
 

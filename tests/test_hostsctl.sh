@@ -259,5 +259,36 @@ eq "$(ctl subs-list)" "" "subs-list empty after clear"
 hasnt "$(cat "$file")" "0.0.0.0 tracker.sub.example" "subs block removed by clear"
 eq "$(jget "$(ctl status)" subs_domains)" 0 "subs_domains zero after clear"
 
+# --- lock: a held flock makes a mutating command return busy quickly ---
+mkdir -p "$TMP/data/adb/modules_magisk/hosts"
+lockfile="$TMP/data/adb/modules_magisk/hosts/hosts.lock"
+ready="$TMP/lock.ready"
+python3 - "$lockfile" "$ready" <<'PY' &
+import fcntl
+import sys
+import time
+
+handle = open(sys.argv[1], 'a+')
+fcntl.flock(handle, fcntl.LOCK_EX)
+with open(sys.argv[2], 'w') as marker:
+    marker.write('1')
+time.sleep(15)
+PY
+holder=$!
+i=0
+while [ ! -f "$ready" ] && [ "$i" -lt 50 ]; do
+  sleep 0.1
+  i=$((i + 1))
+done
+start=$(date +%s)
+out=$(HOSTS_LOCK_TRIES=2 sh "$CTL" add block locked.example.com 2>&1)
+rc=$?
+elapsed=$(( $(date +%s) - start ))
+kill "$holder" 2>/dev/null
+wait "$holder" 2>/dev/null
+eq "$rc" 3 "lock returns busy exit 3"
+has "$out" "busy: another hosts operation is running" "lock returns busy message"
+if [ "$elapsed" -lt 4 ]; then ok; else bad "lock took too long: ${elapsed}s"; fi
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

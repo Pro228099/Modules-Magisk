@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use crate::config::Config;
 use crate::sys;
@@ -276,10 +276,16 @@ pub fn run(args: &[String]) -> Result<i32> {
         "enable" | "disable" | "apply" | "restart" | "set" | "restore"
     );
     let _lock = if mutating {
-        Some(
-            sys::FileLock::acquire(&env.data_dir.join("bt.lock"))
-                .with_context(|| format!("lock {}", env.data_dir.display()))?,
-        )
+        let tries = sys::env_string("BT_LOCK_TRIES", "25")
+            .parse::<u32>()
+            .unwrap_or(25);
+        match sys::FileLock::acquire(&env.data_dir.join("bt.lock"), tries) {
+            Ok(lock) => Some(lock),
+            Err(_) => {
+                eprintln!("busy: another bt operation is running");
+                return Ok(3);
+            }
+        }
     } else {
         None
     };

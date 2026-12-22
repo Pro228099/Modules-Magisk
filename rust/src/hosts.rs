@@ -877,6 +877,48 @@ fn json_escape(value: &str) -> String {
     out
 }
 
+fn json_unescape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some('/') => out.push('/'),
+            Some('b') => out.push('\u{0008}'),
+            Some('f') => out.push('\u{000c}'),
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('u') => {
+                let mut hex = String::new();
+                for _ in 0..4 {
+                    if let Some(next) = chars.next() {
+                        hex.push(next);
+                    }
+                }
+                if hex.len() == 4 {
+                    if let Ok(code) = u32::from_str_radix(&hex, 16) {
+                        if let Some(decoded) = char::from_u32(code) {
+                            out.push(decoded);
+                        }
+                    }
+                }
+            }
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
 /// Finds a key at the top level of a JSON object, skipping nested objects,
 /// arrays and strings. This avoids matching `"version"` inside a changelog.
 fn json_top_level_value_text(text: &str, key: &str) -> Option<String> {
@@ -932,7 +974,7 @@ fn json_top_level_value_text(text: &str, key: &str) -> Option<String> {
                         if value_end >= bytes.len() {
                             return None;
                         }
-                        return Some(text[value_start..value_end].to_string());
+                        return Some(json_unescape(&text[value_start..value_end]));
                     }
                     let value_start = value;
                     let mut value_end = value;
@@ -1681,10 +1723,16 @@ pub fn run(args: &[String]) -> Result<i32> {
             | "enable"
     );
     let _lock = if mutating {
-        Some(
-            sys::FileLock::acquire(&env.conf_dir.join("hosts.lock"))
-                .with_context(|| format!("lock {}", env.conf_dir.display()))?,
-        )
+        let tries = sys::env_string("HOSTS_LOCK_TRIES", "25")
+            .parse::<u32>()
+            .unwrap_or(25);
+        match sys::FileLock::acquire(&env.conf_dir.join("hosts.lock"), tries) {
+            Ok(lock) => Some(lock),
+            Err(_) => {
+                eprintln!("busy: another hosts operation is running");
+                return Ok(3);
+            }
+        }
     } else {
         None
     };
@@ -1795,6 +1843,19 @@ mod tests {
         assert_eq!(
             json_top_level_value_text(text, "versionCode"),
             Some("30000".to_string())
+        );
+    }
+
+    #[test]
+    fn unescapes_json_string_values() {
+        let text = r#"{"zipUrl":"https:\/\/example.com\/a\u002Db","quoted":"a\"b\\c"}"#;
+        assert_eq!(
+            json_top_level_value_text(text, "zipUrl"),
+            Some("https://example.com/a-b".to_string())
+        );
+        assert_eq!(
+            json_top_level_value_text(text, "quoted"),
+            Some("a\"b\\c".to_string())
         );
     }
 }

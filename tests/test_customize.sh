@@ -1,0 +1,106 @@
+#!/bin/sh
+# Tests the arm64-only guard in customize.sh.
+set -u
+
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+CTL=$ROOT/module/customize.sh
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+pass=0
+fail=0
+
+check() {
+  desc=$1
+  expected=$2
+  actual=$3
+  if [ "$actual" = "$expected" ]; then
+    pass=$((pass + 1))
+    printf 'PASS %s\n' "$desc"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s: expected [%s], got [%s]\n' "$desc" "$expected" "$actual"
+  fi
+}
+
+has() {
+  desc=$1
+  needle=$2
+  hay=$3
+  case "$hay" in
+    *"$needle"*) pass=$((pass + 1)); printf 'PASS %s\n' "$desc" ;;
+    *) fail=$((fail + 1)); printf 'FAIL %s: missing [%s]\n' "$desc" "$needle" ;;
+  esac
+}
+
+hasnt() {
+  desc=$1
+  needle=$2
+  hay=$3
+  case "$hay" in
+    *"$needle"*) fail=$((fail + 1)); printf 'FAIL %s: unexpected [%s]\n' "$desc" "$needle" ;;
+    *) pass=$((pass + 1)); printf 'PASS %s\n' "$desc" ;;
+  esac
+}
+
+run_case() {
+  label=$1
+  abi=$2
+  abilist=$3
+  work=$TMP/$label
+  mkdir -p "$work/module/bin"
+  printf 'ENABLED=false\n' >"$work/module/bt.conf"
+  printf 'ENABLED=false\n' >"$work/module/zram.conf"
+  cat >"$work/module/bin/hostsctl" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+  chmod +x "$work/module/bin/hostsctl"
+
+  MM_TEST_ABI=$abi MM_TEST_ABILIST=$abilist \
+  MODPATH=$work/module MODULES_MAGISK_DATA_DIR=$work/data \
+  sh -c '
+    getprop() {
+      case "$1" in
+        ro.product.cpu.abi) printf "%s\n" "$MM_TEST_ABI" ;;
+        ro.product.cpu.abilist) printf "%s\n" "$MM_TEST_ABILIST" ;;
+        ro.build.version.sdk) printf "34\n" ;;
+        *) printf "\n" ;;
+      esac
+    }
+    ui_print() { printf "UI:%s\n" "$*"; }
+    abort() { printf "ABORT\n"; exit 1; }
+    . "$1"
+  ' sh "$CTL" >"$work/out" 2>&1
+  CASE_RC=$?
+}
+
+# armeabi-v7a must abort before creating DATA_DIR.
+run_case armv7 armeabi-v7a '' 
+check 'armv7 exit code' 1 "$CASE_RC"
+has 'armv7 abort called' 'ABORT' "$(cat "$TMP/armv7/out")"
+has 'armv7 RU message' 'Только arm64' "$(cat "$TMP/armv7/out")"
+has 'armv7 EN message' '32-bit devices are not supported' "$(cat "$TMP/armv7/out")"
+check 'armv7 created no data dir' 0 "$([ -d "$TMP/armv7/data" ] && echo 1 || echo 0)"
+
+# arm64-v8a must continue.
+run_case arm64 arm64-v8a ''
+check 'arm64 exit code' 0 "$CASE_RC"
+hasnt 'arm64 did not abort' 'ABORT' "$(cat "$TMP/arm64/out")"
+check 'arm64 created data dir' 1 "$([ -d "$TMP/arm64/data" ] && echo 1 || echo 0)"
+check 'arm64 copied bt config' 1 "$([ -f "$TMP/arm64/data/bluetooth/bt.conf" ] && echo 1 || echo 0)"
+
+# Empty abi falls back to abilist containing arm64-v8a.
+run_case abilist_arm64 '' 'armeabi-v7a,arm64-v8a'
+check 'abilist arm64 exit code' 0 "$CASE_RC"
+hasnt 'abilist arm64 did not abort' 'ABORT' "$(cat "$TMP/abilist_arm64/out")"
+check 'abilist arm64 created data dir' 1 "$([ -d "$TMP/abilist_arm64/data" ] && echo 1 || echo 0)"
+
+# Empty abi with a 32-bit abilist must abort.
+run_case abilist_armv7 '' 'armeabi-v7a'
+check 'abilist armv7 exit code' 1 "$CASE_RC"
+has 'abilist armv7 abort called' 'ABORT' "$(cat "$TMP/abilist_armv7/out")"
+check 'abilist armv7 created no data dir' 0 "$([ -d "$TMP/abilist_armv7/data" ] && echo 1 || echo 0)"
+
+printf '\n%d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

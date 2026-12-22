@@ -1,5 +1,9 @@
 ## Unreleased
 
+- feat(backend): модуль только arm64 (aarch64), установщик отсекает 32-битные устройства
+- fix(hosts): non-blocking FileLock с retry ~5s и busy/exit 3 (hosts и bt)
+- fix(hosts): JSON unescape для update.json
+- fix(backend): fsync атомарных записей и kill process group на таймауте
 - fix(hosts): сериализация изменений, лимит и таймауты подписок, экранирование JSON, атомарные кэши
 - fix(notif): демон отвязывается через setsid, state/baseline пишутся атомарно
 - fix(config): при дубле ключа побеждает последнее значение

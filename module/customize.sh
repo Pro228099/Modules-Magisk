@@ -6,7 +6,25 @@ if ! command -v ui_print >/dev/null 2>&1; then
   ui_print() { printf '%s\n' "$*"; }
 fi
 
-DATA_DIR=/data/adb/modules_magisk
+# The Rust backend is built for aarch64 only. Stop before creating any dirs.
+ABI=$(getprop ro.product.cpu.abi 2>/dev/null)
+if [ -z "$ABI" ]; then
+  ABI_LIST=$(getprop ro.product.cpu.abilist 2>/dev/null)
+  case "$ABI_LIST" in
+    *arm64-v8a*) ABI=arm64-v8a ;;
+  esac
+fi
+if [ "$ABI" != "arm64-v8a" ]; then
+  ui_print "! Только arm64 (aarch64): 32-битные устройства не поддерживаются"
+  ui_print "! arm64 only: 32-bit devices are not supported"
+  if command -v abort >/dev/null 2>&1; then
+    abort
+  else
+    exit 1
+  fi
+fi
+
+DATA_DIR=${MODULES_MAGISK_DATA_DIR:-/data/adb/modules_magisk}
 
 ui_print "- Modules Magisk"
 ui_print "- Android API $(getprop ro.build.version.sdk 2>/dev/null)"

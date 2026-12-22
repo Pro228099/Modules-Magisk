@@ -102,6 +102,7 @@ jobs:
           sh tests/test_zram.sh
           sh tests/test_config.sh
           sh tests/test_taskctl.sh
+          sh tests/test_customize.sh
           node tests/test_ui.js
 
       - name: Build mmctl (Android)
