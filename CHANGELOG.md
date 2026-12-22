@@ -1,3 +1,7 @@
+## v2.4.13 (2026-12-22)
+
+- Rust backend (mmctl) + review fixes (#2)
+
 ## Unreleased
 
 - feat(backend): модуль только arm64 (aarch64), установщик отсекает 32-битные устройства
