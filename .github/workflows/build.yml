@@ -22,9 +22,20 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # This repository uses sha-256 objects, so actions/checkout (sha-1)
+          # cannot fetch it. A normal clone negotiates sha-256; then switch
+          # pull requests to refs/pull/<n>/head instead of testing main.
           AUTH=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
           git config --global "http.https://github.com/.extraheader" "AUTHORIZATION: basic $AUTH"
           git clone --quiet "https://github.com/${GITHUB_REPOSITORY}.git" .
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            PR_NUMBER=${GITHUB_REF#refs/pull/}
+            PR_NUMBER=${PR_NUMBER%/merge}
+            git fetch --quiet origin "refs/pull/${PR_NUMBER}/head:refs/remotes/pull/head"
+            git checkout --quiet -B "pr-${PR_NUMBER}" refs/remotes/pull/head
+          else
+            git checkout --quiet -B "${GITHUB_REF_NAME}" "origin/${GITHUB_REF_NAME}" 2>/dev/null || true
+          fi
 
       - name: Install tools
         run: |
@@ -38,9 +49,34 @@ jobs:
         with:
           files: .github/workflows/build.yml
 
+      - name: Rust toolchain
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          . "$HOME/.cargo/env"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup component add rustfmt clippy
+          rustup target add aarch64-linux-android
+
+      - name: Rust check
+        run: |
+          . "$HOME/.cargo/env"
+          ( cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings )
+
+      - name: Rust tests
+        run: |
+          . "$HOME/.cargo/env"
+          ( cd rust && cargo test )
+
+      - name: Build mmctl (host, for tests)
+        run: |
+          . "$HOME/.cargo/env"
+          ( cd rust && cargo build )
+
       - name: Shell syntax
         run: |
-          for f in module/bin/* module/*.sh tests/*.sh scripts/build.sh; do
+          for f in module/bin/*.sh module/bin/hostsctl module/bin/taskctl module/bin/zramctl module/bin/btctl module/bin/diagctl module/*.sh tests/*.sh scripts/build.sh; do
             sh -n "$f" || exit 1
           done
           echo "shell syntax OK"
@@ -48,7 +84,7 @@ jobs:
       - name: ShellCheck
         run: |
           shellcheck -s sh -S warning -e SC1090,SC1091,SC2034,SC3043,SC2154 \
-            module/bin/* module/*.sh tests/*.sh scripts/build.sh
+            module/bin/*.sh module/bin/hostsctl module/bin/taskctl module/bin/zramctl module/bin/btctl module/bin/diagctl module/*.sh tests/*.sh scripts/build.sh
 
       - name: JS syntax
         run: |
@@ -56,6 +92,9 @@ jobs:
           echo "js syntax OK"
 
       - name: Logic tests
+        env:
+          MMCTL_BIN: ${{ github.workspace }}/rust/target/debug/mmctl
+          MMCTL_MODDIR: ${{ github.workspace }}/module
         run: |
           sh tests/test_hostsctl.sh
           sh tests/test_notif.sh
@@ -63,7 +102,31 @@ jobs:
           sh tests/test_zram.sh
           sh tests/test_config.sh
           sh tests/test_taskctl.sh
+          sh tests/test_customize.sh
           node tests/test_ui.js
+
+      - name: Build mmctl (Android)
+        run: |
+          set -eu
+          . "$HOME/.cargo/env"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          NDK="${ANDROID_NDK_HOME:-}"
+          if [ -z "$NDK" ]; then
+            NDK=$(find "$SDK/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$NDK" ]; then
+            SDKMANAGER=$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' -type f 2>/dev/null | sort -V | tail -1)
+            yes | timeout 300 "$SDKMANAGER" "ndk;26.1.10909125" >/dev/null 2>&1 || true
+            NDK="$SDK/ndk/26.1.10909125"
+          fi
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLCHAIN/aarch64-linux-android21-clang"
+          export CC_aarch64_linux_android="$TOOLCHAIN/aarch64-linux-android21-clang"
+          export AR_aarch64_linux_android="$TOOLCHAIN/llvm-ar"
+          export RANLIB_aarch64_linux_android="$TOOLCHAIN/llvm-ranlib"
+          ( cd rust && cargo build --release --target aarch64-linux-android )
+          cp rust/target/aarch64-linux-android/release/mmctl module/bin/mmctl
+          chmod 0755 module/bin/mmctl
 
       - name: update.json matches module.prop
         run: python3 scripts/check_update.py
@@ -147,6 +210,8 @@ jobs:
           fi
 
       - name: Build module zip
+        env:
+          MMCTL_BIN: ${{ github.workspace }}/module/bin/mmctl
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             sh scripts/build.sh

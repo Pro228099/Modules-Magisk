@@ -54,6 +54,12 @@ t('parseStatus parses', () => {
   assert.strictEqual(s.blocked, 2);
 });
 t('parseStatus handles garbage', () => assert.strictEqual(ui.parseStatus('nope'), null));
+t('isPaused accepts numeric backend flag', () => {
+  assert.strictEqual(ui.isPaused({ paused: 1 }), true);
+  assert.strictEqual(ui.isPaused({ paused: '1' }), true);
+  assert.strictEqual(ui.isPaused({ paused: 0 }), false);
+  assert.strictEqual(ui.isPaused(null), false);
+});
 t('parseList parses B/M', () => {
   const l = ui.parseList('B\t0.0.0.0\ta.com\nM\t1.2.3.4\tb.com\n');
   assert.deepStrictEqual(l, [

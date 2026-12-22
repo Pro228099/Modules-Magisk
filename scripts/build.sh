@@ -2,6 +2,11 @@
 # Собирает установочный zip Modules-Magisk-<version>.zip из каталога module/.
 set -eu
 
+if [ -d "$HOME/.cargo/bin" ]; then
+  PATH="$HOME/.cargo/bin:$PATH"
+  export PATH
+fi
+
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 VERSION=${1:-$(sed -n 's/^version=//p' "$ROOT/module/module.prop" | head -n 1)}
 VERSION_CODE=${2:-$(sed -n 's/^versionCode=//p' "$ROOT/module/module.prop" | head -n 1)}
@@ -16,9 +21,62 @@ sed "s/^version=.*/version=$VERSION/; s/^versionCode=.*/versionCode=$VERSION_COD
   "$STAGE/module.prop" >"$STAGE/module.prop.tmp"
 mv "$STAGE/module.prop.tmp" "$STAGE/module.prop"
 
+# --- mmctl: the single Rust backend ---
+MMCTL_BIN=${MMCTL_BIN:-}
+MMCTL_ALLOW_HOST=${MMCTL_ALLOW_HOST:-0}
+if [ -z "$MMCTL_BIN" ] && [ -d "$ROOT/rust" ] && command -v cargo >/dev/null 2>&1; then
+  MMCTL_TARGET=${MMCTL_TARGET:-aarch64-linux-android}
+  if command -v rustup >/dev/null 2>&1 && rustup target list --installed 2>/dev/null | grep -qx "$MMCTL_TARGET"; then
+    ( cd "$ROOT/rust" && cargo build --release --target "$MMCTL_TARGET" )
+    MMCTL_BIN="$ROOT/rust/target/$MMCTL_TARGET/release/mmctl"
+  else
+    printf 'mmctl: target %s is not installed\n' "$MMCTL_TARGET" >&2
+  fi
+fi
+if [ -z "$MMCTL_BIN" ] && [ "$MMCTL_ALLOW_HOST" = 1 ]; then
+  for candidate in "$ROOT/rust/target/release/mmctl" "$ROOT/module/bin/mmctl"; do
+    if [ -f "$candidate" ]; then
+      MMCTL_BIN=$candidate
+      printf 'mmctl: MMCTL_ALLOW_HOST=1, using %s (not an Android build)\n' "$MMCTL_BIN" >&2
+      break
+    fi
+  done
+fi
+if [ -z "$MMCTL_BIN" ] || [ ! -f "$MMCTL_BIN" ]; then
+  printf 'mmctl: no AArch64 binary; install the aarch64-linux-android target, set MMCTL_BIN, or use MMCTL_ALLOW_HOST=1 for a local smoke build\n' >&2
+  exit 1
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+  printf 'mmctl: python3 is required to verify the ELF header\n' >&2
+  exit 1
+fi
+if ! python3 - "$MMCTL_BIN" <<'PY'
+import struct
+import sys
+
+with open(sys.argv[1], 'rb') as handle:
+    header = handle.read(20)
+if len(header) < 20 or header[:4] != b'\x7fELF':
+    sys.exit(1)
+if header[4] != 2:
+    sys.exit(1)
+endian = '<' if header[5] == 1 else '>'
+machine = struct.unpack_from(endian + 'H', header, 18)[0]
+sys.exit(0 if machine == 183 else 1)
+PY
+then
+  if [ "$MMCTL_ALLOW_HOST" = 1 ]; then
+    printf 'mmctl: warning: %s is not an AArch64 ELF (MMCTL_ALLOW_HOST=1)\n' "$MMCTL_BIN" >&2
+  else
+    printf 'mmctl: %s is not an AArch64 ELF\n' "$MMCTL_BIN" >&2
+    exit 1
+  fi
+fi
+cp "$MMCTL_BIN" "$STAGE/bin/mmctl"
+
 find "$STAGE" -type d -exec chmod 0755 {} +
 find "$STAGE" -type f -exec chmod 0644 {} +
-chmod 0755 "$STAGE"/*.sh "$STAGE/bin/hostsctl" "$STAGE/bin/taskctl" "$STAGE/bin/diagctl" "$STAGE/bin/icon-boot.sh" "$STAGE/bin/dns-cleanup.sh" \
+chmod 0755 "$STAGE"/*.sh "$STAGE/bin/mmctl" "$STAGE/bin/hostsctl" "$STAGE/bin/taskctl" "$STAGE/bin/diagctl" "$STAGE/bin/icon-boot.sh" "$STAGE/bin/dns-cleanup.sh" \
   "$STAGE/bin/notif-ctl.sh" "$STAGE/bin/notif-scheduler.sh" "$STAGE/bin/notif-supervisor.sh" "$STAGE/bin/btctl" "$STAGE/bin/zramctl" 2>/dev/null || true
 
 # --- real app icons helper (dex) ---

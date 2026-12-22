@@ -40,6 +40,7 @@ printf 'cmd %s\n' "$*" >>"$BT_TEST_SVCLOG"
 EOF
 chmod +x "$BIN"/*
 
+PYTHON=$(command -v python3 2>/dev/null || true)
 export PATH=/usr/bin:/bin
 export BT_TEST_PROPS="$PROPS"
 export BT_TEST_SETLOG="$SETLOG"
@@ -141,6 +142,41 @@ fi
 : >"$SVCLOG"
 BT_SKIP_RESTART=0 sh "$CTL" enable >/dev/null 2>&1
 check 'no restart when already applied' '' "$(cat "$SVCLOG")"
+
+# --- lock: a held flock makes a mutating command return busy quickly ---
+mkdir -p "$BT_DATA_DIR"
+lockfile="$BT_DATA_DIR/bt.lock"
+ready="$TMP/bt-lock.ready"
+"$PYTHON" - "$lockfile" "$ready" <<'PY' &
+import fcntl
+import sys
+import time
+
+handle = open(sys.argv[1], 'a+')
+fcntl.flock(handle, fcntl.LOCK_EX)
+with open(sys.argv[2], 'w') as marker:
+    marker.write('1')
+time.sleep(15)
+PY
+holder=$!
+i=0
+while [ ! -f "$ready" ] && [ "$i" -lt 50 ]; do
+  sleep 0.1
+  i=$((i + 1))
+done
+start=$(date +%s)
+out=$(BT_LOCK_TRIES=2 sh "$CTL" set ENABLED true 2>&1)
+rc=$?
+elapsed=$(( $(date +%s) - start ))
+kill "$holder" 2>/dev/null
+wait "$holder" 2>/dev/null
+check 'bt lock busy exit 3' 3 "$rc"
+check 'bt lock busy message' 'busy: another bt operation is running' "$out"
+if [ "$elapsed" -lt 4 ]; then
+  pass=$((pass + 1)); printf 'PASS bt lock returns quickly\n'
+else
+  fail=$((fail + 1)); printf 'FAIL bt lock took too long: %ss\n' "$elapsed"
+fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

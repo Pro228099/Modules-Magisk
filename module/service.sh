@@ -42,11 +42,11 @@ fi
 # --- Уведомления: планировщик тихого режима ---
 if [ -f "$MODDIR/bin/notif-lib.sh" ]; then
   (
+    NSS_MODDIR="$MODDIR"
+    export NSS_MODDIR
     # shellcheck disable=SC1091
     . "$MODDIR/bin/notif-lib.sh"
     nss_init_dirs
-    NSS_MODDIR="$MODDIR"
-    export NSS_MODDIR
     if [ "$(nss_is_enabled)" = 1 ]; then
       nss_start_daemon
     fi

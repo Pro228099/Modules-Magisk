@@ -1,3 +1,16 @@
+## Unreleased
+
+- feat(backend): модуль только arm64 (aarch64), установщик отсекает 32-битные устройства
+- fix(hosts): non-blocking FileLock с retry ~5s и busy/exit 3 (hosts и bt)
+- fix(hosts): JSON unescape для update.json
+- fix(backend): fsync атомарных записей и kill process group на таймауте
+- fix(hosts): сериализация изменений, лимит и таймауты подписок, экранирование JSON, атомарные кэши
+- fix(notif): демон отвязывается через setsid, state/baseline пишутся атомарно
+- fix(config): при дубле ключа побеждает последнее значение
+- fix(ui): числовой `paused` из hosts status больше не отскакивает
+- fix(zram): `ALGO=auto` не затирается fallback-алгоритмом, честный лог перезапуска LMKD
+- feat(backend): единый Rust-бинарь `mmctl` вместо shell-логики; WebUI, пути данных и форматы вывода без изменений
+
 ## v2.4.12 (2026-12-22)
 
 - feat(hosts): delete all subscriptions and expose the list

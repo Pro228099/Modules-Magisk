@@ -3,3 +3,5 @@ dist/
 *.core
 .DS_Store
 .openhands/
+rust/target/
+module/bin/mmctl

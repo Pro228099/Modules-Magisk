@@ -6,8 +6,8 @@
 английском, одно автообновление через Magisk.
 
 Подходит для **Magisk**, **KernelSU** и **APatch**. Минимальная версия Android —
-8 (API 26). Некоторые функции (DND через `cmd`, AVRCP) могут требовать более
-новых прошивок.
+8 (API 26), только **arm64 (aarch64)**; 32-битные устройства не поддерживаются.
+Некоторые функции (DND через `cmd`, AVRCP) могут требовать более новых прошивок.
 
 ## Главный экран
 
@@ -107,8 +107,8 @@
   `com.android.phone`, `com.android.bluetooth`, `com.android.providers.settings`,
   `com.android.server.telecom`, `com.android.shell`) защищены от остановки.
 - Названия приложений показываются в удобном виде (например, `Spotify Music`),
-  рядом — цветной буквенный аватар. Настоящие иконки APK не извлекаются: для
-  этого нужен нативный helper, а не shell.
+  рядом — цветной буквенный аватар. Настоящие иконки APK извлекает helper
+  `appicons.dex` (см. ниже); если иконки нет — цветной буквенный аватар.
 - **«Копировать список»** — копирует текущий видимый список
   (фильтр/поиск/сортировка) как TSV: PSS, процессы, статус, приложение, пакет.
 - **Вкладка «Автозапуск»** — приложения с boot-receivers
@@ -146,8 +146,8 @@
 - **Дополнительно** — `vfs_cache_pressure`, `watermark_boost_factor`,
   `watermark_scale_factor`. Пустое поле означает «не менять».
 - **Статистика** — текущий размер, алгоритм, степень сжатия, занятая память,
-  swap used/total. Пересчёты байт ↔ МБ выполняются через `awk`, поэтому
-  значения больше 4 ГиБ не переполняются на 32-битном `sh`.
+  swap used/total. Пересчёты байт ↔ МБ выполняются в Rust через `u64`, поэтому
+  значения больше 4 ГиБ не переполняются.
 - **Применение** — кнопка «Применить сейчас». Если размер или алгоритм
   меняются у активного swap, модуль сначала делает `swapoff`, затем `reset`,
   `mkswap` и `swapon`; WebUI предупреждает о возможном кратковременном лаге.
@@ -303,11 +303,27 @@ sh tests/test_bt.sh           # блокировка AVRCP
 sh tests/test_zram.sh         # zram: размер, алгоритм, swapoff/reset/mkswap
 sh tests/test_config.sh       # безопасный разбор конфигов
 sh tests/test_taskctl.sh      # диспетчер задач
+sh tests/test_customize.sh    # установщик: только arm64
 node --check module/webroot/*.js
 node tests/test_ui.js         # чистые функции WebUI
-shellcheck -s sh module/bin/* module/*.sh tests/*.sh scripts/build.sh
+shellcheck -s sh module/bin/*.sh module/bin/hostsctl module/bin/taskctl \
+  module/bin/zramctl module/bin/btctl module/bin/diagctl \
+  module/*.sh tests/*.sh scripts/build.sh
 sh scripts/build.sh           # dist/Modules-Magisk-<version>.zip
 ```
+
+Бэкенд — один Rust-бинарь `mmctl` (`rust/`). Для него:
+
+```sh
+cargo fmt --manifest-path rust/Cargo.toml --check
+cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+cargo build --manifest-path rust/Cargo.toml --release --target aarch64-linux-android
+```
+
+CI собирает `mmctl` под `aarch64-linux-android` и кладёт в `module/bin/mmctl`;
+`scripts/build.sh` использует готовый бинарь (`MMCTL_BIN=...`) или собирает его
+сам, если установлен target. Для локального смоука без NDK можно явно разрешить
+host-бинарь: `MMCTL_ALLOW_HOST=1 sh scripts/build.sh` (такой zip не для устройств).
 
 CI (`.github/workflows/build.yml`) гоняет всё это на каждый push/PR, а при push
 в `main` собирает zip, создаёт тег и релиз и обновляет `update.json`.
@@ -322,16 +338,18 @@ module/
   service.sh           планировщик, применение BT/Zram, миграция DNS
   action.sh            статус + разовое применение
   uninstall.sh         остановка демонов, возврат DND/AVRCP, выключение swap
-  bin/hostsctl         логика Hosts (POSIX sh)
-  bin/notif-lib.sh     библиотека планировщика уведомлений
-  bin/notif-ctl.sh     CLI уведомлений (tick/status/restore/version)
-  bin/notif-scheduler.sh  минутный цикл планировщика
-  bin/taskctl          диспетчер задач + деблоат
-  bin/diagctl          сборка диагностики для копирования
+  bin/mmctl            единый Rust-бинарь (собирается CI)
+  bin/hostsctl         обёртка: mmctl hosts
+  bin/taskctl          обёртка: mmctl task
+  bin/zramctl          обёртка: mmctl zram
+  bin/btctl            обёртка: mmctl bt
+  bin/diagctl          обёртка: mmctl diag
+  bin/notif-ctl.sh     обёртка: mmctl notif
+  bin/notif-scheduler.sh  обёртка: mmctl notif-scheduler
+  bin/notif-supervisor.sh обёртка: mmctl notif-supervisor
+  bin/notif-lib.sh     shell-совместимость для тестов и service.sh
   bin/appicons.dex     helper реальных иконок (собирается CI)
   bin/dns-cleanup.sh   миграция: остановить старый DNS-демон
-  bin/btctl            CLI блокировки Bluetooth (AVRCP)
-  bin/zramctl          CLI zram: размер, алгоритм, swappiness, swap, LMKD
   bt.conf              шаблон конфига Bluetooth
   zram.conf            шаблон конфига Zram + LMKD
   webroot/             единый WebUI: index.html, style.css,
@@ -339,6 +357,7 @@ module/
                        notifications.js, tasks.js, zram.js, bt.js,
                        debloat.js, logs.js
 tools/AppIcons.java    исходник helper-а иконок (javac + d8 в CI)
+rust/                  исходники mmctl (Cargo, anyhow, libc, ureq)
 tests/                 shell- и JS-тесты
 scripts/build.sh       сборка zip
 update.json            апдейтер Magisk
@@ -346,6 +365,8 @@ update.json            апдейтер Magisk
 
 ## Ограничения
 
+- Модуль поддерживает только **arm64 (aarch64)**. Установщик прерывает
+  установку на 32-битных устройствах; x86/armeabi-v7a не поддерживаются.
 - `hosts` влияет только на разрешение имён; приложения со своим DoH/DoT или
   обращением по IP это не обойдёт. Настоящий `*.домен` требует локального
   DNS-прокси — это другой модуль.
@@ -416,6 +437,7 @@ with letter fallback), a **zram** swap tuner (size, algorithm, swappiness,
 priority, memory limit, statistics, optional gentle LMKD relaxation with
 presets), a **Bluetooth** media-control blocker and a **system-app debloater**
 with a backup and restore. A bottom **Logs** screen copies a diagnostics bundle. Works on Magisk,
-KernelSU and APatch; Android 8+ (API 26). Auto-updates through `updateJson`.
+KernelSU and APatch; Android 8+ (API 26), arm64 (aarch64) only; 32-bit devices
+are not supported. Auto-updates through `updateJson`.
 Data lives under `/data/adb/modules_magisk/`. Remove the old separate modules
 before installing this one.
