@@ -94,6 +94,7 @@ jobs:
       - name: Logic tests
         env:
           MMCTL_BIN: ${{ github.workspace }}/rust/target/debug/mmctl
+          MMCTL_MODDIR: ${{ github.workspace }}/module
         run: |
           sh tests/test_hostsctl.sh
           sh tests/test_notif.sh
