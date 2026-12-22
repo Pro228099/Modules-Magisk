@@ -3,3 +3,4 @@ dist/
 *.core
 .DS_Store
 .openhands/
+rust/target/
