@@ -253,5 +253,11 @@ eq "$(ctl subs-list)" "" "subs-list empty after remove"
 hasnt "$(cat "$file")" "0.0.0.0 tracker.sub.example" "subs block removed"
 eq "$(jget "$(ctl status)" subs_domains)" 0 "subs_domains zero"
 
+ctl subs-add "file://$TMP/list.txt" >/dev/null
+ctl subs-clear >/dev/null
+eq "$(ctl subs-list)" "" "subs-list empty after clear"
+hasnt "$(cat "$file")" "0.0.0.0 tracker.sub.example" "subs block removed by clear"
+eq "$(jget "$(ctl status)" subs_domains)" 0 "subs_domains zero after clear"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

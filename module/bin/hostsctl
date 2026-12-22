@@ -49,6 +49,7 @@ hostsctl — управление systemless hosts
   subs-list                  подписки: url<TAB>доменов<TAB>cached
   subs-add <url>             добавить подписку и загрузить
   subs-remove <url>          удалить подписку
+  subs-clear                 удалить все подписки
   subs-update                обновить все подписки
   version                    текущая версия модуля
   install-zip <path>         установить модуль из zip
@@ -738,6 +739,12 @@ cmd_subs_remove() {
   printf 'ok\n'
 }
 
+cmd_subs_clear() {
+  rm -f "$SUBS_CONF" "$SUBS_CACHE"
+  subs_rebuild
+  printf 'ok\n'
+}
+
 cmd_subs_update() {
   [ -f "$SUBS_CONF" ] || { printf 'ok\n'; return 0; }
   while IFS= read -r _url || [ -n "$_url" ]; do
@@ -1085,6 +1092,7 @@ case "$cmd" in
   subs-list) cmd_subs_list ;;
   subs-add) cmd_subs_add "${1:-}" ;;
   subs-remove) cmd_subs_remove "${1:-}" ;;
+  subs-clear) cmd_subs_clear ;;
   subs-update) cmd_subs_update ;;
   version) cmd_version ;;
   install-zip) cmd_install_zip "${1:-}" ;;

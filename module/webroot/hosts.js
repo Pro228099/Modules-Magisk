@@ -174,6 +174,9 @@
       subsCount: 'доменов: {n}',
       subsAdded: 'Подписка добавлена',
       subsRemoved: 'Подписка удалена',
+      subsClear: 'Удалить все',
+      subsClearConfirm: 'Удалить все подписки ({n})?',
+      subsCleared: 'Все подписки удалены',
       subsUpdated: 'Подписки обновлены',
       subsConfirmRemove: 'Удалить подписку {url}?',
       pausedMsg: 'Блокировка приостановлена',
@@ -255,6 +258,9 @@
       subsCount: 'domains: {n}',
       subsAdded: 'Subscription added',
       subsRemoved: 'Subscription removed',
+      subsClear: 'Delete all',
+      subsClearConfirm: 'Delete all subscriptions ({n})?',
+      subsCleared: 'All subscriptions removed',
       subsUpdated: 'Subscriptions updated',
       subsConfirmRemove: 'Remove subscription {url}?',
       pausedMsg: 'Blocking paused',
@@ -265,7 +271,7 @@
 
   var lang = 'ru';
   var state = {
-    subs: [], status: null, entries: [] };
+    subs: [], status: null, entries: [], subsOpened: false };
   var busy = false;
 
   function t(key, params) {
@@ -454,6 +460,15 @@
     var enabled = $('h-enabled');
     if (enabled) enabled.checked = !(st && st.paused === '1');
     renderSubs();
+    var subsClear = $('h-subs-clear');
+    if (subsClear) subsClear.hidden = !state.subs.length;
+    var subsDetails = $('h-subs');
+    if (!state.subs.length) {
+      state.subsOpened = false;
+    } else if (subsDetails && !state.subsOpened) {
+      subsDetails.open = true;
+      state.subsOpened = true;
+    }
 
     $('h-file-path').textContent = (st && st.path) ? st.path : '—';
     var foot = $('h-foot-info');
@@ -628,6 +643,16 @@
     if (subsUpdate) {
       subsUpdate.addEventListener('click', function () {
         run(function () { return ctl('subs-update', 300000); }, t('subsUpdated'));
+      });
+    }
+    var subsClear = $('h-subs-clear');
+    if (subsClear) {
+      subsClear.addEventListener('click', function () {
+        if (!state.subs.length) return;
+        MM.confirm(t('subsClearConfirm', { n: state.subs.length }), t('subsClear')).then(function (confirmed) {
+          if (!confirmed) return;
+          run(function () { return ctl('subs-clear', 120000); }, t('subsCleared'));
+        });
       });
     }
     var subsList = $('h-subs-list');
