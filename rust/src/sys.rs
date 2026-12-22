@@ -178,17 +178,49 @@ pub fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
     )
 }
 
+pub fn is_executable(path: &Path) -> bool {
+    match fs::metadata(path) {
+        Ok(meta) => meta.is_file() && meta.permissions().mode() & 0o111 != 0,
+        Err(_) => false,
+    }
+}
+
 pub fn command_exists(program: &str) -> bool {
     if program.is_empty() || program.contains('/') {
-        return Path::new(program).is_file();
+        return is_executable(Path::new(program));
     }
     let Some(paths) = std::env::var_os("PATH") else {
         return false;
     };
-    std::env::split_paths(&paths).any(|dir| {
-        let candidate = dir.join(program);
-        candidate.is_file()
-    })
+    std::env::split_paths(&paths).any(|dir| is_executable(&dir.join(program)))
+}
+
+/// Resolves the module root the same way the shell tools did: the parent of
+/// the `bin` directory that holds the wrapper and this binary.
+pub fn module_dir() -> PathBuf {
+    if let Some(value) = std::env::var_os("MMCTL_MODDIR") {
+        if !value.is_empty() {
+            return PathBuf::from(value);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(root) = exe.parent().and_then(Path::parent) {
+            if root.join("module.prop").is_file() {
+                return root.to_path_buf();
+            }
+        }
+    }
+    PathBuf::from("/data/adb/modules/modules_magisk")
+}
+
+pub fn module_version() -> String {
+    let path = module_dir().join("module.prop");
+    read_to_string(&path)
+        .and_then(|text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix("version=").map(str::to_string))
+        })
+        .unwrap_or_default()
 }
 
 pub fn find_binary(override_var: &str, name: &str, fallbacks: &[&str]) -> Option<String> {
