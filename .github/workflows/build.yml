@@ -19,11 +19,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (full, for tags)
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.head_ref || github.ref_name }}
-          fetch-depth: 0
-          fetch-tags: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # This repository uses sha-256 objects, so actions/checkout (sha-1)
+          # cannot fetch it. A normal clone negotiates sha-256; then switch
+          # pull requests to refs/pull/<n>/head instead of testing main.
+          AUTH=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
+          git config --global "http.https://github.com/.extraheader" "AUTHORIZATION: basic $AUTH"
+          git clone --quiet "https://github.com/${GITHUB_REPOSITORY}.git" .
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            PR_NUMBER=${GITHUB_REF#refs/pull/}
+            PR_NUMBER=${PR_NUMBER%/merge}
+            git fetch --quiet origin "refs/pull/${PR_NUMBER}/head:refs/remotes/pull/head"
+            git checkout --quiet -B "pr-${PR_NUMBER}" refs/remotes/pull/head
+          else
+            git checkout --quiet -B "${GITHUB_REF_NAME}" "origin/${GITHUB_REF_NAME}" 2>/dev/null || true
+          fi
 
       - name: Install tools
         run: |
