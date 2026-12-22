@@ -1,3 +1,7 @@
+## v2.4.11 (2026-12-22)
+
+- docs: add the bot card and AI instructions for keeping it fresh
+
 ## v2.4.10 (2026-12-22)
 
 - fix(notifications): read the real ringer mode from AudioService
