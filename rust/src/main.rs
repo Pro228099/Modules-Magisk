@@ -106,8 +106,8 @@ fn main() -> ExitCode {
         Tool::Bt => bt::run(&args),
         Tool::Diag => diag::run(&args),
         Tool::NotifCtl => notif::run_ctl(&args),
-        Tool::NotifScheduler => notif::run_scheduler(&args),
-        Tool::NotifSupervisor => notif::run_supervisor(&args),
+        Tool::NotifScheduler => notif::run_scheduler(),
+        Tool::NotifSupervisor => notif::run_supervisor(),
     };
 
     match result {
