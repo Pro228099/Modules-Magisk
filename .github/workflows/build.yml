@@ -19,12 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (full, for tags)
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          AUTH=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
-          git config --global "http.https://github.com/.extraheader" "AUTHORIZATION: basic $AUTH"
-          git clone --quiet "https://github.com/${GITHUB_REPOSITORY}.git" .
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Install tools
         run: |
