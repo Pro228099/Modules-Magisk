@@ -248,9 +248,30 @@ nss_get_ringer_fast() {
   printf '\n'
 }
 
+nss_get_ringer_dumpsys() {
+  d=$(dumpsys audio 2>/dev/null | grep -i -m1 'ringer mode')
+  case "$d" in
+    *SILENT*) printf '0\n' ;;
+    *VIBRATE*) printf '1\n' ;;
+    *NORMAL*) printf '2\n' ;;
+    *': 0'*|*'=0'*|*'= 0'*) printf '0\n' ;;
+    *': 1'*|*'=1'*|*'= 1'*) printf '1\n' ;;
+    *': 2'*|*'=2'*|*'= 2'*) printf '2\n' ;;
+    *) printf '\n' ;;
+  esac
+}
+
 nss_get_ringer() {
   if [ -n "${NSS_TEST_RINGER:-}" ]; then
     printf '%s\n' "$NSS_TEST_RINGER"
+    return 0
+  fi
+  # Settings.Global.MODE_RINGER can be stale (0) even when the phone is
+  # actually ringing normally. Prefer AudioService's dumpsys value.
+  v=$(nss_get_ringer_dumpsys)
+  if [ -n "$v" ]; then
+    nss_ringer_cache_write "$v"
+    printf '%s\n' "$v"
     return 0
   fi
   v=$(nss_get_ringer_fast)
@@ -260,13 +281,7 @@ nss_get_ringer() {
     return 0
   fi
   v=$(nss_ringer_cache_read) && { printf '%s\n' "$v"; return 0; }
-  d=$(dumpsys audio 2>/dev/null | grep -i 'ringer mode' | head -n 1)
-  case "$d" in
-    *SILENT*|*': 0'*) nss_ringer_cache_write 0; printf '0\n' ;;
-    *VIBRATE*|*': 1'*) nss_ringer_cache_write 1; printf '1\n' ;;
-    *NORMAL*|*': 2'*) nss_ringer_cache_write 2; printf '2\n' ;;
-    *) printf '\n' ;;
-  esac
+  printf '\n'
 }
 
 # IAudioService/INotificationManager transaction codes are stable within an
@@ -391,7 +406,7 @@ nss_apply_ringer_raw() {
   fi
   if command -v cmd >/dev/null 2>&1; then
     if cmd audio set-ringer-mode "$mode" >/dev/null 2>&1; then
-      cur=$(nss_get_ringer_fast)
+      cur=$(nss_get_ringer)
       if [ -z "$cur" ] || [ "$cur" = "$raw" ]; then
         nss_ringer_cache_write "$raw"
         nss_log "ringer -> $mode (cmd audio)"
@@ -400,7 +415,7 @@ nss_apply_ringer_raw() {
       i=0
       while [ "$i" -lt 5 ]; do
         sleep 0.2 2>/dev/null || sleep 1
-        cur=$(nss_get_ringer_fast)
+        cur=$(nss_get_ringer)
         if [ -z "$cur" ] || [ "$cur" = "$raw" ]; then
           nss_log "ringer -> $mode (cmd audio)"
           return 0
@@ -416,7 +431,7 @@ nss_apply_ringer_raw() {
     case "$out" in
       *Error*|*error*|*Exception*|*exception*|*'does not exist'*) ;;
       *)
-        cur=$(nss_get_ringer_fast)
+        cur=$(nss_get_ringer)
         if [ "$cur" = "$raw" ]; then
           nss_log "ringer -> $mode (service call)"
         else

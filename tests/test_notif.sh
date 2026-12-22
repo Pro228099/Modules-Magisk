@@ -242,6 +242,7 @@ check 'ringer tx api 28' '18' "$(nss_ringer_tx_code 28)"
 check 'ringer tx api 30' '32' "$(nss_ringer_tx_code 30)"
 check 'ringer tx api 33' '35' "$(nss_ringer_tx_code 33)"
 check 'ringer tx api 34' '42' "$(nss_ringer_tx_code 34)"
+check 'ringer prefers dumpsys over stale settings' '2' "$( (unset NSS_TEST_RINGER; dumpsys() { echo 'Ringer mode: NORMAL'; }; settings() { echo 0; }; nss_get_ringer) )"
 
 # 13a. Legacy 5-field rule (mode) is still understood by the scheduler.
 reset_env
