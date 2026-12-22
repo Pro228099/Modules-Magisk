@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{bail, Result};
 
@@ -96,7 +97,7 @@ impl Env {
 }
 
 fn run_capture(program: &str, args: &[&str]) -> String {
-    match sys::command(program, args) {
+    match sys::command_timeout(program, args, Duration::from_secs(30)) {
         Some(output) => {
             let text = String::from_utf8_lossy(&output.stdout);
             text.replace('\r', "").trim_end_matches('\n').to_string()
@@ -106,7 +107,10 @@ fn run_capture(program: &str, args: &[&str]) -> String {
 }
 
 fn succeeds(program: &str, args: &[&str]) -> bool {
-    matches!(sys::command(program, args), Some(output) if output.status.success())
+    matches!(
+        sys::command_timeout(program, args, Duration::from_secs(30)),
+        Some(output) if output.status.success()
+    )
 }
 
 fn is_protected(env: &Env, pkg: &str) -> bool {
@@ -353,8 +357,10 @@ fn build_uid_map(env: &Env) -> HashMap<String, String> {
                 }
                 _ => None,
             }
-        } else if user == "root" || user == "system" {
+        } else if user == "root" {
             Some("0".to_string())
+        } else if user == "system" {
+            Some("1000".to_string())
         } else {
             None
         };
@@ -527,10 +533,16 @@ fn read_lines(path: &Path) -> Vec<String> {
 }
 
 fn append_unique(path: &Path, line: &str) {
-    let exists = read_lines(path).iter().any(|candidate| candidate == line);
-    if !exists {
-        let _ = sys::append_line(path, line);
+    let mut text = sys::read_to_string(path).unwrap_or_default();
+    if text.lines().any(|candidate| candidate == line) {
+        return;
     }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(line);
+    text.push('\n');
+    let _ = sys::write_atomic(path, text.as_bytes());
 }
 
 fn remove_line(path: &Path, line: &str) {
@@ -544,7 +556,7 @@ fn remove_line(path: &Path, line: &str) {
     if !data.is_empty() {
         data.push('\n');
     }
-    let _ = sys::write_in_place(path, data.as_bytes());
+    let _ = sys::write_atomic(path, data.as_bytes());
 }
 
 fn cmd_list(env: &Env) -> Result<i32> {
@@ -776,7 +788,7 @@ fn cmd_restore_debloat(env: &Env) -> Result<i32> {
                 let _ = succeeds(&env.pm_bin, &["enable", &pkg]);
             }
         }
-        let _ = sys::write_in_place(&env.debloat_bak, b"");
+        let _ = sys::write_atomic(&env.debloat_bak, b"");
     }
     println!("ok");
     Ok(0)
@@ -1122,7 +1134,7 @@ fn remove_prefix_line(path: &Path, pkg: &str) {
     if !data.is_empty() {
         data.push('\n');
     }
-    let _ = sys::write_in_place(path, data.as_bytes());
+    let _ = sys::write_atomic(path, data.as_bytes());
 }
 
 fn cmd_autostart_disable_full(env: &Env, pkg: &str) -> Result<i32> {

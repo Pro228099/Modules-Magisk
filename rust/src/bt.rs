@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::config::Config;
 use crate::sys;
@@ -98,7 +98,7 @@ fn load(env: &Env) -> Settings {
 fn save_key(env: &Env, key: &str, value: &str) -> Result<()> {
     let _ = sys::ensure_dir(&env.data_dir);
     if !env.conf.exists() {
-        sys::write_in_place(
+        sys::write_atomic(
             &env.conf,
             b"# Modules Magisk bluetooth\nENABLED=false\nAUTO_START=true\n",
         )?;
@@ -115,7 +115,7 @@ fn log(env: &Env, message: &str) {
 }
 
 fn run_capture(program: &str, args: &[&str]) -> String {
-    match sys::command(program, args) {
+    match sys::command_timeout(program, args, Duration::from_secs(10)) {
         Some(output) => {
             let text = String::from_utf8_lossy(&output.stdout);
             text.replace('\r', "").trim_end_matches('\n').to_string()
@@ -137,7 +137,10 @@ fn bt_state(env: &Env) -> &'static str {
 }
 
 fn succeeds(program: &str, args: &[&str]) -> bool {
-    matches!(sys::command(program, args), Some(output) if output.status.success())
+    matches!(
+        sys::command_timeout(program, args, Duration::from_secs(10)),
+        Some(output) if output.status.success()
+    )
 }
 
 fn setprop(env: &Env, key: &str, value: &str, allow_setprop: bool) -> bool {
@@ -268,6 +271,18 @@ pub fn run(args: &[String]) -> Result<i32> {
     let env = Env::new();
     let command = args.first().map(String::as_str).unwrap_or("status");
     let rest = if args.is_empty() { &[][..] } else { &args[1..] };
+    let mutating = matches!(
+        command,
+        "enable" | "disable" | "apply" | "restart" | "set" | "restore"
+    );
+    let _lock = if mutating {
+        Some(
+            sys::FileLock::acquire(&env.data_dir.join("bt.lock"))
+                .with_context(|| format!("lock {}", env.data_dir.display()))?,
+        )
+    } else {
+        None
+    };
 
     match command {
         "status" => {

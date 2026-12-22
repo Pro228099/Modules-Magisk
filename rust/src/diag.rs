@@ -1,5 +1,7 @@
 //! `diagctl` — one-shot diagnostics bundle for support.
 
+use std::time::Duration;
+
 use anyhow::Result;
 
 use crate::sys;
@@ -9,7 +11,7 @@ fn run_tool(args: &[&str]) -> String {
         return String::new();
     };
     let program = exe.to_string_lossy().into_owned();
-    match sys::command(&program, args) {
+    match sys::command_timeout(&program, args, Duration::from_secs(30)) {
         Some(output) => {
             let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
             text.push_str(&String::from_utf8_lossy(&output.stderr));
@@ -20,7 +22,10 @@ fn run_tool(args: &[&str]) -> String {
 }
 
 fn prop(key: &str) -> String {
-    sys::command_stdout("getprop", &[key]).unwrap_or_default()
+    sys::command_timeout("getprop", &[key], Duration::from_secs(10))
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .unwrap_or_default()
 }
 
 pub fn run(args: &[String]) -> Result<i32> {
@@ -33,7 +38,10 @@ pub fn run(args: &[String]) -> Result<i32> {
     let sdk = prop("ro.build.version.sdk");
     let model = prop("ro.product.model");
     let device = prop("ro.product.device");
-    let kernel = sys::command_stdout("uname", &["-r"]).unwrap_or_default();
+    let kernel = sys::command_timeout("uname", &["-r"], Duration::from_secs(10))
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .unwrap_or_default();
 
     println!("Modules Magisk diagnostics");
     println!(

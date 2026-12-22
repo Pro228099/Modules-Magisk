@@ -2,6 +2,7 @@
 //! `notif-supervisor` share the schedule engine.
 
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
@@ -88,7 +89,7 @@ impl Env {
 }
 
 fn run_capture(program: &str, args: &[&str]) -> String {
-    match sys::command(program, args) {
+    match sys::command_timeout(program, args, Duration::from_secs(10)) {
         Some(output) => {
             let text = String::from_utf8_lossy(&output.stdout);
             text.replace('\r', "").trim_end_matches('\n').to_string()
@@ -98,7 +99,10 @@ fn run_capture(program: &str, args: &[&str]) -> String {
 }
 
 fn succeeds(program: &str, args: &[&str]) -> bool {
-    matches!(sys::command(program, args), Some(output) if output.status.success())
+    matches!(
+        sys::command_timeout(program, args, Duration::from_secs(10)),
+        Some(output) if output.status.success()
+    )
 }
 
 fn log(env: &Env, message: &str) {
@@ -389,14 +393,14 @@ fn state_text(state: &State) -> String {
 
 fn write_state(env: &Env, state: &State) {
     env.init_dirs();
-    let _ = sys::write_in_place(&env.state, state_text(state).as_bytes());
+    let _ = sys::write_atomic(&env.state, state_text(state).as_bytes());
     sys::set_mode(&env.state, 0o600);
 }
 
 fn write_baseline(env: &Env, dnd: &str, ringer: &str) {
     env.init_dirs();
     let text = format!("saved_dnd={dnd}\nsaved_ringer={ringer}\n");
-    let _ = sys::write_in_place(&env.baseline, text.as_bytes());
+    let _ = sys::write_atomic(&env.baseline, text.as_bytes());
     sys::set_mode(&env.baseline, 0o600);
 }
 
@@ -449,7 +453,7 @@ fn ringer_cache_read(env: &Env) -> Option<String> {
 fn ringer_cache_write(env: &Env, value: &str) {
     if matches!(value, "0" | "1" | "2") {
         env.init_dirs();
-        let _ = sys::write_in_place(
+        let _ = sys::write_atomic(
             &env.ringer_cache,
             format!("{} {value}\n", sys::unix_seconds()).as_bytes(),
         );
@@ -613,7 +617,11 @@ fn apply_dnd(env: &Env, dnd: u8, assignments: &mut Vec<String>) -> bool {
         &env.settings_bin,
         &["put", "global", "zen_mode", dnd_text.as_str()],
     ) {
-        log(env, &format!("DND -> {dnd} (settings)"));
+        if get_dnd(env) == dnd_text {
+            log(env, &format!("DND -> {dnd} (settings)"));
+        } else {
+            log(env, &format!("DND -> {dnd} (settings, unverified)"));
+        }
         return true;
     }
     log(env, &format!("ERROR: could not set DND to {dnd}"));
@@ -1144,13 +1152,24 @@ fn start_daemon(env: &Env) -> bool {
     let Ok(err_file) = log_file.try_clone() else {
         return false;
     };
-    std::process::Command::new(exe)
+    let mut command = std::process::Command::new(exe);
+    command
         .arg("notif-supervisor")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::from(log_file))
-        .stderr(std::process::Stdio::from(err_file))
-        .spawn()
-        .is_ok()
+        .stderr(std::process::Stdio::from(err_file));
+    // SAFETY: pre_exec runs after fork and before exec; setsid is
+    // async-signal-safe. Detaching keeps the daemon alive when the
+    // KsuWebUI session sends SIGHUP to its process group.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    command.spawn().is_ok()
 }
 
 fn stop_daemon(env: &Env) {
@@ -1265,8 +1284,8 @@ pub fn run_scheduler() -> Result<i32> {
     env.init_dirs();
     install_stop_handler();
     let pid = std::process::id();
-    let _ = sys::write_in_place(&env.daemon_pid(), format!("{pid}\n").as_bytes());
-    let _ = sys::write_in_place(Path::new("/proc/self/oom_score_adj"), b"-1000\n");
+    let _ = sys::write_atomic(&env.daemon_pid(), format!("{pid}\n").as_bytes());
+    let _ = sys::write_file(Path::new("/proc/self/oom_score_adj"), b"-1000\n");
     log(
         &env,
         &format!("scheduler started (pid {pid}, api {})", api(&env)),
@@ -1297,7 +1316,7 @@ pub fn run_supervisor() -> Result<i32> {
     env.init_dirs();
     install_stop_handler();
     let pid = std::process::id();
-    let _ = sys::write_in_place(&env.supervisor_pid(), format!("{pid}\n").as_bytes());
+    let _ = sys::write_atomic(&env.supervisor_pid(), format!("{pid}\n").as_bytes());
     let mut backoff = 5u64;
     while !STOP.load(std::sync::atomic::Ordering::SeqCst) {
         let started = sys::unix_seconds();
@@ -1382,5 +1401,94 @@ pub fn run_ctl(args: &[String]) -> Result<i32> {
             eprintln!("usage: ctl.sh tick|status|restore|enable|disable|log|version");
             Ok(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_scan() -> Scan {
+        Scan {
+            active_count: 0,
+            desired_dnd: 0,
+            desired_ringer: 0,
+            rules_total: 0,
+            rules_enabled: 0,
+            now_min: 0,
+            weekday: 1,
+            lang: "ru".to_string(),
+            restore: true,
+        }
+    }
+
+    #[test]
+    fn parses_legacy_and_new_rules() {
+        let legacy = parse_rule("1|1|09:00|17:00|6");
+        assert!(legacy.is_some());
+        if let Some(rule) = legacy {
+            assert_eq!(rule.dnd, 2);
+            assert_eq!(rule.ringer, 0);
+        }
+        let new = parse_rule("1|1,2|09:00|17:00|3|1");
+        assert!(new.is_some());
+        if let Some(rule) = new {
+            assert_eq!(rule.dnd, 3);
+            assert_eq!(rule.ringer, 1);
+            assert_eq!(rule.days, vec![1, 2]);
+        }
+        assert!(parse_rule("1|1|25:00|17:00|2|1").is_none());
+        assert!(parse_rule("1|1|09:00|17:00|9|1").is_none());
+        assert!(parse_rule("1|1|09:00").is_none());
+    }
+
+    #[test]
+    fn merges_actions_by_strength() {
+        let mut scan = empty_scan();
+        merge_actions(&mut scan, 1, 1);
+        assert_eq!(scan.desired_dnd, 1);
+        assert_eq!(scan.desired_ringer, 1);
+        merge_actions(&mut scan, 2, 2);
+        assert_eq!(scan.desired_dnd, 2);
+        assert_eq!(scan.desired_ringer, 1);
+        // "none" (2) is stronger than "alarms" (3), so dnd stays 2.
+        merge_actions(&mut scan, 3, 3);
+        assert_eq!(scan.desired_dnd, 2);
+        assert_eq!(scan.desired_ringer, 1);
+
+        let mut scan = empty_scan();
+        merge_actions(&mut scan, 3, 0);
+        merge_actions(&mut scan, 1, 0);
+        assert_eq!(scan.desired_dnd, 3);
+    }
+
+    #[test]
+    fn evaluates_normal_and_overnight_intervals() {
+        let rule = Rule {
+            enabled: true,
+            days: vec![1],
+            start: 540,
+            end: 1020,
+            dnd: 2,
+            ringer: 0,
+        };
+        assert!(rule_active(&rule, 540, 1));
+        assert!(rule_active(&rule, 1019, 1));
+        assert!(!rule_active(&rule, 1020, 1));
+        assert!(!rule_active(&rule, 539, 1));
+        assert!(!rule_active(&rule, 600, 2));
+
+        let overnight = Rule {
+            enabled: true,
+            days: vec![1],
+            start: 1380,
+            end: 420,
+            dnd: 2,
+            ringer: 0,
+        };
+        assert!(rule_active(&overnight, 1410, 1));
+        assert!(rule_active(&overnight, 360, 2));
+        assert!(!rule_active(&overnight, 480, 2));
+        assert!(!rule_active(&overnight, 1320, 1));
     }
 }

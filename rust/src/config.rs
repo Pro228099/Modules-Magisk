@@ -3,7 +3,7 @@
 //! Config files are parsed, never sourced: a hand-edited value must not be
 //! able to run shell code.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 
@@ -44,10 +44,6 @@ impl Config {
         Self { path, lines }
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     pub fn get(&self, key: &str) -> Option<&str> {
         self.lines.iter().rev().find_map(|line| match line {
             Line::Entry { key: k, value } if k == key => Some(value.as_str()),
@@ -63,39 +59,39 @@ impl Config {
         }
     }
 
-    pub fn get_u64(&self, key: &str) -> Option<u64> {
-        self.get(key).and_then(|value| value.parse().ok())
-    }
-
-    pub fn get_u16(&self, key: &str) -> Option<u16> {
-        self.get(key).and_then(|value| value.parse().ok())
-    }
-
-    pub fn contains(&self, key: &str) -> bool {
-        self.get(key).is_some()
-    }
-
-    /// Replaces the first matching entry or appends a new one.
+    /// Replaces the last matching entry (matching `get`) and drops older
+    /// duplicates, or appends a new entry when the key is absent.
     pub fn set(&mut self, key: &str, value: &str) {
-        for line in &mut self.lines {
-            if let Line::Entry { key: k, value: v } = line {
-                if k == key {
-                    *v = value.to_string();
-                    return;
+        let mut last = None;
+        for (index, line) in self.lines.iter().enumerate() {
+            if let Line::Entry { key: k, .. } = line {
+                if k.as_str() == key {
+                    last = Some(index);
                 }
             }
         }
-        self.lines.push(Line::Entry {
-            key: key.to_string(),
-            value: value.to_string(),
-        });
-    }
-
-    pub fn remove(&mut self, key: &str) {
-        self.lines.retain(|line| match line {
-            Line::Entry { key: k, .. } => k != key,
-            Line::Raw(_) => true,
-        });
+        if let Some(last) = last {
+            let mut lines = Vec::with_capacity(self.lines.len());
+            for (index, line) in self.lines.drain(..).enumerate() {
+                match line {
+                    Line::Entry { key: k, .. } if k.as_str() == key => {
+                        if index == last {
+                            lines.push(Line::Entry {
+                                key: key.to_string(),
+                                value: value.to_string(),
+                            });
+                        }
+                    }
+                    other => lines.push(other),
+                }
+            }
+            self.lines = lines;
+        } else {
+            self.lines.push(Line::Entry {
+                key: key.to_string(),
+                value: value.to_string(),
+            });
+        }
     }
 
     pub fn render(&self) -> String {
@@ -117,9 +113,9 @@ impl Config {
         out
     }
 
-    /// Rewrites the file in place so its inode and permissions are kept.
+    /// Rewrites the config atomically; configs are not bind-mounted.
     pub fn save(&self) -> Result<()> {
-        sys::write_in_place(&self.path, self.render().as_bytes())
+        sys::write_atomic(&self.path, self.render().as_bytes())
             .with_context(|| format!("write {}", self.path.display()))
     }
 
@@ -128,5 +124,34 @@ impl Config {
         if self.lines.is_empty() {
             self.lines.push(Line::Raw(header.to_string()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_keys_are_last_wins() {
+        let dir = std::env::temp_dir().join(format!(
+            "mmctl-config-{}-{}",
+            std::process::id(),
+            crate::sys::unix_seconds()
+        ));
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        let path = dir.join("config");
+        assert!(std::fs::write(&path, "ENABLED=false\nENABLED=true\nOTHER=1\n").is_ok());
+
+        let mut config = Config::load(&path);
+        assert_eq!(config.get("ENABLED"), Some("true"));
+        config.set("ENABLED", "false");
+        assert_eq!(config.get("ENABLED"), Some("false"));
+        assert!(config.save().is_ok());
+
+        let reloaded = Config::load(&path);
+        assert_eq!(reloaded.get("ENABLED"), Some("false"));
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        assert_eq!(text.matches("ENABLED=").count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 
@@ -129,7 +130,6 @@ const SUBDOMAIN_PREFIXES: &[&str] = &[
 ];
 
 struct Env {
-    adb_dir: PathBuf,
     sys_hosts: PathBuf,
     conf_dir: PathBuf,
     target_cache: PathBuf,
@@ -159,7 +159,6 @@ impl Env {
             pause_file: conf_dir.join("paused.blocks"),
             sys_hosts: sys::env_path("HOSTS_SYS_HOSTS", "/system/etc/hosts"),
             modules_dir: adb_dir.join("modules"),
-            adb_dir,
             conf_dir,
             update_json_url: sys::env_string(
                 "HOSTS_UPDATE_JSON",
@@ -175,10 +174,6 @@ impl Env {
     fn init_conf(&self) {
         let _ = fs::create_dir_all(&self.conf_dir);
     }
-}
-
-fn die(message: &str) -> Result<i32> {
-    bail!("{message}");
 }
 
 fn normalize_domain(raw: &str) -> String {
@@ -358,7 +353,7 @@ fn current_version_code() -> u64 {
 
 fn cache_target(env: &Env, target: &Path) {
     env.init_conf();
-    let _ = sys::write_in_place(
+    let _ = sys::write_atomic(
         &env.target_cache,
         format!("{}\n", target.display()).as_bytes(),
     );
@@ -396,7 +391,7 @@ fn ensure_target(env: &Env) -> Result<PathBuf> {
         .with_context(|| format!("не удалось создать {}", hosts_dir.display()))?;
     let module_prop = module_dir.join("module.prop");
     if !module_prop.exists() {
-        sys::write_in_place(
+        sys::write_atomic(
             &module_prop,
             b"id=hosts\nname=Systemless Hosts\nversion=1.0\nversionCode=1\nauthor=Modules Magisk\ndescription=Systemless hosts (managed by Modules Magisk)\n",
         )?;
@@ -436,10 +431,7 @@ fn active_blocks_file(env: &Env) -> Result<PathBuf> {
     }
 }
 
-fn list_block(file: &Path, begin: &str, end: &str) -> Vec<(String, String)> {
-    let Some(text) = sys::read_to_string(file) else {
-        return Vec::new();
-    };
+fn list_block_text(text: &str, begin: &str, end: &str) -> Vec<(String, String)> {
     let mut inside = false;
     let mut out = Vec::new();
     for raw in text.lines() {
@@ -470,6 +462,10 @@ fn list_block(file: &Path, begin: &str, end: &str) -> Vec<(String, String)> {
     out
 }
 
+fn list_block(file: &Path, begin: &str, end: &str) -> Vec<(String, String)> {
+    list_block_text(&sys::read_to_string(file).unwrap_or_default(), begin, end)
+}
+
 fn list_entries(file: &Path) -> Vec<(String, String)> {
     list_block(file, BEGIN_MARK, END_MARK)
 }
@@ -478,10 +474,13 @@ fn list_subs(file: &Path) -> Vec<(String, String)> {
     list_block(file, SUBS_BEGIN_MARK, SUBS_END_MARK)
 }
 
-fn list_entries_all(file: &Path) -> Vec<(String, String)> {
+fn list_entries_all_text(text: &str) -> Vec<(String, String)> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for (ip, host) in list_entries(file).into_iter().chain(list_subs(file)) {
+    for (ip, host) in list_block_text(text, BEGIN_MARK, END_MARK)
+        .into_iter()
+        .chain(list_block_text(text, SUBS_BEGIN_MARK, SUBS_END_MARK))
+    {
         if seen.insert(host.clone()) {
             out.push((ip, host));
         }
@@ -550,13 +549,23 @@ fn write_entries(env: &Env, file: &Path, manual: &[(String, String)]) -> Result<
     write_blocks(env, file, manual, &subs)
 }
 
+fn append_line_atomic(path: &Path, line: &str) {
+    let mut text = sys::read_to_string(path).unwrap_or_default();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(line);
+    text.push('\n');
+    let _ = sys::write_atomic(path, text.as_bytes());
+}
+
 fn exclude_add(env: &Env, domain: &str) {
     env.init_conf();
     let exists = sys::read_to_string(&env.exclude_file)
         .map(|text| text.lines().any(|line| line == domain))
         .unwrap_or(false);
     if !exists {
-        let _ = sys::append_line(&env.exclude_file, domain);
+        append_line_atomic(&env.exclude_file, domain);
     }
 }
 
@@ -596,7 +605,7 @@ fn cmd_pause(env: &Env) -> Result<i32> {
     if !data.is_empty() {
         data.push('\n');
     }
-    sys::write_in_place(&env.pause_file, data.as_bytes())?;
+    sys::write_atomic(&env.pause_file, data.as_bytes())?;
 
     let text = sys::read_to_string(&target).unwrap_or_default();
     let mut out = Vec::new();
@@ -619,7 +628,7 @@ fn cmd_pause(env: &Env) -> Result<i32> {
         data.push('\n');
     }
     sys::write_in_place(&target, data.as_bytes())?;
-    sys::write_in_place(&env.pause_flag, b"")?;
+    sys::write_atomic(&env.pause_flag, b"")?;
     sys::set_mode(&env.pause_flag, 0o600);
     sys::set_mode(&env.pause_file, 0o600);
     println!("ok");
@@ -647,7 +656,7 @@ fn cmd_resume(env: &Env) -> Result<i32> {
 fn subs_conf_init(env: &Env) {
     env.init_conf();
     if !env.subs_conf.exists() {
-        let _ = sys::write_in_place(&env.subs_conf, b"");
+        let _ = sys::write_atomic(&env.subs_conf, b"");
     }
 }
 
@@ -727,18 +736,32 @@ fn make_tmpdir(env: &Env) -> Option<PathBuf> {
 }
 
 fn http_get(url: &str, out: &Path) -> bool {
+    const MAX_DOWNLOAD: u64 = 64 * 1024 * 1024;
     if let Some(path) = url.strip_prefix("file://") {
-        return fs::copy(path, out).is_ok();
+        let Ok(data) = fs::read(path) else {
+            return false;
+        };
+        if data.len() as u64 > MAX_DOWNLOAD {
+            return false;
+        }
+        return sys::write_atomic(out, &data).is_ok();
     }
-    let Ok(response) = ureq::get(url).call() else {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .timeout(Duration::from_secs(60))
+        .build();
+    let Ok(response) = agent.get(url).call() else {
         return false;
     };
-    let mut reader = response.into_reader();
+    let mut reader = response.into_reader().take(MAX_DOWNLOAD + 1);
     let mut data = Vec::new();
     if reader.read_to_end(&mut data).is_err() {
         return false;
     }
-    sys::write_in_place(out, &data).is_ok()
+    if data.len() as u64 > MAX_DOWNLOAD {
+        return false;
+    }
+    sys::write_atomic(out, &data).is_ok()
 }
 
 fn subs_fetch_one(env: &Env, url: &str) -> bool {
@@ -778,7 +801,7 @@ fn subs_fetch_one(env: &Env, url: &str) -> bool {
     if !data.is_empty() {
         data.push('\n');
     }
-    let _ = sys::write_in_place(&env.subs_cache, data.as_bytes());
+    let _ = sys::write_atomic(&env.subs_cache, data.as_bytes());
     let _ = fs::remove_dir_all(&tmp);
     true
 }
@@ -838,43 +861,120 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+fn json_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if (ch as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", ch as u32)),
+            ch => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Finds a key at the top level of a JSON object, skipping nested objects,
+/// arrays and strings. This avoids matching `"version"` inside a changelog.
+fn json_top_level_value_text(text: &str, key: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    let mut depth = 0i32;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' => {
+                let start = index + 1;
+                let mut end = start;
+                let mut escaped = false;
+                while end < bytes.len() {
+                    if escaped {
+                        escaped = false;
+                    } else if bytes[end] == b'\\' {
+                        escaped = true;
+                    } else if bytes[end] == b'"' {
+                        break;
+                    }
+                    end += 1;
+                }
+                if end >= bytes.len() {
+                    return None;
+                }
+                let token = &text[start..end];
+                let mut after = end + 1;
+                while after < bytes.len() && bytes[after].is_ascii_whitespace() {
+                    after += 1;
+                }
+                if depth == 1 && token == key && after < bytes.len() && bytes[after] == b':' {
+                    let mut value = after + 1;
+                    while value < bytes.len() && bytes[value].is_ascii_whitespace() {
+                        value += 1;
+                    }
+                    if value >= bytes.len() {
+                        return None;
+                    }
+                    if bytes[value] == b'"' {
+                        let value_start = value + 1;
+                        let mut value_end = value_start;
+                        let mut value_escaped = false;
+                        while value_end < bytes.len() {
+                            if value_escaped {
+                                value_escaped = false;
+                            } else if bytes[value_end] == b'\\' {
+                                value_escaped = true;
+                            } else if bytes[value_end] == b'"' {
+                                break;
+                            }
+                            value_end += 1;
+                        }
+                        if value_end >= bytes.len() {
+                            return None;
+                        }
+                        return Some(text[value_start..value_end].to_string());
+                    }
+                    let value_start = value;
+                    let mut value_end = value;
+                    while value_end < bytes.len()
+                        && (bytes[value_end] == b'-' || bytes[value_end].is_ascii_digit())
+                    {
+                        value_end += 1;
+                    }
+                    if value_end == value_start {
+                        return None;
+                    }
+                    return Some(text[value_start..value_end].to_string());
+                }
+                index = end + 1;
+            }
+            b'{' | b'[' => {
+                depth += 1;
+                index += 1;
+            }
+            b'}' | b']' => {
+                depth -= 1;
+                index += 1;
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+fn json_top_level_value(file: &Path, key: &str) -> Option<String> {
+    let text = sys::read_to_string(file)?;
+    json_top_level_value_text(&text, key)
+}
+
 fn json_field(file: &Path, key: &str) -> String {
-    let Some(text) = sys::read_to_string(file) else {
-        return String::new();
-    };
-    let needle = format!("\"{key}\"");
-    let Some(position) = text.find(&needle) else {
-        return String::new();
-    };
-    let rest = &text[position + needle.len()..];
-    let Some(colon) = rest.find(':') else {
-        return String::new();
-    };
-    let rest = rest[colon + 1..].trim_start();
-    let Some(rest) = rest.strip_prefix('"') else {
-        return String::new();
-    };
-    let Some(end) = rest.find('"') else {
-        return String::new();
-    };
-    rest[..end].to_string()
+    json_top_level_value(file, key).unwrap_or_default()
 }
 
 fn json_num(file: &Path, key: &str) -> u64 {
-    let Some(text) = sys::read_to_string(file) else {
-        return 0;
-    };
-    let needle = format!("\"{key}\"");
-    let Some(position) = text.find(&needle) else {
-        return 0;
-    };
-    let rest = &text[position + needle.len()..];
-    let Some(colon) = rest.find(':') else {
-        return 0;
-    };
-    let rest = rest[colon + 1..].trim_start();
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    digits.parse().unwrap_or(0)
+    json_top_level_value(file, key)
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0)
 }
 
 fn is_block_ip(ip: &str) -> bool {
@@ -885,33 +985,35 @@ fn cmd_status(env: &Env) -> Result<i32> {
     let target = find_existing_target(env);
     let exists = target.as_ref().is_some_and(|path| path.is_file());
     let paused = env.pause_flag.is_file();
-    let active = if paused && env.pause_file.is_file() {
-        Some(env.pause_file.clone())
-    } else {
-        target.clone()
-    };
     if let Some(path) = &target {
         cache_target(env, path);
     }
+    let target_bytes = target.as_ref().and_then(|path| fs::read(path).ok());
+    let active_text = if paused && env.pause_file.is_file() {
+        sys::read_to_string(&env.pause_file).unwrap_or_default()
+    } else {
+        target_bytes
+            .as_ref()
+            .map(|data| String::from_utf8_lossy(data).into_owned())
+            .unwrap_or_default()
+    };
     let mut blocked = 0;
     let mut mapped = 0;
-    if let Some(path) = &active {
-        for (ip, _) in list_entries_all(path) {
-            if is_block_ip(&ip) {
-                blocked += 1;
-            } else {
-                mapped += 1;
-            }
+    for (ip, _) in list_entries_all_text(&active_text) {
+        if is_block_ip(&ip) {
+            blocked += 1;
+        } else {
+            mapped += 1;
         }
     }
-    let mut live = false;
-    if let Some(path) = &target {
-        if *path == env.sys_hosts {
-            live = true;
-        } else if let (Ok(left), Ok(right)) = (fs::read(path), fs::read(&env.sys_hosts)) {
-            live = left == right;
-        }
-    }
+    let live = match &target {
+        Some(path) if *path == env.sys_hosts => true,
+        Some(_) => match (&target_bytes, fs::read(&env.sys_hosts).ok()) {
+            (Some(left), Some(right)) => left == &right,
+            _ => false,
+        },
+        None => false,
+    };
     let disabled = target
         .as_ref()
         .and_then(|path| module_dir_of(path))
@@ -936,14 +1038,15 @@ fn cmd_status(env: &Env) -> Result<i32> {
     let subs = sys::read_to_string(&env.subs_conf)
         .map(|text| text.lines().count())
         .unwrap_or(0);
-    let subs_domains = active
-        .as_ref()
-        .map(|path| list_subs(path).len())
-        .unwrap_or(0);
-    let path = target
-        .as_ref()
-        .map(|path| path.display().to_string())
-        .unwrap_or_default();
+    let subs_domains = list_block_text(&active_text, SUBS_BEGIN_MARK, SUBS_END_MARK).len();
+    let path = json_escape(
+        &target
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default(),
+    );
+    let provider = json_escape(&provider);
+    let version = json_escape(&version);
     println!(
         "{{\"ok\":true,\"path\":\"{path}\",\"exists\":{},\"live\":{},\"disabled\":{},\"blocked\":{},\"mapped\":{},\"provider\":\"{provider}\",\"version\":\"{version}\",\"paused\":{},\"subs\":{},\"subs_domains\":{}}}",
         u8::from(exists),
@@ -1263,7 +1366,11 @@ fn cmd_apply(env: &Env) -> Result<i32> {
     let target_text = target.to_string_lossy().into_owned();
     let sys_text = env.sys_hosts.to_string_lossy().into_owned();
     if matches!(
-        sys::command("mount", &["-o", "bind", target_text.as_str(), sys_text.as_str()]),
+        sys::command_timeout(
+            "mount",
+            &["-o", "bind", target_text.as_str(), sys_text.as_str()],
+            Duration::from_secs(30),
+        ),
         Some(output) if output.status.success()
     ) {
         println!("bound");
@@ -1297,7 +1404,7 @@ fn cmd_subs_add(env: &Env, url: &str) -> Result<i32> {
         println!("exists");
         return Ok(0);
     }
-    let _ = sys::append_line(&env.subs_conf, url);
+    append_line_atomic(&env.subs_conf, url);
     let _ = subs_fetch_one(env, url);
     subs_rebuild(env)?;
     println!("ok");
@@ -1306,7 +1413,7 @@ fn cmd_subs_add(env: &Env, url: &str) -> Result<i32> {
 
 fn cmd_subs_remove(env: &Env, url: &str) -> Result<i32> {
     if url.is_empty() {
-        bail!("URL required");
+        bail!("введите URL");
     }
     if let Some(text) = sys::read_to_string(&env.subs_conf) {
         let kept: Vec<&str> = text.lines().filter(|line| *line != url).collect();
@@ -1314,7 +1421,7 @@ fn cmd_subs_remove(env: &Env, url: &str) -> Result<i32> {
         if !data.is_empty() {
             data.push('\n');
         }
-        sys::write_in_place(&env.subs_conf, data.as_bytes())?;
+        sys::write_atomic(&env.subs_conf, data.as_bytes())?;
     }
     if let Some(text) = sys::read_to_string(&env.subs_cache) {
         let marker = format!("#URL {url}");
@@ -1336,7 +1443,7 @@ fn cmd_subs_remove(env: &Env, url: &str) -> Result<i32> {
         if !data.is_empty() {
             data.push('\n');
         }
-        sys::write_in_place(&env.subs_cache, data.as_bytes())?;
+        sys::write_atomic(&env.subs_cache, data.as_bytes())?;
     }
     subs_rebuild(env)?;
     println!("ok");
@@ -1474,7 +1581,7 @@ fn cmd_update_action(env: &Env) -> Result<i32> {
     if !http_get(&env.update_json_url, &update_json) {
         println!("Не удалось проверить обновление (нет сети или загрузчика).");
         println!("Открываю страницу релиза…");
-        let _ = sys::command(
+        let _ = sys::command_timeout(
             "am",
             &[
                 "start",
@@ -1483,6 +1590,7 @@ fn cmd_update_action(env: &Env) -> Result<i32> {
                 "-d",
                 env.releases_url.as_str(),
             ],
+            Duration::from_secs(15),
         );
         let _ = fs::remove_dir_all(&tmp);
         return Ok(0);
@@ -1513,7 +1621,7 @@ fn cmd_update_action(env: &Env) -> Result<i32> {
     if !http_get(&url, &zip) {
         println!("Не удалось скачать zip.");
         println!("Открываю страницу релиза…");
-        let _ = sys::command(
+        let _ = sys::command_timeout(
             "am",
             &[
                 "start",
@@ -1522,6 +1630,7 @@ fn cmd_update_action(env: &Env) -> Result<i32> {
                 "-d",
                 env.releases_url.as_str(),
             ],
+            Duration::from_secs(15),
         );
         let _ = fs::remove_dir_all(&tmp);
         return Ok(0);
@@ -1554,6 +1663,31 @@ pub fn run(args: &[String]) -> Result<i32> {
     let command = args.first().map(String::as_str).unwrap_or("");
     let rest = if args.is_empty() { &[][..] } else { &args[1..] };
     let arg = |index: usize| rest.get(index).map(String::as_str).unwrap_or("");
+
+    let mutating = matches!(
+        command,
+        "add"
+            | "remove"
+            | "remove-domain"
+            | "clear"
+            | "import"
+            | "pause"
+            | "resume"
+            | "subs-add"
+            | "subs-remove"
+            | "subs-clear"
+            | "subs-update"
+            | "ensure"
+            | "enable"
+    );
+    let _lock = if mutating {
+        Some(
+            sys::FileLock::acquire(&env.conf_dir.join("hosts.lock"))
+                .with_context(|| format!("lock {}", env.conf_dir.display()))?,
+        )
+    } else {
+        None
+    };
 
     match command {
         "status" => cmd_status(&env),
@@ -1595,5 +1729,72 @@ pub fn run(args: &[String]) -> Result<i32> {
             eprintln!("{USAGE}");
             Ok(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_urls_wildcards_ports_and_dots() {
+        assert_eq!(
+            normalize_domain("https://Example.COM:8080/path?q=1"),
+            "example.com"
+        );
+        assert_eq!(normalize_domain("*.Wild.Example.COM"), "wild.example.com");
+        assert_eq!(normalize_domain("  A.Example.COM. "), "a.example.com");
+    }
+
+    #[test]
+    fn validates_domains_and_ips() {
+        assert!(valid_domain("ads.example.com"));
+        assert!(valid_domain("example.xn--p1ai"));
+        assert!(!valid_domain("localhost"));
+        assert!(!valid_domain("*.example.com"));
+        assert!(!valid_domain("a-.com"));
+        assert!(!valid_domain("a..com"));
+        assert!(valid_ip("0.0.0.0"));
+        assert!(valid_ip("::1"));
+        assert!(valid_ip("::"));
+        assert!(!valid_ip("999.1.1.1"));
+        assert!(!valid_ip(":::1"));
+    }
+
+    #[test]
+    fn decodes_base64_import_payloads() {
+        assert_eq!(base64_decode("aGVsbG8="), Some(b"hello".to_vec()));
+        assert_eq!(base64_decode("!!!"), None);
+    }
+
+    #[test]
+    fn extracts_subscription_domains() {
+        let text = "# list\n0.0.0.0 ads.sub.example\n||tracker.sub.example^\nplain.sub.example\nnot a domain\n";
+        assert_eq!(
+            subs_extract_domains(text),
+            vec![
+                "ads.sub.example".to_string(),
+                "tracker.sub.example".to_string(),
+                "plain.sub.example".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn escapes_json_strings() {
+        assert_eq!(json_escape("a\"b\\c\n"), "a\\\"b\\\\c\\n");
+    }
+
+    #[test]
+    fn reads_top_level_json_keys_only() {
+        let text = "{\"meta\":{\"version\":\"nested\"},\"changelog\":\"x \\\"version\\\": \\\"bad\\\"\",\"version\":\"v9\",\"versionCode\":30000}";
+        assert_eq!(
+            json_top_level_value_text(text, "version"),
+            Some("v9".to_string())
+        );
+        assert_eq!(
+            json_top_level_value_text(text, "versionCode"),
+            Some("30000".to_string())
+        );
     }
 }

@@ -455,7 +455,7 @@ fn load(env: &Env) -> Settings {
 }
 
 fn write_defaults(env: &Env) -> Result<()> {
-    sys::write_in_place(&env.conf, DEFAULTS.as_bytes())?;
+    sys::write_atomic(&env.conf, DEFAULTS.as_bytes())?;
     sys::set_mode(&env.conf, 0o600);
     Ok(())
 }
@@ -776,13 +776,12 @@ fn save_vm_original(env: &Env, key: &str) {
     if !path.exists() {
         return;
     }
-    if let Some(text) = sys::read_to_string(&env.orig_vm) {
-        if text
-            .lines()
-            .any(|line| line.starts_with(&format!("{key}=")))
-        {
-            return;
-        }
+    let mut text = sys::read_to_string(&env.orig_vm).unwrap_or_default();
+    if text
+        .lines()
+        .any(|line| line.starts_with(&format!("{key}=")))
+    {
+        return;
     }
     let Some(value) = sys::read_trim(&path) else {
         return;
@@ -790,7 +789,11 @@ fn save_vm_original(env: &Env, key: &str) {
     if value.is_empty() || !value.chars().all(|c| c.is_ascii_digit() || c == '-') {
         return;
     }
-    let _ = sys::append_line(&env.orig_vm, &format!("{key}={value}"));
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&format!("{key}={value}\n"));
+    let _ = sys::write_atomic(&env.orig_vm, text.as_bytes());
 }
 
 fn apply_vm(env: &Env, settings: &Settings) {
@@ -866,7 +869,7 @@ fn restore_vm(env: &Env) {
     let _ = fs::remove_file(&env.orig_vm);
 }
 fn run_capture(program: &str, args: &[&str]) -> String {
-    match sys::command(program, args) {
+    match sys::command_timeout(program, args, Duration::from_secs(30)) {
         Some(output) => {
             let text = String::from_utf8_lossy(&output.stdout);
             text.replace('\r', "").trim_end_matches('\n').to_string()
@@ -876,7 +879,10 @@ fn run_capture(program: &str, args: &[&str]) -> String {
 }
 
 fn succeeds(program: &str, args: &[&str]) -> bool {
-    matches!(sys::command(program, args), Some(output) if output.status.success())
+    matches!(
+        sys::command_timeout(program, args, Duration::from_secs(30)),
+        Some(output) if output.status.success()
+    )
 }
 
 fn getprop(env: &Env, key: &str) -> String {
@@ -892,11 +898,16 @@ fn lmkd_restart(env: &Env) -> bool {
         log(env, "lmkd restarted");
         return true;
     }
-    let _ = succeeds(&env.setprop, &["ctl.stop", "lmkd"]);
+    let stopped = succeeds(&env.setprop, &["ctl.stop", "lmkd"]);
     thread::sleep(Duration::from_millis(500));
-    let _ = succeeds(&env.setprop, &["ctl.start", "lmkd"]);
-    log(env, "lmkd restarted via stop/start");
-    true
+    let started = succeeds(&env.setprop, &["ctl.start", "lmkd"]);
+    if stopped && started {
+        log(env, "lmkd restarted via stop/start");
+        true
+    } else {
+        log(env, "lmkd restart failed");
+        false
+    }
 }
 
 fn lmkd_setprop(env: &Env, prop: &str, value: &str) -> bool {
@@ -931,10 +942,7 @@ fn preset_incomplete(settings: &Settings) -> bool {
 }
 
 fn lmkd_save_original(env: &Env, settings: &Settings) -> Result<()> {
-    if !env.lmkd_orig.exists() {
-        sys::write_in_place(&env.lmkd_orig, b"")?;
-    }
-    let existing = sys::read_to_string(&env.lmkd_orig).unwrap_or_default();
+    let mut existing = sys::read_to_string(&env.lmkd_orig).unwrap_or_default();
     for key in LMKD_KEYS {
         let value = settings.lmkd_value(key);
         if value.is_empty() {
@@ -948,8 +956,12 @@ fn lmkd_save_original(env: &Env, settings: &Settings) -> Result<()> {
             continue;
         }
         let current = getprop(env, prop);
-        let _ = sys::append_line(&env.lmkd_orig, &format!("{prop}={current}"));
+        if !existing.is_empty() && !existing.ends_with('\n') {
+            existing.push('\n');
+        }
+        existing.push_str(&format!("{prop}={current}\n"));
     }
+    sys::write_atomic(&env.lmkd_orig, existing.as_bytes())?;
     sys::set_mode(&env.lmkd_orig, 0o600);
     Ok(())
 }
@@ -998,13 +1010,18 @@ fn apply_lmkd_preset(env: &Env, name: &str, quiet: bool) -> Result<i32> {
             return Ok(2);
         }
     };
-    save_key(env, "LMKD_PRESET", preset)?;
-    save_key(env, "LMKD_USE_PSI", "true")?;
-    save_key(env, "LMKD_SWAP_FREE_LOW", swap_low)?;
-    save_key(env, "LMKD_PSI_PARTIAL_MS", partial)?;
-    save_key(env, "LMKD_PSI_COMPLETE_MS", complete)?;
-    save_key(env, "LMKD_CRITICAL_UPGRADE", "false")?;
-    save_key(env, "LMKD_USE_MINFREE", "false")?;
+    let _ = sys::ensure_dir(&env.data_dir);
+    if !env.conf.exists() {
+        write_defaults(env)?;
+    }
+    let mut config = Config::load(&env.conf);
+    config.set("LMKD_PRESET", preset);
+    config.set("LMKD_USE_PSI", "true");
+    config.set("LMKD_SWAP_FREE_LOW", swap_low);
+    config.set("LMKD_PSI_PARTIAL_MS", partial);
+    config.set("LMKD_PSI_COMPLETE_MS", complete);
+    config.set("LMKD_CRITICAL_UPGRADE", "false");
+    config.set("LMKD_USE_MINFREE", "false");
     for key in [
         "LMKD_THR_MIN",
         "LMKD_THR_MAX",
@@ -1013,8 +1030,10 @@ fn apply_lmkd_preset(env: &Env, name: &str, quiet: bool) -> Result<i32> {
         "LMKD_KILL_HEAVIEST",
         "LMKD_KILL_TIMEOUT_MS",
     ] {
-        save_key(env, key, "")?;
+        config.set(key, "");
     }
+    config.save()?;
+    sys::set_mode(&env.conf, 0o600);
     if !quiet {
         println!("ok");
     }
@@ -1069,7 +1088,7 @@ fn lmkd_apply(env: &Env, mode: &str) -> Result<i32> {
 
     if mode == "--boot" {
         if was_running {
-            let _ = sys::write_in_place(&env.lmkd_restart_flag, b"");
+            let _ = sys::write_atomic(&env.lmkd_restart_flag, b"");
             log(env, "lmkd applied; restart deferred to service.sh");
         } else {
             log(env, "lmkd applied; lmkd will read properties at start");
@@ -1165,7 +1184,7 @@ fn save_original(env: &Env, settings: &Settings, device: &Device) -> Result<()> 
         priority,
         active
     );
-    sys::write_in_place(&env.orig, body.as_bytes())?;
+    sys::write_atomic(&env.orig, body.as_bytes())?;
     sys::set_mode(&env.orig, 0o600);
     Ok(())
 }
@@ -1224,7 +1243,7 @@ fn set_algo(device: &Device, algo: &str) -> bool {
     if algo.is_empty() || !algo_available(device, algo) {
         return false;
     }
-    if sys::write_in_place(
+    if sys::write_file(
         &device.sys.join("comp_algorithm"),
         format!("{algo}\n").as_bytes(),
     )
@@ -1237,9 +1256,7 @@ fn set_algo(device: &Device, algo: &str) -> bool {
 
 fn set_disksize(env: &Env, device: &Device, want: u64) -> bool {
     for attempt in 0..3 {
-        if sys::write_in_place(&device.sys.join("disksize"), format!("{want}\n").as_bytes())
-            .is_err()
-        {
+        if sys::write_file(&device.sys.join("disksize"), format!("{want}\n").as_bytes()).is_err() {
             return false;
         }
         let got = disksize_bytes(device);
@@ -1283,7 +1300,6 @@ fn apply_algo(
     }
     log(env, &format!("algo {target} not applied"));
     if settings.algo == "auto" && !fallback.is_empty() {
-        save_key(env, "ALGO", fallback)?;
         log(env, &format!("auto fallback to {fallback}"));
     }
     Ok(false)
@@ -1296,7 +1312,7 @@ fn reset_device(env: &Env, device: &Device) -> bool {
         if !succeeds(binary, &[sys_path.as_str(), node.as_str()]) {
             return false;
         }
-    } else if sys::write_in_place(&device.sys.join("reset"), b"1\n").is_err() {
+    } else if sys::write_file(&device.sys.join("reset"), b"1\n").is_err() {
         return false;
     }
     for _ in 0..20 {
@@ -2196,5 +2212,85 @@ pub fn run(args: &[String]) -> Result<i32> {
             eprintln!("{USAGE}");
             Ok(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_sizes_without_32bit_overflow() {
+        assert_eq!(bytes_to_mb(5_925_502_976), 5_651);
+        assert_eq!(mb_to_bytes(5_672), 5_947_523_072);
+        assert!(size_close(4_075, 4_096));
+        assert!(!size_close(1_024, 4_096));
+    }
+
+    #[test]
+    fn computes_target_size_and_clamps() {
+        let mut settings = Settings::defaults();
+        assert_eq!(target_mb(&settings, 8_388_608, 0), 4_096);
+        settings.size_mb = 2_048;
+        assert_eq!(target_mb(&settings, 8_388_608, 0), 2_048);
+        settings.size_mb = 0;
+        settings.size_percent = 0;
+        assert_eq!(target_mb(&settings, 8_388_608, 12_884_901_888), 12_288);
+        assert_eq!(target_mb(&settings, 8_388_608, 0), 4_096);
+        settings.size_percent = 1;
+        assert_eq!(target_mb(&settings, 1_048_576, 0), 256);
+        settings.size_percent = 50;
+        settings.size_mb = 999_999;
+        assert_eq!(target_mb(&settings, 8_388_608, 0), 16_384);
+    }
+
+    #[test]
+    fn selects_algorithms() {
+        assert_eq!(available_algos("lzo lz4 [zstd]"), "lzo lz4 zstd");
+        assert_eq!(current_algo("lzo lz4 [zstd]"), "zstd");
+        let settings = Settings::defaults();
+        assert_eq!(target_algo(&settings, "lzo lz4 zstd"), "zstd");
+        assert_eq!(target_algo(&settings, "lzo lz4"), "lz4");
+    }
+
+    #[test]
+    fn explains_applied_state() {
+        let mut input = AppliedInput {
+            configured: false,
+            enabled: false,
+            supported: true,
+            swap_active: false,
+            cur_mb: 0,
+            target_mb: 4_096,
+            cur_algo: "zstd".to_string(),
+            target_algo: "zstd".to_string(),
+            ml_ok: true,
+            vm_ok: true,
+        };
+        assert_eq!(applied_from(&input), (false, "not_configured"));
+        input.configured = true;
+        input.enabled = true;
+        input.supported = false;
+        assert_eq!(applied_from(&input), (false, "unsupported"));
+        input.supported = true;
+        assert_eq!(applied_from(&input), (false, "swap_off"));
+        input.swap_active = true;
+        input.cur_mb = 1_024;
+        assert_eq!(applied_from(&input), (false, "size"));
+        input.cur_mb = 4_096;
+        input.cur_algo = "lz4".to_string();
+        assert_eq!(applied_from(&input), (false, "algo"));
+        input.cur_algo = "zstd".to_string();
+        input.ml_ok = false;
+        assert_eq!(applied_from(&input), (false, "mem_limit"));
+        input.ml_ok = true;
+        input.vm_ok = false;
+        assert_eq!(applied_from(&input), (false, "vm"));
+        input.vm_ok = true;
+        assert_eq!(applied_from(&input), (true, "ok"));
+        input.enabled = false;
+        assert_eq!(applied_from(&input), (false, "swap_on"));
+        input.supported = false;
+        assert_eq!(applied_from(&input), (true, "ok"));
     }
 }

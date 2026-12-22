@@ -4,7 +4,6 @@
 //! (`hostsctl`, `taskctl`, `zramctl`, `btctl`, `diagctl`, `notif-ctl`,
 //! `notif-scheduler`, `notif-supervisor`) or as `mmctl <tool> ...`.
 
-#![allow(dead_code)] // TODO(stage 2): drop once every module uses the shared helpers.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod bt;

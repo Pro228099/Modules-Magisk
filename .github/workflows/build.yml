@@ -53,6 +53,11 @@ jobs:
           . "$HOME/.cargo/env"
           ( cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings )
 
+      - name: Rust tests
+        run: |
+          . "$HOME/.cargo/env"
+          ( cd rust && cargo test )
+
       - name: Build mmctl (Android)
         run: |
           set -eu

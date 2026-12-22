@@ -79,6 +79,10 @@
     return res;
   }
 
+  function isPaused(status) {
+    return !!status && Number(status.paused) === 1;
+  }
+
   if (typeof document === 'undefined') {
     if (typeof module !== 'undefined' && module.exports) {
       module.exports = {
@@ -89,6 +93,7 @@
         validIpv6: validIpv6,
         validIp: validIp,
         parseStatus: parseStatus,
+        isPaused: isPaused,
         parseList: parseList,
         shQuote: shQuote
       };
@@ -458,7 +463,7 @@
     if (!nm) mapList.appendChild(empty(t('emptyMap')));
 
     var enabled = $('h-enabled');
-    if (enabled) enabled.checked = !(st && st.paused === '1');
+    if (enabled) enabled.checked = !isPaused(st);
     renderSubs();
     var subsClear = $('h-subs-clear');
     if (subsClear) subsClear.hidden = !state.subs.length;

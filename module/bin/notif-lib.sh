@@ -240,12 +240,14 @@ nss_config_set() {
 nss_pid_is_scheduler() {
   [ -n "$1" ] || return 1
   [ -r "/proc/$1/cmdline" ] || return 1
+  # Matches both the old 'notif-scheduler.sh' and 'mmctl notif-scheduler'.
   grep -aq 'notif-scheduler' "/proc/$1/cmdline" 2>/dev/null
 }
 
 nss_pid_is_supervisor() {
   [ -n "$1" ] || return 1
   [ -r "/proc/$1/cmdline" ] || return 1
+  # Matches both the old 'notif-supervisor.sh' and 'mmctl notif-supervisor'.
   grep -aq 'notif-supervisor' "/proc/$1/cmdline" 2>/dev/null
 }
 
