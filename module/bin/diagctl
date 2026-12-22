@@ -1,36 +1,11 @@
 #!/system/bin/sh
-# One-shot diagnostics bundle for support (text, safe to copy/paste).
-set -u
-
-SELF_DIR=$(dirname "$0")
+# diagctl — POSIX sh wrapper around the mmctl multicall binary.
+case "$0" in
+  */*) SELF_DIR=${0%/*} ;;
+  *) SELF_DIR=$(pwd) ;;
+esac
 SELF_DIR=$(cd "$SELF_DIR" 2>/dev/null && pwd)
 MODDIR=$(cd "$SELF_DIR/.." 2>/dev/null && pwd)
 [ -n "$MODDIR" ] || MODDIR=/data/adb/modules/modules_magisk
-
-VERSION=$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1)
-GP=$(command -v getprop 2>/dev/null || true)
-prop() {
-  if [ -n "$GP" ]; then "$GP" "$1" 2>/dev/null; fi
-}
-
-printf 'Modules Magisk diagnostics\n'
-printf 'version=%s\n' "${VERSION:-?}"
-printf 'android=%s (%s)\n' "$(prop ro.build.version.release)" "$(prop ro.build.version.sdk)"
-printf 'device=%s (%s)\n' "$(prop ro.product.model)" "$(prop ro.product.device)"
-printf 'kernel=%s\n' "$(uname -r 2>/dev/null)"
-printf '\n--- hosts ---\n'
-sh "$MODDIR/bin/hostsctl" status 2>&1
-printf '\n--- notifications ---\n'
-sh "$MODDIR/bin/notif-ctl.sh" status 2>&1
-printf '\n--- bluetooth ---\n'
-sh "$MODDIR/bin/btctl" status 2>&1
-printf '\n--- zram ---\n'
-sh "$MODDIR/bin/zramctl" status 2>&1
-printf '\n--- tasks ---\n'
-sh "$MODDIR/bin/taskctl" version 2>&1
-printf '\n--- notification log (last 80) ---\n'
-sh "$MODDIR/bin/notif-ctl.sh" log 80 2>&1
-printf '\n--- bluetooth log (last 80) ---\n'
-sh "$MODDIR/bin/btctl" log 80 2>&1
-printf '\n--- zram log (last 80) ---\n'
-sh "$MODDIR/bin/zramctl" log 80 2>&1
+BIN=${MMCTL_BIN:-$MODDIR/bin/mmctl}
+exec "$BIN" diag "$@"
