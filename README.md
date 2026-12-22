@@ -305,9 +305,23 @@ sh tests/test_config.sh       # безопасный разбор конфиго
 sh tests/test_taskctl.sh      # диспетчер задач
 node --check module/webroot/*.js
 node tests/test_ui.js         # чистые функции WebUI
-shellcheck -s sh module/bin/* module/*.sh tests/*.sh scripts/build.sh
+shellcheck -s sh module/bin/*.sh module/bin/hostsctl module/bin/taskctl \
+  module/bin/zramctl module/bin/btctl module/bin/diagctl \
+  module/*.sh tests/*.sh scripts/build.sh
 sh scripts/build.sh           # dist/Modules-Magisk-<version>.zip
 ```
+
+Бэкенд — один Rust-бинарь `mmctl` (`rust/`). Для него:
+
+```sh
+cargo fmt --manifest-path rust/Cargo.toml --check
+cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+cargo build --manifest-path rust/Cargo.toml --release --target aarch64-linux-android
+```
+
+CI собирает `mmctl` под `aarch64-linux-android` и кладёт в `module/bin/mmctl`;
+`scripts/build.sh` использует готовый бинарь (`MMCTL_BIN=...`) или собирает его
+сам, если установлен target.
 
 CI (`.github/workflows/build.yml`) гоняет всё это на каждый push/PR, а при push
 в `main` собирает zip, создаёт тег и релиз и обновляет `update.json`.
@@ -322,16 +336,18 @@ module/
   service.sh           планировщик, применение BT/Zram, миграция DNS
   action.sh            статус + разовое применение
   uninstall.sh         остановка демонов, возврат DND/AVRCP, выключение swap
-  bin/hostsctl         логика Hosts (POSIX sh)
-  bin/notif-lib.sh     библиотека планировщика уведомлений
-  bin/notif-ctl.sh     CLI уведомлений (tick/status/restore/version)
-  bin/notif-scheduler.sh  минутный цикл планировщика
-  bin/taskctl          диспетчер задач + деблоат
-  bin/diagctl          сборка диагностики для копирования
+  bin/mmctl            единый Rust-бинарь (собирается CI)
+  bin/hostsctl         обёртка: mmctl hosts
+  bin/taskctl          обёртка: mmctl task
+  bin/zramctl          обёртка: mmctl zram
+  bin/btctl            обёртка: mmctl bt
+  bin/diagctl          обёртка: mmctl diag
+  bin/notif-ctl.sh     обёртка: mmctl notif
+  bin/notif-scheduler.sh  обёртка: mmctl notif-scheduler
+  bin/notif-supervisor.sh обёртка: mmctl notif-supervisor
+  bin/notif-lib.sh     shell-совместимость для тестов и service.sh
   bin/appicons.dex     helper реальных иконок (собирается CI)
   bin/dns-cleanup.sh   миграция: остановить старый DNS-демон
-  bin/btctl            CLI блокировки Bluetooth (AVRCP)
-  bin/zramctl          CLI zram: размер, алгоритм, swappiness, swap, LMKD
   bt.conf              шаблон конфига Bluetooth
   zram.conf            шаблон конфига Zram + LMKD
   webroot/             единый WebUI: index.html, style.css,
@@ -339,6 +355,7 @@ module/
                        notifications.js, tasks.js, zram.js, bt.js,
                        debloat.js, logs.js
 tools/AppIcons.java    исходник helper-а иконок (javac + d8 в CI)
+rust/                  исходники mmctl (Cargo, anyhow, libc, ureq)
 tests/                 shell- и JS-тесты
 scripts/build.sh       сборка zip
 update.json            апдейтер Magisk

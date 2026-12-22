@@ -17,6 +17,8 @@ fi
 
 # Уведомления: остановить планировщик и вернуть DND/звонок.
 if [ -f "$MODDIR/bin/notif-lib.sh" ]; then
+  NSS_MODDIR="$MODDIR"
+  export NSS_MODDIR
   # shellcheck disable=SC1091
   . "$MODDIR/bin/notif-lib.sh"
   nss_init_dirs

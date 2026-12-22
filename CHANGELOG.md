@@ -1,3 +1,7 @@
+## Unreleased
+
+- feat(backend): единый Rust-бинарь `mmctl` вместо shell-логики; WebUI, пути данных и форматы вывода без изменений
+
 ## v2.4.12 (2026-12-22)
 
 - feat(hosts): delete all subscriptions and expose the list

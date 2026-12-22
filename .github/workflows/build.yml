@@ -38,9 +38,47 @@ jobs:
         with:
           files: .github/workflows/build.yml
 
+      - name: Rust toolchain
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          . "$HOME/.cargo/env"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup component add rustfmt clippy
+          rustup target add aarch64-linux-android
+
+      - name: Rust check
+        run: |
+          . "$HOME/.cargo/env"
+          ( cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings )
+
+      - name: Build mmctl (Android)
+        run: |
+          set -eu
+          . "$HOME/.cargo/env"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          NDK="${ANDROID_NDK_HOME:-}"
+          if [ -z "$NDK" ]; then
+            NDK=$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$NDK" ]; then
+            SDKMANAGER=$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' -type f 2>/dev/null | sort -V | tail -1)
+            yes | timeout 300 "$SDKMANAGER" "ndk;26.1.10909125" >/dev/null 2>&1 || true
+            NDK="$SDK/ndk/26.1.10909125"
+          fi
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLCHAIN/aarch64-linux-android21-clang"
+          export CC_aarch64_linux_android="$TOOLCHAIN/aarch64-linux-android21-clang"
+          export AR_aarch64_linux_android="$TOOLCHAIN/llvm-ar"
+          export RANLIB_aarch64_linux_android="$TOOLCHAIN/llvm-ranlib"
+          ( cd rust && cargo build --release --target aarch64-linux-android )
+          cp rust/target/aarch64-linux-android/release/mmctl module/bin/mmctl
+          chmod 0755 module/bin/mmctl
+
       - name: Shell syntax
         run: |
-          for f in module/bin/* module/*.sh tests/*.sh scripts/build.sh; do
+          for f in module/bin/*.sh module/bin/hostsctl module/bin/taskctl module/bin/zramctl module/bin/btctl module/bin/diagctl module/*.sh tests/*.sh scripts/build.sh; do
             sh -n "$f" || exit 1
           done
           echo "shell syntax OK"
@@ -48,7 +86,7 @@ jobs:
       - name: ShellCheck
         run: |
           shellcheck -s sh -S warning -e SC1090,SC1091,SC2034,SC3043,SC2154 \
-            module/bin/* module/*.sh tests/*.sh scripts/build.sh
+            module/bin/*.sh module/bin/hostsctl module/bin/taskctl module/bin/zramctl module/bin/btctl module/bin/diagctl module/*.sh tests/*.sh scripts/build.sh
 
       - name: JS syntax
         run: |
@@ -147,6 +185,8 @@ jobs:
           fi
 
       - name: Build module zip
+        env:
+          MMCTL_BIN: ${{ github.workspace }}/module/bin/mmctl
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             sh scripts/build.sh
