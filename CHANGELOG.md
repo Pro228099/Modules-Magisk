@@ -1,3 +1,7 @@
+## v2.4.10 (2026-12-22)
+
+- fix(notifications): read the real ringer mode from AudioService
+
 ## v2.4.9 (2026-12-21)
 
 - feat(notifications): simplify mode presets
