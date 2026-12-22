@@ -1,3 +1,7 @@
+## v2.4.12 (2026-12-22)
+
+- feat(hosts): delete all subscriptions and expose the list
+
 ## v2.4.11 (2026-12-22)
 
 - docs: add the bot card and AI instructions for keeping it fresh
