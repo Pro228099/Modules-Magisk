@@ -69,6 +69,40 @@ jobs:
           . "$HOME/.cargo/env"
           ( cd rust && cargo test )
 
+      - name: Build mmctl (host, for tests)
+        run: |
+          . "$HOME/.cargo/env"
+          ( cd rust && cargo build )
+
+      - name: Shell syntax
+        run: |
+          for f in module/bin/*.sh module/bin/hostsctl module/bin/taskctl module/bin/zramctl module/bin/btctl module/bin/diagctl module/*.sh tests/*.sh scripts/build.sh; do
+            sh -n "$f" || exit 1
+          done
+          echo "shell syntax OK"
+
+      - name: ShellCheck
+        run: |
+          shellcheck -s sh -S warning -e SC1090,SC1091,SC2034,SC3043,SC2154 \
+            module/bin/*.sh module/bin/hostsctl module/bin/taskctl module/bin/zramctl module/bin/btctl module/bin/diagctl module/*.sh tests/*.sh scripts/build.sh
+
+      - name: JS syntax
+        run: |
+          for f in module/webroot/*.js; do node --check "$f" || exit 1; done
+          echo "js syntax OK"
+
+      - name: Logic tests
+        env:
+          MMCTL_BIN: ${{ github.workspace }}/rust/target/debug/mmctl
+        run: |
+          sh tests/test_hostsctl.sh
+          sh tests/test_notif.sh
+          sh tests/test_bt.sh
+          sh tests/test_zram.sh
+          sh tests/test_config.sh
+          sh tests/test_taskctl.sh
+          node tests/test_ui.js
+
       - name: Build mmctl (Android)
         run: |
           set -eu
@@ -91,33 +125,6 @@ jobs:
           ( cd rust && cargo build --release --target aarch64-linux-android )
           cp rust/target/aarch64-linux-android/release/mmctl module/bin/mmctl
           chmod 0755 module/bin/mmctl
-
-      - name: Shell syntax
-        run: |
-          for f in module/bin/*.sh module/bin/hostsctl module/bin/taskctl module/bin/zramctl module/bin/btctl module/bin/diagctl module/*.sh tests/*.sh scripts/build.sh; do
-            sh -n "$f" || exit 1
-          done
-          echo "shell syntax OK"
-
-      - name: ShellCheck
-        run: |
-          shellcheck -s sh -S warning -e SC1090,SC1091,SC2034,SC3043,SC2154 \
-            module/bin/*.sh module/bin/hostsctl module/bin/taskctl module/bin/zramctl module/bin/btctl module/bin/diagctl module/*.sh tests/*.sh scripts/build.sh
-
-      - name: JS syntax
-        run: |
-          for f in module/webroot/*.js; do node --check "$f" || exit 1; done
-          echo "js syntax OK"
-
-      - name: Logic tests
-        run: |
-          sh tests/test_hostsctl.sh
-          sh tests/test_notif.sh
-          sh tests/test_bt.sh
-          sh tests/test_zram.sh
-          sh tests/test_config.sh
-          sh tests/test_taskctl.sh
-          node tests/test_ui.js
 
       - name: update.json matches module.prop
         run: python3 scripts/check_update.py
