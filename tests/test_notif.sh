@@ -420,5 +420,29 @@ check 'baseline recovered dnd' '0' "$NSS_TEST_DND"
 check 'baseline recovered ringer' '2' "$NSS_TEST_RINGER"
 check 'baseline recovery removes file' '0' "$([ -f "$NSS_BASELINE" ] && echo 1 || echo 0)"
 
+# 23. nss_stop_daemon stops the supervisor first, then the scheduler.
+mkdir -p "$NSS_DATA_DIR"
+printf '111\n' >"$NSS_DATA_DIR/supervisor.pid"
+printf '222\n' >"$NSS_DATA_DIR/daemon.pid"
+kill_log=$TMP/kill.log
+: >"$kill_log"
+(
+  nss_pid_is_supervisor() { [ "$1" = 111 ]; }
+  nss_pid_is_scheduler() { [ "$1" = 222 ]; }
+  kill() { printf 'kill %s\n' "$*" >>"$kill_log"; }
+  nss_stop_daemon
+)
+check 'stop_daemon kills supervisor first' 'kill 111' "$(sed -n '1p' "$kill_log")"
+check 'stop_daemon kills scheduler second' 'kill 222' "$(sed -n '2p' "$kill_log")"
+check 'stop_daemon clears supervisor pid' 0 "$([ -f "$NSS_DATA_DIR/supervisor.pid" ] && echo 1 || echo 0)"
+check 'stop_daemon clears scheduler pid' 0 "$([ -f "$NSS_DATA_DIR/daemon.pid" ] && echo 1 || echo 0)"
+
+# Garbage pid files are removed without killing anything.
+printf 'abc\n' >"$NSS_DATA_DIR/supervisor.pid"
+: >"$kill_log"
+( nss_stop_daemon )
+check 'stop_daemon ignores garbage pid' '' "$(cat "$kill_log")"
+check 'stop_daemon removes garbage pid file' 0 "$([ -f "$NSS_DATA_DIR/supervisor.pid" ] && echo 1 || echo 0)"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

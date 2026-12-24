@@ -22,14 +22,7 @@ if [ -f "$MODDIR/bin/notif-lib.sh" ]; then
   # shellcheck disable=SC1091
   . "$MODDIR/bin/notif-lib.sh"
   nss_init_dirs
-  if [ -f "$NSS_DATA_DIR/daemon.pid" ]; then
-    pid=$(cat "$NSS_DATA_DIR/daemon.pid" 2>/dev/null)
-    case "$pid" in
-      ''|*[!0-9]*) ;;
-      *) if nss_pid_is_scheduler "$pid"; then kill "$pid" 2>/dev/null; fi ;;
-    esac
-    rm -f "$NSS_DATA_DIR/daemon.pid"
-  fi
+  nss_stop_daemon
   nss_restore_all
 fi
 
