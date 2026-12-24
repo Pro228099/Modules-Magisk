@@ -497,21 +497,22 @@ impl LockDir {
             }
             let holder =
                 sys::read_trim(&path.join("pid")).and_then(|value| value.parse::<i32>().ok());
-            if let Some(pid) = holder {
-                if pid > 0 && process_alive(pid) {
-                    attempt += 1;
-                    if attempt >= tries {
-                        return None;
-                    }
-                    thread::sleep(Duration::from_millis(200));
-                    continue;
+            match holder {
+                Some(pid) if pid > 0 && process_alive(pid) => {}
+                Some(_) => {
+                    // The holder is gone: break a stale lock immediately.
+                    let _ = fs::remove_dir_all(&path);
+                }
+                None => {
+                    // The pid file may not be written yet; retry instead of
+                    // stealing the lock.
                 }
             }
-            let _ = fs::remove_dir_all(&path);
             attempt += 1;
             if attempt >= tries {
                 return None;
             }
+            thread::sleep(Duration::from_millis(200));
         }
     }
 }
@@ -1951,8 +1952,10 @@ fn cmd_apply(env: &Env, mode: &str) -> Result<i32> {
         }
         apply_vm(env, &settings);
     } else {
-        if mode == "--boot" && !settings.auto_start {
-            log(env, "disabled and auto_start off, skip");
+        if mode == "--boot" {
+            // "Disable swap" lasts until the next boot; after a reboot the
+            // ROM's own zram setup must be left alone.
+            log(env, "disabled, skip at boot");
             return Ok(0);
         }
         save_original(env, &settings, &device)?;

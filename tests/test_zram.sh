@@ -259,14 +259,27 @@ check 'disable reset' 1 "$(calls | grep -c '^reset ')"
 check 'vm swappiness restored' 60 "$(cat "$VM/swappiness")"
 check 'vm page cluster restored' 3 "$(cat "$VM/page-cluster")"
 
-# --- boot: disabled + auto_start=true stays off, auto_start=false skips ---
+# --- boot: disabled never touches swap, auto_start=false skips entirely ---
 clear_calls
 sh "$CTL" apply --boot >/dev/null 2>&1
 check 'boot off stays off' 0 "$(get swap_active)"
+check 'boot off no swapoff' 0 "$(calls | grep -c '^swapoff ')"
+check 'boot off no reset' 0 "$(calls | grep -c '^reset ')"
 sh "$CTL" set AUTO_START false >/dev/null
 clear_calls
 sh "$CTL" apply --boot >/dev/null 2>&1
 check 'boot skip when auto_start false' '' "$(calls)"
+
+# A disabled-but-configured module must not swapoff/reset the ROM's zram at boot.
+sh "$CTL" set AUTO_START true >/dev/null
+sh "$CTL" enable >/dev/null 2>&1
+check 'boot test swap active' 1 "$(get swap_active)"
+sh "$CTL" set ENABLED false >/dev/null
+clear_calls
+sh "$CTL" apply --boot >/dev/null 2>&1
+check 'boot disabled keeps swap' 1 "$(get swap_active)"
+check 'boot disabled no swapoff' 0 "$(calls | grep -c '^swapoff ')"
+check 'boot disabled no reset' 0 "$(calls | grep -c '^reset ')"
 
 # --- unsupported kernel ---
 mkdir -p "$TMP/empty"
@@ -506,6 +519,27 @@ else
   pass=$((pass + 1)); printf 'PASS lock blocked mutating command\n'
 fi
 rm -rf "$TMP/data/zram.lock"
+
+# --- lock: a directory without pid must not be stolen (mkdir race) ---
+mkdir -p "$TMP/data/zram.lock"
+rm -f "$TMP/data/zram.lock/pid"
+if ZRAM_LOCK_TRIES=2 sh "$CTL" set ENABLED true >/dev/null 2>&1; then
+  fail=$((fail + 1)); printf 'FAIL pid-less lock was stolen\n'
+else
+  pass=$((pass + 1)); printf 'PASS pid-less lock is retried, not stolen\n'
+fi
+check 'pid-less lock dir kept' 1 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
+rm -rf "$TMP/data/zram.lock"
+
+# --- lock: a dead holder is broken immediately ---
+mkdir -p "$TMP/data/zram.lock"
+printf '99999999\n' >"$TMP/data/zram.lock/pid"
+if ZRAM_LOCK_TRIES=2 sh "$CTL" set ENABLED true >/dev/null 2>&1; then
+  pass=$((pass + 1)); printf 'PASS stale lock broken\n'
+else
+  fail=$((fail + 1)); printf 'FAIL stale lock not broken\n'
+fi
+check 'stale lock removed' 0 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
 
 # --- log ---
 if sh "$CTL" log 200 | grep -q 'applied'; then
