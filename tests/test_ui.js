@@ -199,6 +199,25 @@ t('notifications legacy alarms map to priority', () => {
   const rule = notif.parseConfig('rule=1|1|09:00|17:00|3|0\n').rules[0];
   assert.strictEqual(rule.mode, 4);
 });
+t('notifications parse restore_mode', () => {
+  assert.strictEqual(notif.parseConfig('restore=1\nrestore_mode=vibrate\n').restoreMode, 'vibrate');
+});
+t('notifications parse restore_mode default', () => {
+  assert.strictEqual(notif.parseConfig('restore=1\n').restoreMode, 'baseline');
+});
+t('notifications parse restore_mode rejects unknown', () => {
+  assert.strictEqual(notif.parseConfig('restore_mode=bogus\n').restoreMode, 'baseline');
+});
+t('notifications serialize restore_mode round-trip', () => {
+  const cfg = { enabled: true, lang: 'ru', restore: true, restoreMode: 'silent', rules: [] };
+  const text = notif.serialize(cfg);
+  assert.ok(text.indexOf('restore_mode=silent\n') >= 0);
+  assert.strictEqual(notif.parseConfig(text).restoreMode, 'silent');
+});
+t('notifications serialize default restore_mode', () => {
+  const cfg = { enabled: true, lang: 'ru', restore: true, rules: [] };
+  assert.ok(notif.serialize(cfg).indexOf('restore_mode=baseline\n') >= 0);
+});
 t('notifications computeNext all-day ends at midnight', () => {
   const rules = [{ enabled: true, days: [1], start: '09:00', end: '09:00', mode: 0 }];
   const now = new Date(2026, 11, 21, 12, 0, 0);

@@ -49,6 +49,12 @@
       ringerVibrate: 'Вибрация',
       restoreTitle: 'Восстанавливать прежний режим',
       restoreHint: 'После окончания расписания вернуть DND и звонок как было.',
+      restoreModeLabel: 'Состояние после расписания',
+      restoreModeBaseline: 'Как было',
+      restoreModeVibrate: 'Вибрация',
+      restoreModeSilent: 'Беззвучно',
+      restoreModePriority: 'Приоритетные',
+      restoreModeTotal: 'Полная тишина',
       save: 'Сохранить',
       saved: 'Сохранено',
       saveFailed: 'Не удалось сохранить',
@@ -118,6 +124,12 @@
       ringerVibrate: 'Vibrate',
       restoreTitle: 'Restore previous mode',
       restoreHint: 'After the schedule ends, restore DND and ringer as they were.',
+      restoreModeLabel: 'State after schedule',
+      restoreModeBaseline: 'As before',
+      restoreModeVibrate: 'Vibrate',
+      restoreModeSilent: 'Silent',
+      restoreModePriority: 'Priority',
+      restoreModeTotal: 'Total silence',
       save: 'Save',
       saved: 'Saved',
       saveFailed: 'Failed to save',
@@ -152,6 +164,7 @@
   var state = {
     lang: 'ru',
     restore: true,
+    restoreMode: 'baseline',
     enabled: true,
     rules: [],
     dirty: false,
@@ -236,7 +249,7 @@
   }
 
   function parseConfig(text) {
-    var parsed = { lang: 'ru', restore: true, enabled: true, rules: [] };
+    var parsed = { lang: 'ru', restore: true, restoreMode: 'baseline', enabled: true, rules: [] };
     text.split(/\r?\n/).forEach(function (line) {
       line = line.trim();
       if (!line || line.charAt(0) === '#') return;
@@ -245,6 +258,11 @@
         if (lang === 'ru' || lang === 'en') parsed.lang = lang;
       } else if (line.indexOf('restore=') === 0) {
         parsed.restore = line.slice(8) !== '0';
+      } else if (line.indexOf('restore_mode=') === 0) {
+        var restoreMode = line.slice(13);
+        if (['baseline', 'vibrate', 'silent', 'priority', 'total'].indexOf(restoreMode) >= 0) {
+          parsed.restoreMode = restoreMode;
+        }
       } else if (line.indexOf('enabled=') === 0) {
         parsed.enabled = line.slice(8) !== '0';
       } else if (line.indexOf('rule=') === 0) {
@@ -280,12 +298,14 @@
     return parsed;
   }
 
-  function serialize() {
+  function serialize(source) {
+    var cfg = source || state;
     var lines = ['# modules_magisk notifications v1'];
-    lines.push('enabled=' + (state.enabled ? 1 : 0));
-    lines.push('lang=' + state.lang);
-    lines.push('restore=' + (state.restore ? 1 : 0));
-    state.rules.forEach(function (rule) {
+    lines.push('enabled=' + (cfg.enabled ? 1 : 0));
+    lines.push('lang=' + cfg.lang);
+    lines.push('restore=' + (cfg.restore ? 1 : 0));
+    lines.push('restore_mode=' + (cfg.restoreMode || 'baseline'));
+    cfg.rules.forEach(function (rule) {
       var pair = modeToPair(rule.mode);
       lines.push('rule=' + [rule.enabled ? 1 : 0, rule.days.join(','), rule.start, rule.end, pair.dnd, pair.ringer].join('|'));
     });
@@ -301,6 +321,7 @@
     if (typeof module !== 'undefined' && module.exports) {
       module.exports = {
         parseConfig: parseConfig,
+        serialize: serialize,
         modeToPair: modeToPair,
         pairToMode: pairToMode,
         modeChoices: modeChoices,
@@ -326,6 +347,11 @@
     }
   }
 
+  function updateRestoreModeState() {
+    var select = document.getElementById('n-restore-mode');
+    if (select) select.disabled = !state.restore || state.busy;
+  }
+
   function setBusy(value) {
     state.busy = value;
     updateDirty();
@@ -337,6 +363,7 @@
       document.querySelectorAll('#n-rules input, #n-rules select, #n-rules button'),
       function (el) { el.disabled = value; }
     );
+    updateRestoreModeState();
   }
 
   function dndLabel(value) {
@@ -543,8 +570,11 @@
     });
     var restore = document.getElementById('n-restore');
     if (restore) restore.checked = state.restore;
+    var restoreMode = document.getElementById('n-restore-mode');
+    if (restoreMode) restoreMode.value = state.restoreMode;
     var enabled = document.getElementById('n-enabled');
     if (enabled) enabled.checked = state.enabled;
+    updateRestoreModeState();
     updateDirty();
   }
 
@@ -611,6 +641,7 @@
       if (!out || out.trim() === '__NSS_NO_CONFIG__') {
         state.rules = [defaultRule()];
         state.restore = true;
+        state.restoreMode = 'baseline';
         state.enabled = true;
         state.noConfig = true;
         return;
@@ -619,9 +650,11 @@
       state.noConfig = false;
       state.rules = rulesFromParsed(parsed, true);
       state.restore = parsed.restore;
+      state.restoreMode = parsed.restoreMode;
       state.enabled = parsed.enabled;
     }).catch(function (err) {
       state.rules = [defaultRule()];
+      state.restoreMode = 'baseline';
       state.enabled = true;
       state.noConfig = true;
       MM.toast(t('loadFailed') + ': ' + err.message, 'err');
@@ -726,6 +759,12 @@
 
     document.getElementById('n-restore').addEventListener('change', function (event) {
       state.restore = event.target.checked;
+      updateRestoreModeState();
+      markDirty();
+    });
+
+    document.getElementById('n-restore-mode').addEventListener('change', function (event) {
+      state.restoreMode = event.target.value;
       markDirty();
     });
 

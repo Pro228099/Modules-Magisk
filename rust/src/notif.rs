@@ -191,6 +191,51 @@ fn parse_rule(line: &str) -> Option<Rule> {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum RestoreMode {
+    #[default]
+    Baseline,
+    Vibrate,
+    Silent,
+    Priority,
+    Total,
+}
+
+impl RestoreMode {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "baseline" => Some(Self::Baseline),
+            "vibrate" => Some(Self::Vibrate),
+            "silent" => Some(Self::Silent),
+            "priority" => Some(Self::Priority),
+            "total" => Some(Self::Total),
+            _ => None,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Baseline => "baseline",
+            Self::Vibrate => "vibrate",
+            Self::Silent => "silent",
+            Self::Priority => "priority",
+            Self::Total => "total",
+        }
+    }
+
+    // Fixed (dnd, ringer) target in the same representation as rule actions;
+    // `None` means the saved baseline.
+    fn pair(self) -> Option<(u8, u8)> {
+        match self {
+            Self::Baseline => None,
+            Self::Vibrate => Some((0, 2)),
+            Self::Silent => Some((0, 1)),
+            Self::Priority => Some((1, 0)),
+            Self::Total => Some((2, 0)),
+        }
+    }
+}
+
 struct Scan {
     active_count: u32,
     desired_dnd: u8,
@@ -201,6 +246,7 @@ struct Scan {
     weekday: u32,
     lang: String,
     restore: bool,
+    restore_mode: RestoreMode,
 }
 
 fn load_time(env: &Env) -> (u32, u32, String) {
@@ -288,6 +334,7 @@ fn scan(env: &Env) -> Scan {
         weekday,
         lang: "ru".to_string(),
         restore: true,
+        restore_mode: RestoreMode::Baseline,
     };
     let Some(text) = sys::read_to_string(&env.config) else {
         return result;
@@ -308,6 +355,12 @@ fn scan(env: &Env) -> Scan {
                 "0" => result.restore = false,
                 "1" => result.restore = true,
                 _ => {}
+            }
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("restore_mode=") {
+            if let Some(mode) = RestoreMode::parse(value) {
+                result.restore_mode = mode;
             }
             continue;
         }
@@ -745,22 +798,29 @@ fn save_state(env: &Env, scan: &Scan) {
     );
 }
 
-fn sync_dnd(env: &Env, scan: &Scan, desired: u8, state: &mut State, assignments: &mut Vec<String>) {
+fn sync_dnd(
+    env: &Env,
+    scan: &Scan,
+    desired: u8,
+    state: &mut State,
+    assignments: &mut Vec<String>,
+) -> bool {
     let target = if desired != 0 {
         desired.to_string()
     } else if state.dnd_touched {
         if scan.restore {
             if state.saved_dnd.is_empty() {
-                return;
+                return true;
             }
             state.saved_dnd.clone()
         } else {
             "0".to_string()
         }
     } else {
-        return;
+        return true;
     };
     let current = get_dnd(env);
+    let mut ok = true;
     if current != target {
         if desired != 0 && state.dnd_touched {
             log(
@@ -772,7 +832,8 @@ fn sync_dnd(env: &Env, scan: &Scan, desired: u8, state: &mut State, assignments:
             );
         }
         let value = target.parse::<u8>().unwrap_or(0);
-        if apply_dnd(env, value, assignments) && desired != 0 {
+        ok = apply_dnd(env, value, assignments);
+        if ok && desired != 0 {
             state.dnd_touched = true;
             write_state(env, state);
         }
@@ -780,6 +841,7 @@ fn sync_dnd(env: &Env, scan: &Scan, desired: u8, state: &mut State, assignments:
         state.dnd_touched = true;
         write_state(env, state);
     }
+    ok
 }
 
 fn sync_dnd_off(env: &Env, state: &mut State, assignments: &mut Vec<String>) {
@@ -801,28 +863,29 @@ fn sync_ringer(
     desired: u8,
     state: &mut State,
     assignments: &mut Vec<String>,
-) {
+) -> bool {
     let target = if desired != 0 {
         match desired {
             1 => "0",
             2 => "1",
             3 => "2",
-            _ => return,
+            _ => return true,
         }
         .to_string()
     } else if state.ringer_touched {
         if scan.restore {
             if state.saved_ringer.is_empty() {
-                return;
+                return true;
             }
             state.saved_ringer.clone()
         } else {
             "2".to_string()
         }
     } else {
-        return;
+        return true;
     };
     let current = get_ringer(env);
+    let mut ok = true;
     if current != target {
         if desired != 0 && state.ringer_touched {
             log(
@@ -834,7 +897,8 @@ fn sync_ringer(
             );
         }
         let value = target.parse::<u8>().unwrap_or(2);
-        if apply_ringer(env, value, assignments) && desired != 0 {
+        ok = apply_ringer(env, value, assignments);
+        if ok && desired != 0 {
             state.ringer_touched = true;
             write_state(env, state);
         }
@@ -842,11 +906,53 @@ fn sync_ringer(
         state.ringer_touched = true;
         write_state(env, state);
     }
+    ok
+}
+
+fn restore_fixed_target(
+    env: &Env,
+    scan: &Scan,
+    state: &mut State,
+    assignments: &mut Vec<String>,
+) -> Option<bool> {
+    let (dnd, ringer) = scan.restore_mode.pair()?;
+    let ok = if dnd > 0 {
+        sync_dnd(env, scan, dnd, state, assignments)
+    } else if ringer > 0 {
+        // Ringer targets are full modes: like an active ringer rule, they
+        // leave DND off instead of keeping the rule's DND.
+        sync_dnd_off(env, state, assignments);
+        sync_ringer(env, scan, ringer, state, assignments)
+    } else {
+        true
+    };
+    Some(ok)
 }
 
 fn restore_state(env: &Env, scan: &Scan, state: &mut State, assignments: &mut Vec<String>) -> bool {
     if !state.active {
         return true;
+    }
+    if scan.restore {
+        if let Some(ok) = restore_fixed_target(env, scan, state, assignments) {
+            if !ok {
+                log(env, "restore failed; will retry");
+                return false;
+            }
+            let _ = fs::remove_file(&env.state);
+            let _ = fs::remove_file(&env.baseline);
+            state.active = false;
+            log(
+                env,
+                &format!(
+                    "restored (restore_mode={} touched dnd={} ringer={})",
+                    scan.restore_mode.as_str(),
+                    u8::from(state.dnd_touched),
+                    u8::from(state.ringer_touched)
+                ),
+            );
+            return true;
+        }
     }
     let ringer_target = if scan.restore && !state.saved_ringer.is_empty() {
         state.saved_ringer.clone()
@@ -899,6 +1005,25 @@ fn recover_baseline(env: &Env, scan: &Scan, assignments: &mut Vec<String>) -> bo
         let _ = fs::remove_file(&env.baseline);
         return true;
     };
+    if scan.restore {
+        let mut state = State::default();
+        if let Some(ok) = restore_fixed_target(env, scan, &mut state, assignments) {
+            if !ok {
+                log(env, "baseline recovery failed; will retry");
+                return false;
+            }
+            let _ = fs::remove_file(&env.baseline);
+            let _ = fs::remove_file(&env.state);
+            log(
+                env,
+                &format!(
+                    "recovered restore target after state loss (restore_mode={})",
+                    scan.restore_mode.as_str()
+                ),
+            );
+            return true;
+        }
+    }
     let mut failed = false;
     if scan.restore {
         let ringer = if base_ringer.is_empty() {
@@ -1129,6 +1254,7 @@ fn status(env: &Env) {
     println!("api={}", api(env));
     println!("lang={}", scan.lang);
     println!("restore={}", u8::from(scan.restore));
+    println!("restore_mode={}", scan.restore_mode.as_str());
     let (_, _, now_iso) = load_time(env);
     println!("now={now_iso}");
     println!("weekday={}", scan.weekday);
@@ -1458,6 +1584,7 @@ mod tests {
             weekday: 1,
             lang: "ru".to_string(),
             restore: true,
+            restore_mode: RestoreMode::Baseline,
         }
     }
 
@@ -1538,5 +1665,19 @@ mod tests {
         assert!(rule_active(&overnight, 360, 2));
         assert!(!rule_active(&overnight, 480, 2));
         assert!(!rule_active(&overnight, 1320, 1));
+    }
+
+    #[test]
+    fn maps_restore_modes_to_pairs() {
+        assert_eq!(RestoreMode::Baseline.pair(), None);
+        assert_eq!(RestoreMode::Vibrate.pair(), Some((0, 2)));
+        assert_eq!(RestoreMode::Silent.pair(), Some((0, 1)));
+        assert_eq!(RestoreMode::Priority.pair(), Some((1, 0)));
+        assert_eq!(RestoreMode::Total.pair(), Some((2, 0)));
+        assert_eq!(
+            RestoreMode::parse("silent").map(RestoreMode::as_str),
+            Some("silent")
+        );
+        assert_eq!(RestoreMode::parse("bogus"), None);
     }
 }
