@@ -948,6 +948,10 @@ impl LockDir {
     fn acquire(env: &Env) -> Option<Self> {
         env.init_dirs();
         let path = env.lock.clone();
+        let tries = sys::env_string("NSS_LOCK_TRIES", "25")
+            .parse::<u32>()
+            .unwrap_or(25)
+            .max(1);
         let mut attempt = 0;
         loop {
             if fs::create_dir(&path).is_ok() {
@@ -957,21 +961,22 @@ impl LockDir {
             }
             let holder =
                 sys::read_trim(&path.join("pid")).and_then(|value| value.parse::<i32>().ok());
-            if let Some(pid) = holder {
-                if pid > 0 && process_alive(pid) {
-                    attempt += 1;
-                    if attempt >= 30 {
-                        return None;
-                    }
-                    thread::sleep(Duration::from_millis(200));
-                    continue;
+            match holder {
+                Some(pid) if pid > 0 && process_alive(pid) => {}
+                Some(_) => {
+                    // The holder is gone: break a stale lock immediately.
+                    let _ = fs::remove_dir_all(&path);
+                }
+                None => {
+                    // The pid file may not be written yet; retry instead of
+                    // stealing the lock (matches nss_acquire_lock).
                 }
             }
-            let _ = fs::remove_dir_all(&path);
             attempt += 1;
-            if attempt >= 30 {
+            if attempt >= tries {
                 return None;
             }
+            thread::sleep(Duration::from_millis(200));
         }
     }
 }

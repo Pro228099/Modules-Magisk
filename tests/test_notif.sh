@@ -444,6 +444,19 @@ printf 'abc\n' >"$NSS_DATA_DIR/supervisor.pid"
 check 'stop_daemon ignores garbage pid' '' "$(cat "$kill_log")"
 check 'stop_daemon removes garbage pid file' 0 "$([ -f "$NSS_DATA_DIR/supervisor.pid" ] && echo 1 || echo 0)"
 
+# A lock dir without a pid file must be retried, not stolen (mkdir race).
+mkdir -p "$NSS_LOCK"
+out=$(NSS_LOCK_TRIES=2 nss_tick)
+check 'pid-less lock not stolen' 1 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
+check 'pid-less lock blocks the tick' '' "$out"
+rm -rf "$NSS_LOCK"
+
+# A stale holder (dead pid) is broken immediately.
+mkdir -p "$NSS_LOCK"
+printf '99999999\n' >"$NSS_LOCK/pid"
+NSS_LOCK_TRIES=2 nss_tick >/dev/null 2>&1
+check 'stale lock broken' 0 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
+
 # 24. A repeated enable must replace the supervisor, not spawn a second one.
 if [ -x "${MMCTL_BIN:-}" ]; then
   stub=$TMP/notif-supervisor.sh
