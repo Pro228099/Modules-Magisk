@@ -76,6 +76,20 @@
     }
   };
 
+  function isBlocked(status) {
+    // Both properties must be false, matching `applied` in the backend.
+    return !!status && status.prop_value === 'false' && status.new_prop_value === 'false';
+  }
+
+  if (typeof document === 'undefined') {
+    if (typeof module !== 'undefined' && module.exports) {
+      module.exports = {
+        isBlocked: isBlocked
+      };
+    }
+    return;
+  }
+
   var state = {
     lang: 'ru',
     bridge: false,
@@ -147,8 +161,7 @@
       btEl.textContent = status.bt_state === 'on' ? t('on') : (status.bt_state === 'off' ? t('off') : t('unknown'));
     }
     if (avrcpEl) {
-      var blocked = status.prop_value === 'false' || status.new_prop_value === 'false';
-      avrcpEl.textContent = blocked ? t('blocked') : t('allowed');
+      avrcpEl.textContent = isBlocked(status) ? t('blocked') : t('allowed');
     }
     if (appliedEl) appliedEl.textContent = applied ? t('yes') : t('no');
     if (hint) hint.textContent = enabled ? t('hintEnabled') : t('hintDisabled');
@@ -177,9 +190,13 @@
     MM.setDisabled(['b-enabled', 'b-auto-start', 'b-apply', 'b-restart', 'b-log-refresh'], value);
   }
 
-  function ctl(args) {
-    return MM.run("sh '" + state.modDir + "/bin/btctl' " + args);
+  function ctl(args, timeoutMs) {
+    return MM.run("sh '" + state.modDir + "/bin/btctl' " + args, timeoutMs);
   }
+
+  // enable/disable/apply/restart wait on Bluetooth restarts (sleep 2+1 and up
+  // to four commands), so they need more than the default 10 s.
+  var SLOW_TIMEOUT = 60000;
 
   function applyEnabled(enabled) {
     if (!state.bridge) {
@@ -188,7 +205,7 @@
       return;
     }
     setBusy(true);
-    ctl(enabled ? 'enable' : 'disable').then(function () {
+    ctl(enabled ? 'enable' : 'disable', SLOW_TIMEOUT).then(function () {
       MM.toast(enabled ? t('enabledToast') : t('disabledToast'));
       return refreshStatus();
     }).catch(function (err) {
@@ -217,7 +234,7 @@
   function applyNow() {
     if (!state.bridge) { MM.toast(t('noBridge'), 'err'); return; }
     setBusy(true);
-    ctl('apply').then(function () {
+    ctl('apply', SLOW_TIMEOUT).then(function () {
       MM.toast(t('applyDone'));
       return refreshStatus();
     }).catch(function (err) {
@@ -228,7 +245,7 @@
   function restartBt() {
     if (!state.bridge) { MM.toast(t('noBridge'), 'err'); return; }
     setBusy(true);
-    ctl('restart').then(function () {
+    ctl('restart', SLOW_TIMEOUT).then(function () {
       MM.toast(t('restartedToast'));
       return refreshStatus();
     }).catch(function (err) {

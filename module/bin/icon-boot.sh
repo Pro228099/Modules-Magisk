@@ -18,6 +18,7 @@ LOG=$ICON_DIR/.log
 AP=$(command -v app_process 2>/dev/null || command -v app_process64 2>/dev/null)
 [ -n "$AP" ] || exit 0
 mkdir -p "$ICON_DIR" 2>/dev/null || exit 0
+find "$ICON_DIR" -maxdepth 1 -name '*.tmp' -mmin +60 -delete 2>/dev/null || true
 
 LOCK=$ICON_DIR/.lock
 if ! mkdir "$LOCK" 2>/dev/null; then

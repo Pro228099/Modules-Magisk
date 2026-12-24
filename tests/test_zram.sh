@@ -259,14 +259,27 @@ check 'disable reset' 1 "$(calls | grep -c '^reset ')"
 check 'vm swappiness restored' 60 "$(cat "$VM/swappiness")"
 check 'vm page cluster restored' 3 "$(cat "$VM/page-cluster")"
 
-# --- boot: disabled + auto_start=true stays off, auto_start=false skips ---
+# --- boot: disabled never touches swap, auto_start=false skips entirely ---
 clear_calls
 sh "$CTL" apply --boot >/dev/null 2>&1
 check 'boot off stays off' 0 "$(get swap_active)"
+check 'boot off no swapoff' 0 "$(calls | grep -c '^swapoff ')"
+check 'boot off no reset' 0 "$(calls | grep -c '^reset ')"
 sh "$CTL" set AUTO_START false >/dev/null
 clear_calls
 sh "$CTL" apply --boot >/dev/null 2>&1
 check 'boot skip when auto_start false' '' "$(calls)"
+
+# A disabled-but-configured module must not swapoff/reset the ROM's zram at boot.
+sh "$CTL" set AUTO_START true >/dev/null
+sh "$CTL" enable >/dev/null 2>&1
+check 'boot test swap active' 1 "$(get swap_active)"
+sh "$CTL" set ENABLED false >/dev/null
+clear_calls
+sh "$CTL" apply --boot >/dev/null 2>&1
+check 'boot disabled keeps swap' 1 "$(get swap_active)"
+check 'boot disabled no swapoff' 0 "$(calls | grep -c '^swapoff ')"
+check 'boot disabled no reset' 0 "$(calls | grep -c '^reset ')"
 
 # --- unsupported kernel ---
 mkdir -p "$TMP/empty"
@@ -317,6 +330,26 @@ check 'restore swap active' 1 "$(get swap_active)"
 check 'restore negative priority plain swapon' 'swapon 0' "$(calls | grep '^swapon ' | head -1 | cut -d' ' -f1-2)"
 check 'restore enabled false' false "$(get enabled)"
 check 'restore auto_start false' false "$(get auto_start)"
+
+# --- restore follows original.DEVICE, not the current setting ---
+mkdir -p "$TMP/sys/block/zram1"
+printf '0\n' >"$TMP/sys/block/zram1/disksize"
+printf '[lz4]\n' >"$TMP/sys/block/zram1/comp_algorithm"
+printf '0\n' >"$TMP/sys/block/zram1/mem_limit"
+: >"$DEV/zram1"
+printf 'Filename Type Size Used Priority\n' >"$SWAPS"
+printf 'DEVICE=zram1\nDISKSIZE=2147483648\nMEM_LIMIT=0\nALGO=lz4\nPRIORITY=100\nSWAP_ACTIVE=0\n' >"$TMP/data/original"
+sh "$CTL" set DEVICE zram0 >/dev/null
+clear_calls
+check 'restore other device ok' ok "$(sh "$CTL" restore 2>&1)"
+check 'restore uses original device' 2147483648 "$(cat "$TMP/sys/block/zram1/disksize")"
+if calls | grep -q 'reset .*zram1$'; then
+  pass=$((pass + 1)); printf 'PASS restore reset on zram1\n'
+else
+  fail=$((fail + 1)); printf 'FAIL restore did not reset zram1\n'
+fi
+check 'restore leaves current device' 5925502976 "$(cat "$SYS/disksize")"
+sh "$CTL" set DEVICE zram0 >/dev/null
 
 # --- LMKD defaults ---
 check 'lmkd running' 1 "$(get lmkd_running)"
@@ -506,6 +539,27 @@ else
   pass=$((pass + 1)); printf 'PASS lock blocked mutating command\n'
 fi
 rm -rf "$TMP/data/zram.lock"
+
+# --- lock: a directory without pid must not be stolen (mkdir race) ---
+mkdir -p "$TMP/data/zram.lock"
+rm -f "$TMP/data/zram.lock/pid"
+if ZRAM_LOCK_TRIES=2 sh "$CTL" set ENABLED true >/dev/null 2>&1; then
+  fail=$((fail + 1)); printf 'FAIL pid-less lock was stolen\n'
+else
+  pass=$((pass + 1)); printf 'PASS pid-less lock is retried, not stolen\n'
+fi
+check 'pid-less lock dir kept' 1 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
+rm -rf "$TMP/data/zram.lock"
+
+# --- lock: a dead holder is broken immediately ---
+mkdir -p "$TMP/data/zram.lock"
+printf '99999999\n' >"$TMP/data/zram.lock/pid"
+if ZRAM_LOCK_TRIES=2 sh "$CTL" set ENABLED true >/dev/null 2>&1; then
+  pass=$((pass + 1)); printf 'PASS stale lock broken\n'
+else
+  fail=$((fail + 1)); printf 'FAIL stale lock not broken\n'
+fi
+check 'stale lock removed' 0 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
 
 # --- log ---
 if sh "$CTL" log 200 | grep -q 'applied'; then

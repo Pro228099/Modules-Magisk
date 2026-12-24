@@ -253,7 +253,23 @@ check 'legacy mode rule active' '1' "$active_count"
 check 'legacy mode dnd' '2' "$desired_dnd"
 check 'legacy mode ringer' '0' "$desired_ringer"
 
-# 13b. Switching from a ringer rule to a DND rule restores the ringer first.
+# 13b. Removed legacy presets match the WebUI: sound -> don't change,
+# alarms only -> priority.
+reset_env
+write_config 'rule=1|1|09:00|17:00|1'
+NSS_TEST_NOW_MIN=600
+nss_scan
+check 'legacy sound active' '1' "$active_count"
+check 'legacy sound dnd' '0' "$desired_dnd"
+check 'legacy sound ringer' '0' "$desired_ringer"
+reset_env
+write_config 'rule=1|1|09:00|17:00|5'
+NSS_TEST_NOW_MIN=600
+nss_scan
+check 'legacy alarms dnd' '1' "$desired_dnd"
+check 'legacy alarms ringer' '0' "$desired_ringer"
+
+# 13c. Switching from a ringer rule to a DND rule restores the ringer first.
 reset_env
 write_config 'rule=1|1|09:00|17:00|0|1'
 NSS_TEST_NOW_MIN=600
@@ -265,7 +281,7 @@ nss_tick
 check 'dnd rule sets dnd priority' '1' "$NSS_TEST_DND"
 check 'dnd rule restores ringer baseline' '2' "$NSS_TEST_RINGER"
 
-# 13c. Switching back from DND to a ringer rule turns DND off.
+# 13d. Switching back from DND to a ringer rule turns DND off.
 write_config 'rule=1|1|22:00|23:00|0|2'
 NSS_TEST_NOW_MIN=1350
 nss_tick
@@ -419,6 +435,87 @@ nss_tick
 check 'baseline recovered dnd' '0' "$NSS_TEST_DND"
 check 'baseline recovered ringer' '2' "$NSS_TEST_RINGER"
 check 'baseline recovery removes file' '0' "$([ -f "$NSS_BASELINE" ] && echo 1 || echo 0)"
+
+# 23. nss_stop_daemon stops the supervisor first, then the scheduler.
+mkdir -p "$NSS_DATA_DIR"
+printf '111\n' >"$NSS_DATA_DIR/supervisor.pid"
+printf '222\n' >"$NSS_DATA_DIR/daemon.pid"
+kill_log=$TMP/kill.log
+: >"$kill_log"
+(
+  nss_pid_is_supervisor() { [ "$1" = 111 ]; }
+  nss_pid_is_scheduler() { [ "$1" = 222 ]; }
+  kill() { printf 'kill %s\n' "$*" >>"$kill_log"; }
+  nss_stop_daemon
+)
+check 'stop_daemon kills supervisor first' 'kill 111' "$(sed -n '1p' "$kill_log")"
+check 'stop_daemon kills scheduler second' 'kill 222' "$(sed -n '2p' "$kill_log")"
+check 'stop_daemon clears supervisor pid' 0 "$([ -f "$NSS_DATA_DIR/supervisor.pid" ] && echo 1 || echo 0)"
+check 'stop_daemon clears scheduler pid' 0 "$([ -f "$NSS_DATA_DIR/daemon.pid" ] && echo 1 || echo 0)"
+
+# Garbage pid files are removed without killing anything.
+printf 'abc\n' >"$NSS_DATA_DIR/supervisor.pid"
+: >"$kill_log"
+( nss_stop_daemon )
+check 'stop_daemon ignores garbage pid' '' "$(cat "$kill_log")"
+check 'stop_daemon removes garbage pid file' 0 "$([ -f "$NSS_DATA_DIR/supervisor.pid" ] && echo 1 || echo 0)"
+
+# A lock dir without a pid file must be retried, not stolen (mkdir race).
+mkdir -p "$NSS_LOCK"
+out=$(NSS_LOCK_TRIES=2 nss_tick)
+check 'pid-less lock not stolen' 1 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
+check 'pid-less lock blocks the tick' '' "$out"
+rm -rf "$NSS_LOCK"
+
+# A stale holder (dead pid) is broken immediately.
+mkdir -p "$NSS_LOCK"
+printf '99999999\n' >"$NSS_LOCK/pid"
+NSS_LOCK_TRIES=2 nss_tick >/dev/null 2>&1
+check 'stale lock broken' 0 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
+
+# 24. A repeated enable must replace the supervisor, not spawn a second one.
+if [ -x "${MMCTL_BIN:-}" ]; then
+  stub=$TMP/notif-supervisor.sh
+  cat >"$stub" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$$" >>"$NSS_DATA_DIR/supervisors"
+printf '%s\n' "$$" >"$NSS_DATA_DIR/supervisor.pid"
+sleep 30
+EOF
+  chmod +x "$stub"
+  wait_pid() {
+    _i=0
+    while [ "$_i" -lt 40 ]; do
+      _v=$(cat "$NSS_DATA_DIR/supervisor.pid" 2>/dev/null)
+      if [ -n "$_v" ] && [ "$_v" != "${1:-}" ]; then
+        printf '%s\n' "$_v"
+        return 0
+      fi
+      sleep 0.1
+      _i=$((_i + 1))
+    done
+    printf '\n'
+  }
+  rm -f "$NSS_DATA_DIR/supervisors" "$NSS_DATA_DIR/supervisor.pid"
+  rm -rf "$NSS_LOCK"
+  NSS_SUPERVISOR_BIN=$stub "$MMCTL_BIN" notif enable >/dev/null 2>&1
+  first=$(wait_pid "")
+  NSS_SUPERVISOR_BIN=$stub "$MMCTL_BIN" notif enable >/dev/null 2>&1
+  second=$(wait_pid "$first")
+  check 're-enable starts a new supervisor' 1 "$([ -n "$second" ] && [ "$first" != "$second" ] && echo 1 || echo 0)"
+  sleep 1
+  # A killed process can linger as a zombie (PID 1 reaping differs in
+  # containers), so treat only a live, non-zombie process as a failure.
+  first_state=$(sed -n 's/^State:[[:space:]]*\([A-Z]\).*/\1/p' "/proc/$first/status" 2>/dev/null)
+  if [ -n "$first_state" ] && [ "$first_state" != "Z" ]; then
+    fail=$((fail + 1)); printf 'FAIL previous supervisor still running after re-enable\n'
+  else
+    pass=$((pass + 1)); printf 'PASS previous supervisor stopped after re-enable\n'
+  fi
+  check 're-enable spawned exactly two supervisors' 2 "$(wc -l <"$NSS_DATA_DIR/supervisors" 2>/dev/null | tr -d ' ')"
+  [ -n "$second" ] && kill "$second" 2>/dev/null
+  rm -f "$NSS_DATA_DIR/supervisors" "$NSS_DATA_DIR/supervisor.pid"
+fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

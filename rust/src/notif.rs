@@ -163,11 +163,13 @@ fn parse_rule(line: &str) -> Option<Rule> {
     let (dnd, ringer) = if fields.len() == 5 {
         match fields[4] {
             "0" => (0, 0),
-            "1" => (0, 3),
+            // "Sound" and "Alarms only" were removed from the UI; map them to
+            // what the WebUI shows: don't change / priority.
+            "1" => (0, 0),
             "2" => (0, 2),
             "3" => (0, 1),
             "4" => (1, 0),
-            "5" => (3, 0),
+            "5" => (1, 0),
             "6" => (2, 0),
             _ => return None,
         }
@@ -948,6 +950,10 @@ impl LockDir {
     fn acquire(env: &Env) -> Option<Self> {
         env.init_dirs();
         let path = env.lock.clone();
+        let tries = sys::env_string("NSS_LOCK_TRIES", "25")
+            .parse::<u32>()
+            .unwrap_or(25)
+            .max(1);
         let mut attempt = 0;
         loop {
             if fs::create_dir(&path).is_ok() {
@@ -957,21 +963,22 @@ impl LockDir {
             }
             let holder =
                 sys::read_trim(&path.join("pid")).and_then(|value| value.parse::<i32>().ok());
-            if let Some(pid) = holder {
-                if pid > 0 && process_alive(pid) {
-                    attempt += 1;
-                    if attempt >= 30 {
-                        return None;
-                    }
-                    thread::sleep(Duration::from_millis(200));
-                    continue;
+            match holder {
+                Some(pid) if pid > 0 && process_alive(pid) => {}
+                Some(_) => {
+                    // The holder is gone: break a stale lock immediately.
+                    let _ = fs::remove_dir_all(&path);
+                }
+                None => {
+                    // The pid file may not be written yet; retry instead of
+                    // stealing the lock (matches nss_acquire_lock).
                 }
             }
-            let _ = fs::remove_dir_all(&path);
             attempt += 1;
-            if attempt >= 30 {
+            if attempt >= tries {
                 return None;
             }
+            thread::sleep(Duration::from_millis(200));
         }
     }
 }
@@ -1139,9 +1146,6 @@ fn config_set(env: &Env, key: &str, value: &str) {
 
 fn start_daemon(env: &Env) -> bool {
     env.init_dirs();
-    let Ok(exe) = std::env::current_exe() else {
-        return false;
-    };
     let Ok(log_file) = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -1152,9 +1156,18 @@ fn start_daemon(env: &Env) -> bool {
     let Ok(err_file) = log_file.try_clone() else {
         return false;
     };
-    let mut command = std::process::Command::new(exe);
+    let mut command = match std::env::var_os("NSS_SUPERVISOR_BIN") {
+        Some(value) if !value.is_empty() => std::process::Command::new(value),
+        _ => {
+            let Ok(exe) = std::env::current_exe() else {
+                return false;
+            };
+            let mut command = std::process::Command::new(exe);
+            command.arg("notif-supervisor");
+            command
+        }
+    };
     command
-        .arg("notif-supervisor")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::from(log_file))
         .stderr(std::process::Stdio::from(err_file));
@@ -1195,6 +1208,9 @@ fn set_enabled(env: &Env, enabled: bool) -> Result<i32> {
     config_set(env, "enabled", if enabled { "1" } else { "0" });
     if enabled {
         let _ = tick(env);
+        // Idempotent: a failed disable keeps the daemon for retry, so a
+        // repeated enable must replace it instead of spawning a second one.
+        stop_daemon(env);
         if !start_daemon(env) {
             log(env, "enable: failed to start daemon");
             return Ok(1);
@@ -1430,6 +1446,15 @@ mod tests {
             assert_eq!(rule.dnd, 2);
             assert_eq!(rule.ringer, 0);
         }
+        // Removed presets: "sound" -> don't change, "alarms only" -> priority.
+        assert_eq!(
+            parse_rule("1|1|09:00|17:00|1").map(|rule| (rule.dnd, rule.ringer)),
+            Some((0, 0))
+        );
+        assert_eq!(
+            parse_rule("1|1|09:00|17:00|5").map(|rule| (rule.dnd, rule.ringer)),
+            Some((1, 0))
+        );
         let new = parse_rule("1|1,2|09:00|17:00|3|1");
         assert!(new.is_some());
         if let Some(rule) = new {

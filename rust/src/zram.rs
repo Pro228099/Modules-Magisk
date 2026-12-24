@@ -497,21 +497,22 @@ impl LockDir {
             }
             let holder =
                 sys::read_trim(&path.join("pid")).and_then(|value| value.parse::<i32>().ok());
-            if let Some(pid) = holder {
-                if pid > 0 && process_alive(pid) {
-                    attempt += 1;
-                    if attempt >= tries {
-                        return None;
-                    }
-                    thread::sleep(Duration::from_millis(200));
-                    continue;
+            match holder {
+                Some(pid) if pid > 0 && process_alive(pid) => {}
+                Some(_) => {
+                    // The holder is gone: break a stale lock immediately.
+                    let _ = fs::remove_dir_all(&path);
+                }
+                None => {
+                    // The pid file may not be written yet; retry instead of
+                    // stealing the lock.
                 }
             }
-            let _ = fs::remove_dir_all(&path);
             attempt += 1;
             if attempt >= tries {
                 return None;
             }
+            thread::sleep(Duration::from_millis(200));
         }
     }
 }
@@ -581,23 +582,26 @@ fn find_device(env: &Env, settings: &Settings) -> String {
         .unwrap_or_else(|| "zram0".to_string())
 }
 
-fn resolve(env: &Env, settings: &Settings) -> Device {
-    let dev = find_device(env, settings);
-    let sys = env.sys_block.join(&dev);
-    let node = if env.dev_block.join(&dev).exists() {
-        env.dev_block.join(&dev)
-    } else if env.dev_plain.join(&dev).exists() {
-        env.dev_plain.join(&dev)
+fn device_by_name(env: &Env, dev: &str) -> Device {
+    let sys = env.sys_block.join(dev);
+    let node = if env.dev_block.join(dev).exists() {
+        env.dev_block.join(dev)
+    } else if env.dev_plain.join(dev).exists() {
+        env.dev_plain.join(dev)
     } else {
-        env.dev_block.join(&dev)
+        env.dev_block.join(dev)
     };
     let supported = sys.is_dir() && sys.join("disksize").exists();
     Device {
-        dev,
+        dev: dev.to_string(),
         sys,
         node,
         supported,
     }
+}
+
+fn resolve(env: &Env, settings: &Settings) -> Device {
+    device_by_name(env, &find_device(env, settings))
 }
 
 fn read_name(device: &Device, name: &str) -> String {
@@ -1951,8 +1955,10 @@ fn cmd_apply(env: &Env, mode: &str) -> Result<i32> {
         }
         apply_vm(env, &settings);
     } else {
-        if mode == "--boot" && !settings.auto_start {
-            log(env, "disabled and auto_start off, skip");
+        if mode == "--boot" {
+            // "Disable swap" lasts until the next boot; after a reboot the
+            // ROM's own zram setup must be left alone.
+            log(env, "disabled, skip at boot");
             return Ok(0);
         }
         save_original(env, &settings, &device)?;
@@ -1968,13 +1974,20 @@ fn cmd_apply(env: &Env, mode: &str) -> Result<i32> {
 fn cmd_restore(env: &Env) -> Result<i32> {
     let settings = load(env);
     let _ = sys::ensure_dir(&env.data_dir);
-    let device = resolve(env, &settings);
+    let mut device = resolve(env, &settings);
     if !env.orig.exists() {
         save_key(env, "ENABLED", "false")?;
         save_key(env, "AUTO_START", "false")?;
         save_key(env, "CONFIGURED", "true")?;
         eprintln!("no saved system state");
         return Ok(2);
+    }
+    // The saved state belongs to the device that was managed when it was
+    // captured; restore there even if DEVICE changed since.
+    if let Some(original) = load_original(env) {
+        if !original.device.is_empty() && original.device != device.dev {
+            device = device_by_name(env, &original.device);
+        }
     }
     if !restore_original(env, &device) {
         eprintln!("restore failed");

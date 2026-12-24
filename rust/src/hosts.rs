@@ -265,6 +265,8 @@ fn valid_ipv4(value: &str) -> bool {
         !part.is_empty()
             && part.len() <= 3
             && part.bytes().all(|b| b.is_ascii_digit())
+            // Reject octal-looking octets like "001", matching the WebUI.
+            && !(part.len() > 1 && part.starts_with('0'))
             && part.parse::<u16>().map(|n| n <= 255).unwrap_or(false)
     })
 }
@@ -640,12 +642,20 @@ fn cmd_resume(env: &Env) -> Result<i32> {
         println!("not-paused");
         return Ok(0);
     }
-    let target = target_or_create(env)?;
     let manual = list_entries(&env.pause_file);
     let subs: Vec<String> = list_subs(&env.pause_file)
         .into_iter()
         .map(|(_, host)| host)
         .collect();
+    if manual.is_empty() && subs.is_empty() {
+        // The pause snapshot is gone: only drop the flag, keep the blocks
+        // that are already in the target file.
+        let _ = fs::remove_file(&env.pause_flag);
+        let _ = fs::remove_file(&env.pause_file);
+        println!("ok");
+        return Ok(0);
+    }
+    let target = target_or_create(env)?;
     write_blocks(env, &target, &manual, &subs)?;
     let _ = fs::remove_file(&env.pause_flag);
     let _ = fs::remove_file(&env.pause_file);
@@ -1078,7 +1088,7 @@ fn cmd_status(env: &Env) -> Result<i32> {
     }
     let version = sys::module_version();
     let subs = sys::read_to_string(&env.subs_conf)
-        .map(|text| text.lines().count())
+        .map(|text| text.lines().filter(|line| !line.trim().is_empty()).count())
         .unwrap_or(0);
     let subs_domains = list_block_text(&active_text, SUBS_BEGIN_MARK, SUBS_END_MARK).len();
     let path = json_escape(
@@ -1317,7 +1327,21 @@ fn cmd_import(env: &Env, kind: &str, payload: &str) -> Result<i32> {
             continue;
         }
         if kind == "block" {
-            let host = normalize_domain(line.split_whitespace().next().unwrap_or(""));
+            let mut tokens = line.split_whitespace();
+            let first = tokens.next().unwrap_or("");
+            // Accept both "domain" and "ip domain" (README documents both).
+            let candidate = if valid_ip(first) {
+                match tokens.next() {
+                    Some(second) => second,
+                    None => {
+                        skipped += 1;
+                        continue;
+                    }
+                }
+            } else {
+                first
+            };
+            let host = normalize_domain(candidate);
             if !valid_domain(&host) || seen.contains(&host) {
                 skipped += 1;
                 continue;
@@ -1806,6 +1830,8 @@ mod tests {
         assert!(valid_ip("::1"));
         assert!(valid_ip("::"));
         assert!(!valid_ip("999.1.1.1"));
+        assert!(!valid_ip("001.2.3.4"));
+        assert!(!valid_ip("1.2.3.04"));
         assert!(!valid_ip(":::1"));
     }
 
