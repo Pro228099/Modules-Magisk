@@ -460,6 +460,15 @@ printf 'abc\n' >"$NSS_DATA_DIR/supervisor.pid"
 check 'stop_daemon ignores garbage pid' '' "$(cat "$kill_log")"
 check 'stop_daemon removes garbage pid file' 0 "$([ -f "$NSS_DATA_DIR/supervisor.pid" ] && echo 1 || echo 0)"
 
+# nss_has_rules gates the boot-time daemon start.
+reset_env
+write_config 'enabled=1' 'rule=1|1|09:00|17:00|2|1'
+check 'has_rules with a rule' 0 "$(nss_has_rules >/dev/null 2>&1; echo $?)"
+write_config 'enabled=1'
+check 'has_rules without rules' 1 "$(nss_has_rules >/dev/null 2>&1; echo $?)"
+rm -f "$NSS_CONFIG"
+check 'has_rules without config' 1 "$(nss_has_rules >/dev/null 2>&1; echo $?)"
+
 # A lock dir without a pid file is retried, then broken after the budget
 # (the holder may have died between mkdir and writing its pid).
 mkdir -p "$NSS_LOCK"

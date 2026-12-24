@@ -24,6 +24,23 @@ if [ "$ABI" != "arm64-v8a" ]; then
   fi
 fi
 
+# Module managers do not enforce minApi, so check Android 8 (API 26) here.
+SDK=$(getprop ro.build.version.sdk 2>/dev/null)
+case "$SDK" in
+  ''|*[!0-9]*) ;;
+  *)
+    if [ "$SDK" -lt 26 ]; then
+      ui_print "! Только Android 8+ (API 26): обнаружен API $SDK"
+      ui_print "! Android 8+ (API 26) is required: found API $SDK"
+      if command -v abort >/dev/null 2>&1; then
+        abort
+      else
+        exit 1
+      fi
+    fi
+    ;;
+esac
+
 DATA_DIR=${MODULES_MAGISK_DATA_DIR:-/data/adb/modules_magisk}
 
 ui_print "- Modules Magisk"

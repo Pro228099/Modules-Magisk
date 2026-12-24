@@ -20,6 +20,8 @@ hostsctl — управление systemless hosts
   add map <ip> <домен>       перенаправить на ip
   remove <домен>             удалить запись из блока редактора
   remove-domain <домен>      удалить домен из hosts целиком (снова через DNS)
+  exclude-list               исключения подписок (по строке)
+  exclude-remove <домен>     снять домен с исключений
   list-all                   все записи файла (ip<TAB>домен)
   clear block|map|all        очистить список
   import block|map <base64>  массовый импорт (по строке на запись)
@@ -569,6 +571,38 @@ fn exclude_add(env: &Env, domain: &str) {
     if !exists {
         append_line_atomic(&env.exclude_file, domain);
     }
+}
+
+fn cmd_exclude_list(env: &Env) -> Result<i32> {
+    for line in sys::read_to_string(&env.exclude_file)
+        .unwrap_or_default()
+        .lines()
+    {
+        let line = line.trim();
+        if !line.is_empty() {
+            println!("{line}");
+        }
+    }
+    Ok(0)
+}
+
+fn cmd_exclude_remove(env: &Env, raw: &str) -> Result<i32> {
+    if raw.is_empty() {
+        bail!("введите домен");
+    }
+    let domain = normalize_domain(raw);
+    if !valid_domain(&domain) {
+        bail!("некорректный домен: {raw}");
+    }
+    let text = sys::read_to_string(&env.exclude_file).unwrap_or_default();
+    let kept: Vec<&str> = text.lines().filter(|line| line.trim() != domain).collect();
+    let mut data = kept.join("\n");
+    if !data.is_empty() {
+        data.push('\n');
+    }
+    sys::write_atomic(&env.exclude_file, data.as_bytes())?;
+    println!("ok");
+    Ok(0)
 }
 
 fn block_lines(file: &Path) -> Vec<String> {
@@ -1439,7 +1473,13 @@ fn cmd_apply(env: &Env) -> Result<i32> {
         ),
         Some(output) if output.status.success()
     ) {
-        println!("bound");
+        // A runtime bind mount does not always reach app namespaces on
+        // KernelSU/APatch; only report "bound" when it is really visible.
+        let same = matches!(
+            (fs::read(&target), fs::read(&env.sys_hosts)),
+            (Ok(left), Ok(right)) if left == right
+        );
+        println!("{}", if same { "bound" } else { "reboot" });
     } else {
         println!("reboot");
     }
@@ -1538,7 +1578,7 @@ fn cmd_subs_update(env: &Env) -> Result<i32> {
 }
 
 fn run_installer(program: &str, args: &[&str]) -> Result<String, String> {
-    match sys::command(program, args) {
+    match sys::command_timeout(program, args, Duration::from_secs(120)) {
         Some(output) if output.status.success() => Ok(String::from_utf8_lossy(&output.stdout)
             .trim_end()
             .to_string()),
@@ -1735,6 +1775,7 @@ pub fn run(args: &[String]) -> Result<i32> {
         "add"
             | "remove"
             | "remove-domain"
+            | "exclude-remove"
             | "clear"
             | "import"
             | "pause"
@@ -1772,6 +1813,8 @@ pub fn run(args: &[String]) -> Result<i32> {
         },
         "remove" => cmd_remove(&env, arg(0)),
         "remove-domain" => cmd_remove_domain(&env, arg(0)),
+        "exclude-list" => cmd_exclude_list(&env),
+        "exclude-remove" => cmd_exclude_remove(&env, arg(0)),
         "list-all" => cmd_list_all(&env),
         "clear" => cmd_clear(&env, if rest.is_empty() { "all" } else { arg(0) }),
         "import" => cmd_import(&env, arg(0), arg(1)),

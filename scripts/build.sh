@@ -17,6 +17,8 @@ cleanup() { rm -rf "$STAGE"; }
 trap cleanup EXIT INT TERM
 
 cp -R "$ROOT/module/." "$STAGE/"
+# Runtime icon cache (webroot/icons) is generated on device; never ship it.
+rm -rf "$STAGE/webroot/icons"
 sed "s/^version=.*/version=$VERSION/; s/^versionCode=.*/versionCode=$VERSION_CODE/" \
   "$STAGE/module.prop" >"$STAGE/module.prop.tmp"
 mv "$STAGE/module.prop.tmp" "$STAGE/module.prop"

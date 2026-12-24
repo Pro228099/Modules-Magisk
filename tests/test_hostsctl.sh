@@ -174,6 +174,20 @@ cp "$file" "$HOSTS_SYS_HOSTS"
 eq "$(jget "$(ctl status)" live)" 1 "live after sync"
 eq "$(ctl apply)" "live" "apply reports live when equal"
 
+# A successful bind mount may not reach app namespaces: only "bound" when the
+# system file really matches the target.
+mkdir -p "$TMP/mountbin"
+cat >"$TMP/mountbin/mount" <<'EOF'
+#!/bin/sh
+[ -n "${HOSTS_TEST_MOUNT_COPY:-}" ] && cp "$3" "$4"
+exit 0
+EOF
+chmod +x "$TMP/mountbin/mount"
+ctl add block bound.example.com >/dev/null
+eq "$(PATH="$TMP/mountbin:$PATH" HOSTS_NO_MOUNT=0 HOSTS_TEST_MOUNT_COPY=1 ctl apply)" "bound" "apply reports bound when mount is visible"
+ctl add block invisible.example.com >/dev/null
+eq "$(PATH="$TMP/mountbin:$PATH" HOSTS_NO_MOUNT=0 ctl apply)" "reboot" "apply reports reboot when bind is not visible"
+
 
 # --- версия / установка / action ---
 VER=$(sed -n 's/^version=//p' "$ROOT/module/module.prop")
@@ -244,6 +258,18 @@ ctl remove-domain plain.sub.example >/dev/null
 ctl subs-update >/dev/null
 hasnt "$(cat "$file")" "plain.sub.example" "excluded domain not re-added"
 eq "$(jget "$(ctl status)" subs_domains)" 1 "subs_domains after exclude"
+
+# --- exclusions: list and remove ---
+has "$(ctl exclude-list)" "plain.sub.example" "exclude-list shows the domain"
+eq "$(ctl exclude-remove plain.sub.example)" "ok" "exclude-remove ok"
+hasnt "$(ctl exclude-list)" "plain.sub.example" "exclude-list drops the domain"
+ctl subs-update >/dev/null
+has "$(cat "$file")" "0.0.0.0 plain.sub.example" "un-excluded domain returns on update"
+if ctl exclude-remove bad_domain >/dev/null 2>&1; then
+  bad "exclude-remove accepted an invalid domain"
+else
+  ok
+fi
 
 # --- пауза ---
 ctl add block pause-check.example.com >/dev/null

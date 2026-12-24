@@ -137,7 +137,6 @@ clear_calls() { : >"$CALLS"; }
 check 'supported' 1 "$(get supported)"
 check 'configured' false "$(get configured)"
 check 'enabled' false "$(get enabled)"
-check 'auto_start' true "$(get auto_start)"
 check 'target 50%' 4096 "$(get target_mb)"
 check 'disksize 0' 0 "$(get disksize_mb)"
 check 'algo available' 'lzo lz4 zstd' "$(get algo_available)"
@@ -259,19 +258,14 @@ check 'disable reset' 1 "$(calls | grep -c '^reset ')"
 check 'vm swappiness restored' 60 "$(cat "$VM/swappiness")"
 check 'vm page cluster restored' 3 "$(cat "$VM/page-cluster")"
 
-# --- boot: disabled never touches swap, auto_start=false skips entirely ---
+# --- boot: disabled never touches swap ---
 clear_calls
 sh "$CTL" apply --boot >/dev/null 2>&1
 check 'boot off stays off' 0 "$(get swap_active)"
 check 'boot off no swapoff' 0 "$(calls | grep -c '^swapoff ')"
 check 'boot off no reset' 0 "$(calls | grep -c '^reset ')"
-sh "$CTL" set AUTO_START false >/dev/null
-clear_calls
-sh "$CTL" apply --boot >/dev/null 2>&1
-check 'boot skip when auto_start false' '' "$(calls)"
 
 # A disabled-but-configured module must not swapoff/reset the ROM's zram at boot.
-sh "$CTL" set AUTO_START true >/dev/null
 sh "$CTL" enable >/dev/null 2>&1
 check 'boot test swap active' 1 "$(get swap_active)"
 sh "$CTL" set ENABLED false >/dev/null
@@ -280,6 +274,15 @@ sh "$CTL" apply --boot >/dev/null 2>&1
 check 'boot disabled keeps swap' 1 "$(get swap_active)"
 check 'boot disabled no swapoff' 0 "$(calls | grep -c '^swapoff ')"
 check 'boot disabled no reset' 0 "$(calls | grep -c '^reset ')"
+
+# Enabled management applies the saved config at boot (no separate switch).
+sh "$CTL" set ENABLED true >/dev/null
+sh "$CTL" set SIZE_MB 1536 >/dev/null
+clear_calls
+sh "$CTL" apply --boot >/dev/null 2>&1
+check 'boot enabled applied' 1536 "$(get disksize_mb)"
+check 'boot enabled swap' 1 "$(get swap_active)"
+check 'boot enabled swapoff' 1 "$(calls | grep -c '^swapoff ')"
 
 # --- unsupported kernel ---
 mkdir -p "$TMP/empty"
@@ -307,6 +310,9 @@ if sh "$CTL" set BOGUS true >/dev/null 2>&1; then
 else
   pass=$((pass + 1)); printf 'PASS invalid key rejected\n'
 fi
+# AUTO_START was removed: enabled management applies at boot automatically.
+sh "$CTL" set AUTO_START true >/dev/null 2>&1
+check 'set AUTO_START rejected' 2 "$?"
 
 # --- restore saved system state ---
 printf '5925502976\n' >"$SYS/disksize"
@@ -329,7 +335,6 @@ check 'restore algo' lz4 "$(get algo_effective)"
 check 'restore swap active' 1 "$(get swap_active)"
 check 'restore negative priority plain swapon' 'swapon 0' "$(calls | grep '^swapon ' | head -1 | cut -d' ' -f1-2)"
 check 'restore enabled false' false "$(get enabled)"
-check 'restore auto_start false' false "$(get auto_start)"
 
 # --- restore follows original.DEVICE, not the current setting ---
 mkdir -p "$TMP/sys/block/zram1"

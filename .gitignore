@@ -5,3 +5,5 @@ dist/
 .openhands/
 rust/target/
 module/bin/mmctl
+module/webroot/icons/
+module/bin/appicons.dex

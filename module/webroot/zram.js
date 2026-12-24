@@ -217,8 +217,6 @@
       status: 'Статус',
       moduleEnabled: 'Управлять zram',
       moduleEnabledHint: 'Swap в сжатой памяти. Выключение полностью отключает swap.',
-      autoStart: 'Применять при загрузке',
-      autoStartHint: 'После перезагрузки применить выбранное состояние, когда система уже настроит zram. Работает, только пока «Управлять zram» включено.',
       device: 'Устройство',
       deviceSelect: 'Устройство',
       deviceAuto: 'Авто (zram0, иначе активный)',
@@ -346,8 +344,6 @@
       status: 'Status',
       moduleEnabled: 'Manage zram',
       moduleEnabledHint: 'Swap in compressed memory. Turning it off fully disables swap.',
-      autoStart: 'Apply on boot',
-      autoStartHint: 'After reboot apply the selected state once the system has configured zram. Only applies while "Manage zram" is on.',
       device: 'Device',
       deviceSelect: 'Device',
       deviceAuto: 'Auto (zram0, otherwise active)',
@@ -485,7 +481,7 @@
   };
 
   var ZRAM_CONTROLS = [
-    'z-enabled', 'z-auto-start', 'z-size-preset', 'z-size-mb', 'z-algo',
+    'z-enabled', 'z-size-preset', 'z-size-mb', 'z-algo',
     'z-swappiness', 'z-page-cluster', 'z-priority', 'z-mem-limit',
     'z-vfs', 'z-wm-boost', 'z-wm-scale', 'z-apply', 'z-restore', 'z-swapoff'
   ];
@@ -595,14 +591,12 @@
 
   function populateForm(status) {
     var enabled = $('z-enabled');
-    var autoStart = $('z-auto-start');
     var preset = $('z-size-preset');
     var sizeMb = $('z-size-mb');
     var wrap = $('z-size-mb-wrap');
-    if (!enabled || !autoStart || !preset || !sizeMb || !wrap) return;
+    if (!enabled || !preset || !sizeMb || !wrap) return;
 
     enabled.checked = status.enabled === 'true';
-    autoStart.checked = status.auto_start === 'true';
 
     var mode = sizePreset(status);
     preset.value = mode;
@@ -1190,22 +1184,6 @@
     });
   }
 
-  function applyAutoStart(enabled) {
-    var el = $('z-auto-start');
-    if (!state.bridge) {
-      if (el) el.checked = !enabled;
-      MM.toast(t('noBridge'), 'err');
-      return;
-    }
-    ctl('set AUTO_START ' + (enabled ? 'true' : 'false')).then(function () {
-      MM.toast(t('saved'));
-      return refreshStatus(true);
-    }).catch(function (err) {
-      if (el) el.checked = !enabled;
-      MM.toast(err.message || String(err), 'err');
-    });
-  }
-
   function onSizePresetChange() {
     var preset = $('z-size-preset');
     var wrap = $('z-size-mb-wrap');
@@ -1395,9 +1373,6 @@
   function bindEvents() {
     $('z-enabled').addEventListener('change', function (event) {
       applyEnabled(event.target.checked);
-    });
-    $('z-auto-start').addEventListener('change', function (event) {
-      applyAutoStart(event.target.checked);
     });
     $('z-size-preset').addEventListener('change', onSizePresetChange);
     $('z-size-mb').addEventListener('change', onCustomSizeChange);
