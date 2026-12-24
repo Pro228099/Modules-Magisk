@@ -230,6 +230,11 @@ fn disable(env: &Env) -> Result<i32> {
 fn apply(env: &Env, mode: &str) -> Result<i32> {
     let allow_setprop = mode != "--no-restart";
     let settings = load(env);
+    if mode == "--no-restart" && !settings.auto_start {
+        log(env, "auto_start off, skip");
+        println!("ok");
+        return Ok(0);
+    }
     if settings.enabled {
         apply_props(env, true, allow_setprop);
     } else if mode != "--no-restart" {

@@ -7,6 +7,7 @@ const ui = require(path.join(__dirname, '..', 'module', 'webroot', 'hosts.js'));
 const zram = require(path.join(__dirname, '..', 'module', 'webroot', 'zram.js'));
 const notif = require(path.join(__dirname, '..', 'module', 'webroot', 'notifications.js'));
 const tasks = require(path.join(__dirname, '..', 'module', 'webroot', 'tasks.js'));
+const bt = require(path.join(__dirname, '..', 'module', 'webroot', 'bt.js'));
 
 let passed = 0;
 const failures = [];
@@ -69,6 +70,22 @@ t('parseList parses B/M', () => {
   ]);
 });
 t('parseList ignores short lines', () => assert.strictEqual(ui.parseList('junk\n\n').length, 0));
+
+t('parseBulkLines block accepts domain and ip domain', () => {
+  const r = ui.parseBulkLines('block', 'a.example.com\n0.0.0.0 b.example.com\n:: c.example.com\n# comment\nbad_domain\n');
+  assert.deepStrictEqual(r.valid, ['a.example.com', 'b.example.com', 'c.example.com']);
+  assert.strictEqual(r.bad, 1);
+});
+t('parseBulkLines block rejects a bare ip', () => {
+  const r = ui.parseBulkLines('block', '0.0.0.0\n');
+  assert.deepStrictEqual(r.valid, []);
+  assert.strictEqual(r.bad, 1);
+});
+t('parseBulkLines map requires ip domain', () => {
+  const r = ui.parseBulkLines('map', '10.0.0.1 a.example.com\na.example.com\n');
+  assert.deepStrictEqual(r.valid, ['10.0.0.1 a.example.com']);
+  assert.strictEqual(r.bad, 1);
+});
 
 t('shQuote survives shell', () => {
   const value = "a'b c;$(echo pwn) `id` $HOME";
@@ -172,6 +189,13 @@ t('tasks parseAutostart reads the protected flag', () => {
   assert.strictEqual(apps[0].protected, false);
   assert.strictEqual(apps[1].pkg, 'android');
   assert.strictEqual(apps[1].protected, true);
+});
+
+t('bt isBlocked requires both properties', () => {
+  assert.strictEqual(bt.isBlocked({ prop_value: 'false', new_prop_value: 'false' }), true);
+  assert.strictEqual(bt.isBlocked({ prop_value: 'false', new_prop_value: 'true' }), false);
+  assert.strictEqual(bt.isBlocked({ prop_value: 'true', new_prop_value: 'false' }), false);
+  assert.strictEqual(bt.isBlocked(null), false);
 });
 
 if (failures.length) {

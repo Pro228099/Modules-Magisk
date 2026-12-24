@@ -104,6 +104,21 @@ check 'disable applied' 1 "$(get applied)"
 # Apply --no-restart honors the config (disabled -> true).
 check 'apply ok' ok "$(sh "$CTL" apply --no-restart)"
 
+# AUTO_START=false makes the boot apply a no-op: props must stay untouched.
+: >"$SETLOG"
+printf '%s' true >"$PROPS/bluetooth.profile.avrcp.target.enabled"
+printf '%s' true >"$PROPS/persist.bluetooth.enablenewavrcp"
+sh "$CTL" set AUTO_START false >/dev/null
+check 'auto_start off apply ok' ok "$(sh "$CTL" apply --no-restart)"
+check 'auto_start off keeps prop' true "$(prop bluetooth.profile.avrcp.target.enabled)"
+check 'auto_start off keeps new prop' true "$(prop persist.bluetooth.enablenewavrcp)"
+if sh "$CTL" log 50 | grep -q 'auto_start off, skip'; then
+  pass=$((pass + 1)); printf 'PASS auto_start skip logged\n'
+else
+  fail=$((fail + 1)); printf 'FAIL auto_start skip not logged\n'
+fi
+sh "$CTL" set AUTO_START true >/dev/null
+
 # Invalid key rejected.
 if sh "$CTL" set BOGUS true >/dev/null 2>&1; then
   fail=$((fail + 1)); printf 'FAIL invalid key accepted\n'
