@@ -8,7 +8,7 @@ esac
 MODDIR=$(cd "$MODDIR" 2>/dev/null && pwd)
 [ -n "$MODDIR" ] || MODDIR=/data/adb/modules/modules_magisk
 
-DATA_DIR=/data/adb/modules_magisk
+DATA_DIR=${MODULES_MAGISK_DATA_DIR:-/data/adb/modules_magisk}
 mkdir -p "$DATA_DIR/notifications" "$DATA_DIR/dns" 2>/dev/null
 
 # --- Bluetooth: применить настройку сразу, не дожидаясь DNS-ожидания ---
@@ -47,7 +47,8 @@ if [ -f "$MODDIR/bin/notif-lib.sh" ]; then
     # shellcheck disable=SC1091
     . "$MODDIR/bin/notif-lib.sh"
     nss_init_dirs
-    if [ "$(nss_is_enabled)" = 1 ]; then
+    # No rules: nothing to schedule, so do not keep a daemon running.
+    if [ "$(nss_is_enabled)" = 1 ] && nss_has_rules; then
       nss_start_daemon
     fi
   )

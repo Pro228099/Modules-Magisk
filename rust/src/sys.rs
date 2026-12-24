@@ -57,7 +57,8 @@ pub fn write_in_place(path: &Path, data: &[u8]) -> io::Result<()> {
         .open(path)?;
     file.write_all(data)?;
     file.set_len(data.len() as u64)?;
-    file.flush()
+    file.flush()?;
+    file.sync_all()
 }
 
 /// Writes a sysfs/procfs or otherwise non-atomic file.
@@ -97,6 +98,11 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     if let Err(error) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(error);
+    }
+    // Persist the directory entry; a lost rename after power loss would bring
+    // back the previous file.
+    if let Ok(dir) = fs::File::open(parent) {
+        let _ = dir.sync_all();
     }
     Ok(())
 }

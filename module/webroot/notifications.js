@@ -567,7 +567,8 @@
     var b64;
     try { b64 = btoa(text); }
     catch (e) { MM.toast(t('saveFailed') + ': ' + e.message, 'err'); return; }
-    var cmd = "mkdir -p '" + CFG_DIR + "' && printf %s '" + b64 + "' | base64 -d > '" + CFG_DIR + "/config.tmp' && mv '" + CFG_DIR + "/config.tmp' '" + CFG_DIR + "/config' && { chmod 600 '" + CFG_DIR + "/config' 2>/dev/null; sh '" + state.modDir + "/bin/notif-ctl.sh' tick; }";
+    var cfg = CFG_DIR + '/config';
+    var cmd = "mkdir -p '" + CFG_DIR + "' && printf %s '" + b64 + "' | base64 -d > '" + CFG_DIR + "/config.tmp' && mv '" + CFG_DIR + "/config.tmp' '" + cfg + "' && { chmod 600 '" + cfg + "' 2>/dev/null; if grep -q '^enabled=1' '" + cfg + "' && grep -q '^rule=' '" + cfg + "'; then sh '" + state.modDir + "/bin/notif-ctl.sh' enable; else sh '" + state.modDir + "/bin/notif-ctl.sh' tick; fi; }";
     setBusy(true);
     MM.run(cmd, 30000).then(function () {
       state.dirty = false;

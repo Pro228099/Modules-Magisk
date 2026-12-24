@@ -222,6 +222,10 @@ nss_is_enabled() {
   case "$_v" in 0|1) printf '%s\n' "$_v" ;; *) printf '1\n' ;; esac
 }
 
+nss_has_rules() {
+  [ -f "$NSS_CONFIG" ] && grep -q '^rule=' "$NSS_CONFIG" 2>/dev/null
+}
+
 nss_config_set() {
   _key=$1
   _val=$2

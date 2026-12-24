@@ -47,6 +47,7 @@ run_case() {
   label=$1
   abi=$2
   abilist=$3
+  sdk=${4:-34}
   work=$TMP/$label
   mkdir -p "$work/module/bin"
   printf 'ENABLED=false\n' >"$work/module/bt.conf"
@@ -57,14 +58,14 @@ exit 0
 EOF
   chmod +x "$work/module/bin/hostsctl"
 
-  MM_TEST_ABI=$abi MM_TEST_ABILIST=$abilist \
+  MM_TEST_ABI=$abi MM_TEST_ABILIST=$abilist MM_TEST_SDK=$sdk \
   MODPATH=$work/module MODULES_MAGISK_DATA_DIR=$work/data \
   sh -c '
     getprop() {
       case "$1" in
         ro.product.cpu.abi) printf "%s\n" "$MM_TEST_ABI" ;;
         ro.product.cpu.abilist) printf "%s\n" "$MM_TEST_ABILIST" ;;
-        ro.build.version.sdk) printf "34\n" ;;
+        ro.build.version.sdk) printf "%s\n" "$MM_TEST_SDK" ;;
         *) printf "\n" ;;
       esac
     }
@@ -101,6 +102,19 @@ run_case abilist_armv7 '' 'armeabi-v7a'
 check 'abilist armv7 exit code' 1 "$CASE_RC"
 has 'abilist armv7 abort called' 'ABORT' "$(cat "$TMP/abilist_armv7/out")"
 check 'abilist armv7 created no data dir' 0 "$([ -d "$TMP/abilist_armv7/data" ] && echo 1 || echo 0)"
+
+# Android 8 (API 26) is the minimum; minApi is not enforced by managers.
+run_case sdk25 arm64-v8a "" 25
+check 'sdk25 exit code' 1 "$CASE_RC"
+has 'sdk25 abort called' 'ABORT' "$(cat "$TMP/sdk25/out")"
+has 'sdk25 RU message' 'Только Android 8+' "$(cat "$TMP/sdk25/out")"
+has 'sdk25 EN message' 'Android 8+ (API 26) is required' "$(cat "$TMP/sdk25/out")"
+check 'sdk25 created no data dir' 0 "$([ -d "$TMP/sdk25/data" ] && echo 1 || echo 0)"
+
+run_case sdk26 arm64-v8a "" 26
+check 'sdk26 exit code' 0 "$CASE_RC"
+hasnt 'sdk26 did not abort' 'ABORT' "$(cat "$TMP/sdk26/out")"
+check 'sdk26 created data dir' 1 "$([ -d "$TMP/sdk26/data" ] && echo 1 || echo 0)"
 
 # --- uninstall.sh: a failed DNS restore keeps dns/ for a retry ---
 run_uninstall() {
