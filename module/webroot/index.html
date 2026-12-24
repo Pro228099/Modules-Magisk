@@ -244,6 +244,16 @@
           <input type="checkbox" id="n-restore">
           <span class="switch" aria-hidden="true"></span>
         </label>
+        <label class="field">
+          <span data-i18n-n="restoreModeLabel">Состояние после расписания</span>
+          <select id="n-restore-mode">
+            <option value="baseline" data-i18n-n="restoreModeBaseline">Как было</option>
+            <option value="vibrate" data-i18n-n="restoreModeVibrate">Вибрация</option>
+            <option value="silent" data-i18n-n="restoreModeSilent">Беззвучно</option>
+            <option value="priority" data-i18n-n="restoreModePriority">Приоритетные</option>
+            <option value="total" data-i18n-n="restoreModeTotal">Полная тишина</option>
+          </select>
+        </label>
       </section>
 
       <details class="bulk">

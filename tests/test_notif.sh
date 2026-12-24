@@ -213,6 +213,90 @@ nss_tick
 check 'exact restore dnd' '1' "$NSS_TEST_DND"
 check 'exact restore ringer' '1' "$NSS_TEST_RINGER"
 
+# 10a. restore_mode=vibrate turns DND off and returns the ringer to vibrate.
+reset_env
+write_config 'restore=1' 'restore_mode=vibrate' 'rule=1|1|09:00|17:00|2|0'
+NSS_TEST_DND=1
+NSS_TEST_RINGER=2
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'restore vibrate applies dnd' '2' "$NSS_TEST_DND"
+NSS_TEST_NOW_MIN=1200
+nss_tick
+check 'restore vibrate ends in vibrate' '1' "$NSS_TEST_RINGER"
+check 'restore vibrate turns dnd off' '0' "$NSS_TEST_DND"
+check 'restore vibrate removes state' '0' "$([ -f "$NSS_STATE" ] && printf '1' || printf '0')"
+
+# 10b. restore_mode=silent returns the ringer to silent.
+reset_env
+write_config 'restore=1' 'restore_mode=silent' 'rule=1|1|09:00|17:00|0|3'
+NSS_TEST_DND=0
+NSS_TEST_RINGER=1
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'restore silent applies normal ringer' '2' "$NSS_TEST_RINGER"
+NSS_TEST_NOW_MIN=1200
+nss_tick
+check 'restore silent ends in silent' '0' "$NSS_TEST_RINGER"
+check 'restore silent keeps dnd off' '0' "$NSS_TEST_DND"
+
+# 10c. restore_mode=priority returns DND to priority.
+reset_env
+write_config 'restore=1' 'restore_mode=priority' 'rule=1|1|09:00|17:00|2|0'
+NSS_TEST_DND=0
+NSS_TEST_RINGER=2
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'restore priority applies dnd' '2' "$NSS_TEST_DND"
+NSS_TEST_NOW_MIN=1200
+nss_tick
+check 'restore priority ends in priority' '1' "$NSS_TEST_DND"
+
+# 10d. restore_mode=total returns DND to total silence.
+reset_env
+write_config 'restore=1' 'restore_mode=total' 'rule=1|1|09:00|17:00|1|0'
+NSS_TEST_DND=0
+NSS_TEST_RINGER=2
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'restore total applies priority dnd' '1' "$NSS_TEST_DND"
+NSS_TEST_NOW_MIN=1200
+nss_tick
+check 'restore total ends in total silence' '2' "$NSS_TEST_DND"
+
+# 10e. restore_mode=baseline keeps the saved values.
+reset_env
+write_config 'restore=1' 'restore_mode=baseline' 'rule=1|1|09:00|17:00|2|0'
+NSS_TEST_DND=3
+NSS_TEST_RINGER=1
+NSS_TEST_NOW_MIN=600
+nss_tick
+NSS_TEST_NOW_MIN=1200
+nss_tick
+check 'restore baseline dnd' '3' "$NSS_TEST_DND"
+check 'restore baseline ringer' '1' "$NSS_TEST_RINGER"
+
+# 10f. restore=0 ignores restore_mode and keeps turning the modes off.
+reset_env
+write_config 'restore=0' 'restore_mode=vibrate' 'rule=1|1|09:00|17:00|2|0'
+NSS_TEST_DND=0
+NSS_TEST_RINGER=2
+NSS_TEST_NOW_MIN=600
+nss_tick
+NSS_TEST_NOW_MIN=1200
+nss_tick
+check 'restore=0 ignores mode: dnd off' '0' "$NSS_TEST_DND"
+check 'restore=0 ignores mode: normal ringer' '2' "$NSS_TEST_RINGER"
+
+# 10g. status reports the configured restore mode.
+reset_env
+write_config 'restore=1' 'restore_mode=priority'
+out=$(NSS_MODDIR="$ROOT/module" sh "$ROOT/module/bin/notif-ctl.sh" status 2>/dev/null)
+check 'status restore mode' 'priority' "$(printf '%s\n' "$out" | sed -n 's/^restore_mode=//p')"
+write_config 'restore=1'
+out=$(NSS_MODDIR="$ROOT/module" sh "$ROOT/module/bin/notif-ctl.sh" status 2>/dev/null)
+check 'status restore mode default' 'baseline' "$(printf '%s\n' "$out" | sed -n 's/^restore_mode=//p')"
+
 # 11. Empty config is a no-op.
 reset_env
 write_config '# empty'
