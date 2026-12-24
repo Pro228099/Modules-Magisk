@@ -540,16 +540,38 @@ else
 fi
 rm -rf "$TMP/data/zram.lock"
 
-# --- lock: a directory without pid must not be stolen (mkdir race) ---
+# --- lock: a directory without pid is not broken before the retry budget ---
 mkdir -p "$TMP/data/zram.lock"
 rm -f "$TMP/data/zram.lock/pid"
-if ZRAM_LOCK_TRIES=2 sh "$CTL" set ENABLED true >/dev/null 2>&1; then
-  fail=$((fail + 1)); printf 'FAIL pid-less lock was stolen\n'
+ZRAM_LOCK_TRIES=2 sh "$CTL" set ENABLED true >/dev/null 2>&1 &
+lock_waiter=$!
+sleep 0.05
+check 'pid-less lock kept during budget' 1 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
+check 'pid-less lock has no pid during budget' '' "$(cat "$TMP/data/zram.lock/pid" 2>/dev/null)"
+if wait "$lock_waiter"; then
+  pass=$((pass + 1)); printf 'PASS pid-less lock broken after budget\n'
 else
-  pass=$((pass + 1)); printf 'PASS pid-less lock is retried, not stolen\n'
+  fail=$((fail + 1)); printf 'FAIL pid-less lock not broken after budget\n'
 fi
-check 'pid-less lock dir kept' 1 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
-rm -rf "$TMP/data/zram.lock"
+check 'pid-less lock released after budget' 0 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
+
+# --- lock: after the budget the lock is recreated with our pid ---
+sh "$CTL" set SIZE_MB 4096 >/dev/null
+mkdir -p "$TMP/data/zram.lock"
+rm -f "$TMP/data/zram.lock/pid"
+ZRAM_POST_CHECK_DELAY=1 ZRAM_LOCK_TRIES=3 sh "$CTL" apply >/dev/null 2>&1 &
+lock_holder=$!
+lock_pid=''
+i=0
+while [ "$i" -lt 80 ]; do
+  lock_pid=$(cat "$TMP/data/zram.lock/pid" 2>/dev/null)
+  [ -n "$lock_pid" ] && break
+  sleep 0.05
+  i=$((i + 1))
+done
+check 'pid-less lock recreated with our pid' "$lock_holder" "$lock_pid"
+wait "$lock_holder"
+check 'pid-less lock released after apply' 0 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
 
 # --- lock: a dead holder is broken immediately ---
 mkdir -p "$TMP/data/zram.lock"
