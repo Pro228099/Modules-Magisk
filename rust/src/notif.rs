@@ -1139,9 +1139,6 @@ fn config_set(env: &Env, key: &str, value: &str) {
 
 fn start_daemon(env: &Env) -> bool {
     env.init_dirs();
-    let Ok(exe) = std::env::current_exe() else {
-        return false;
-    };
     let Ok(log_file) = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -1152,9 +1149,18 @@ fn start_daemon(env: &Env) -> bool {
     let Ok(err_file) = log_file.try_clone() else {
         return false;
     };
-    let mut command = std::process::Command::new(exe);
+    let mut command = match std::env::var_os("NSS_SUPERVISOR_BIN") {
+        Some(value) if !value.is_empty() => std::process::Command::new(value),
+        _ => {
+            let Ok(exe) = std::env::current_exe() else {
+                return false;
+            };
+            let mut command = std::process::Command::new(exe);
+            command.arg("notif-supervisor");
+            command
+        }
+    };
     command
-        .arg("notif-supervisor")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::from(log_file))
         .stderr(std::process::Stdio::from(err_file));
@@ -1195,6 +1201,9 @@ fn set_enabled(env: &Env, enabled: bool) -> Result<i32> {
     config_set(env, "enabled", if enabled { "1" } else { "0" });
     if enabled {
         let _ = tick(env);
+        // Idempotent: a failed disable keeps the daemon for retry, so a
+        // repeated enable must replace it instead of spawning a second one.
+        stop_daemon(env);
         if !start_daemon(env) {
             log(env, "enable: failed to start daemon");
             return Ok(1);

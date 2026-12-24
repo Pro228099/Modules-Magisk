@@ -444,5 +444,49 @@ printf 'abc\n' >"$NSS_DATA_DIR/supervisor.pid"
 check 'stop_daemon ignores garbage pid' '' "$(cat "$kill_log")"
 check 'stop_daemon removes garbage pid file' 0 "$([ -f "$NSS_DATA_DIR/supervisor.pid" ] && echo 1 || echo 0)"
 
+# 24. A repeated enable must replace the supervisor, not spawn a second one.
+if [ -x "${MMCTL_BIN:-}" ]; then
+  stub=$TMP/notif-supervisor.sh
+  cat >"$stub" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$$" >>"$NSS_DATA_DIR/supervisors"
+printf '%s\n' "$$" >"$NSS_DATA_DIR/supervisor.pid"
+sleep 30
+EOF
+  chmod +x "$stub"
+  wait_pid() {
+    _i=0
+    while [ "$_i" -lt 40 ]; do
+      _v=$(cat "$NSS_DATA_DIR/supervisor.pid" 2>/dev/null)
+      if [ -n "$_v" ] && [ "$_v" != "${1:-}" ]; then
+        printf '%s\n' "$_v"
+        return 0
+      fi
+      sleep 0.1
+      _i=$((_i + 1))
+    done
+    printf '\n'
+  }
+  rm -f "$NSS_DATA_DIR/supervisors" "$NSS_DATA_DIR/supervisor.pid"
+  rm -rf "$NSS_LOCK"
+  NSS_SUPERVISOR_BIN=$stub "$MMCTL_BIN" notif enable >/dev/null 2>&1
+  first=$(wait_pid "")
+  NSS_SUPERVISOR_BIN=$stub "$MMCTL_BIN" notif enable >/dev/null 2>&1
+  second=$(wait_pid "$first")
+  check 're-enable starts a new supervisor' 1 "$([ -n "$second" ] && [ "$first" != "$second" ] && echo 1 || echo 0)"
+  sleep 1
+  # A killed process can linger as a zombie (PID 1 reaping differs in
+  # containers), so treat only a live, non-zombie process as a failure.
+  first_state=$(sed -n 's/^State:[[:space:]]*\([A-Z]\).*/\1/p' "/proc/$first/status" 2>/dev/null)
+  if [ -n "$first_state" ] && [ "$first_state" != "Z" ]; then
+    fail=$((fail + 1)); printf 'FAIL previous supervisor still running after re-enable\n'
+  else
+    pass=$((pass + 1)); printf 'PASS previous supervisor stopped after re-enable\n'
+  fi
+  check 're-enable spawned exactly two supervisors' 2 "$(wc -l <"$NSS_DATA_DIR/supervisors" 2>/dev/null | tr -d ' ')"
+  [ -n "$second" ] && kill "$second" 2>/dev/null
+  rm -f "$NSS_DATA_DIR/supervisors" "$NSS_DATA_DIR/supervisor.pid"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
