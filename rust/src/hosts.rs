@@ -1317,7 +1317,21 @@ fn cmd_import(env: &Env, kind: &str, payload: &str) -> Result<i32> {
             continue;
         }
         if kind == "block" {
-            let host = normalize_domain(line.split_whitespace().next().unwrap_or(""));
+            let mut tokens = line.split_whitespace();
+            let first = tokens.next().unwrap_or("");
+            // Accept both "domain" and "ip domain" (README documents both).
+            let candidate = if valid_ip(first) {
+                match tokens.next() {
+                    Some(second) => second,
+                    None => {
+                        skipped += 1;
+                        continue;
+                    }
+                }
+            } else {
+                first
+            };
+            let host = normalize_domain(candidate);
             if !valid_domain(&host) || seen.contains(&host) {
                 skipped += 1;
                 continue;

@@ -113,6 +113,15 @@ has "$(ctl list)" "two.example.com" "import two"
 out=$(ctl import block "$b64")
 has "$out" "added=0" "import block dedupe"
 
+# Import accepts both "domain" and "ip domain" lines, ignores comments and junk.
+b64=$(printf '# comment\n0.0.0.0 three.example.com\n:: four.example.com\nfive.example.com\nbad_domain\n0.0.0.0\n' | base64 | tr -d '\n')
+out=$(ctl import block "$b64")
+has "$out" "added=3" "import block ip-domain added"
+has "$out" "skipped=2" "import block ip-domain skipped"
+has "$(ctl list)" "$(printf 'B\t0.0.0.0\tthree.example.com')" "import block from 0.0.0.0"
+has "$(ctl list)" "$(printf 'B\t0.0.0.0\tfour.example.com')" "import block from ipv6"
+has "$(ctl list)" "five.example.com" "import block plain still works"
+
 b64=$(printf '10.0.0.9 a.example.net\n10.0.0.10 b.example.net\n' | base64 | tr -d '\n')
 out=$(ctl import map "$b64")
 has "$out" "added=2" "import map count"

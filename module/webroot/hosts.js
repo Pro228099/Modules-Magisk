@@ -83,6 +83,30 @@
     return !!status && Number(status.paused) === 1;
   }
 
+  // Parses a bulk import textarea. "block" accepts "domain" and "ip domain";
+  // "map" requires "ip domain". Returns valid entries plus a skipped count.
+  function parseBulkLines(kind, text) {
+    var valid = [];
+    var bad = 0;
+    String(text || '').split(/\r?\n/).map(function (line) {
+      return line.trim();
+    }).forEach(function (line) {
+      if (!line || line.charAt(0) === '#') return;
+      var parts = line.split(/\s+/);
+      if (kind === 'block') {
+        var raw = parts[0];
+        if (validIp(raw)) raw = parts.length > 1 ? parts[1] : '';
+        var domain = normalizeDomain(raw);
+        if (raw && validDomain(domain)) valid.push(domain); else bad++;
+      } else if (parts.length >= 2 && validIp(parts[0]) && validDomain(normalizeDomain(parts[1]))) {
+        valid.push(parts[0] + ' ' + normalizeDomain(parts[1]));
+      } else {
+        bad++;
+      }
+    });
+    return { valid: valid, bad: bad };
+  }
+
   if (typeof document === 'undefined') {
     if (typeof module !== 'undefined' && module.exports) {
       module.exports = {
@@ -95,6 +119,7 @@
         parseStatus: parseStatus,
         isPaused: isPaused,
         parseList: parseList,
+        parseBulkLines: parseBulkLines,
         shQuote: shQuote
       };
     }
@@ -115,7 +140,7 @@
       blockHint2: 'hosts не умеет <code>*.домен</code> и отдельные страницы.',
       bulkSummary: 'Вставить список',
       bulkAdd: 'Добавить все',
-      bulkBlockPh: 'ads.example.com\ntracker.example.org',
+      bulkBlockPh: 'ads.example.com\n0.0.0.0 tracker.example.org',
       mapIp: 'IP-адрес',
       mapDomain: 'домен',
       mapBtn: 'Добавить',
@@ -199,7 +224,7 @@
       blockHint2: 'hosts has no <code>*.domain</code> or per-page blocking.',
       bulkSummary: 'Paste a list',
       bulkAdd: 'Add all',
-      bulkBlockPh: 'ads.example.com\ntracker.example.org',
+      bulkBlockPh: 'ads.example.com\n0.0.0.0 tracker.example.org',
       mapIp: 'IP address',
       mapDomain: 'domain',
       mapBtn: 'Add',
@@ -526,25 +551,9 @@
 
   function bulkAdd(kind) {
     var ta = $(kind === 'block' ? 'h-block-bulk' : 'h-map-bulk');
-    var lines = String(ta.value || '').split(/\r?\n/).map(function (l) {
-      return l.trim();
-    }).filter(function (l) {
-      return l && l.charAt(0) !== '#';
-    });
-    if (!lines.length) { toast(t('listEmpty'), 'err'); return; }
-    var valid = [];
-    var bad = 0;
-    lines.forEach(function (l) {
-      if (kind === 'block') {
-        var d = normalizeDomain(l.split(/\s+/)[0]);
-        if (validDomain(d)) valid.push(d); else bad++;
-      } else {
-        var p = l.split(/\s+/);
-        if (p.length >= 2 && validIp(p[0]) && validDomain(normalizeDomain(p[1]))) {
-          valid.push(p[0] + ' ' + normalizeDomain(p[1]));
-        } else { bad++; }
-      }
-    });
+    var parsed = parseBulkLines(kind, ta.value);
+    var valid = parsed.valid;
+    var bad = parsed.bad;
     if (!valid.length) { toast(t('noValid'), 'err'); return; }
     var b64;
     try { b64 = btoa(valid.join('\n')); }
