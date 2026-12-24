@@ -58,7 +58,6 @@ const LMKD_KEYS: [&str; 12] = [
 ];
 const KNOWN_SET_KEYS: &[&str] = &[
     "ENABLED",
-    "AUTO_START",
     "CONFIGURED",
     "DEVICE",
     "SIZE_PERCENT",
@@ -92,7 +91,6 @@ const KNOWN_SET_KEYS: &[&str] = &[
 const DEFAULTS: &str = "\
 # Modules Magisk — zram
 ENABLED=false
-AUTO_START=true
 CONFIGURED=false
 DEVICE=zram0
 SIZE_PERCENT=50
@@ -205,7 +203,6 @@ fn find_resetprop(var: &str) -> Option<String> {
 #[derive(Clone)]
 struct Settings {
     enabled: bool,
-    auto_start: bool,
     configured: bool,
     device: String,
     size_percent: u64,
@@ -241,7 +238,6 @@ impl Settings {
     fn defaults() -> Self {
         Self {
             enabled: false,
-            auto_start: true,
             configured: false,
             device: "zram0".to_string(),
             size_percent: 50,
@@ -381,7 +377,6 @@ fn load(env: &Env) -> Settings {
     let mut settings = Settings::defaults();
 
     settings.enabled = bool_value(&config, "ENABLED", false);
-    settings.auto_start = bool_value(&config, "AUTO_START", true);
     settings.configured = bool_value(&config, "CONFIGURED", false);
     if let Some(value) = config.get("DEVICE") {
         if valid_device(value) {
@@ -1865,7 +1860,6 @@ fn status(env: &Env) {
     println!("supported={}", u8::from(device.supported));
     println!("configured={}", settings.configured);
     println!("enabled={}", settings.enabled);
-    println!("auto_start={}", settings.auto_start);
     println!("device={}", device.dev);
     println!("device_cfg={}", settings.device);
     println!("device_node={}", device.node.display());
@@ -2001,7 +1995,6 @@ fn cmd_restore(env: &Env) -> Result<i32> {
     let mut device = resolve(env, &settings);
     if !env.orig.exists() {
         save_key(env, "ENABLED", "false")?;
-        save_key(env, "AUTO_START", "false")?;
         save_key(env, "CONFIGURED", "true")?;
         eprintln!("no saved system state");
         return Ok(2);
@@ -2018,7 +2011,6 @@ fn cmd_restore(env: &Env) -> Result<i32> {
         return Ok(1);
     }
     save_key(env, "ENABLED", "false")?;
-    save_key(env, "AUTO_START", "false")?;
     save_key(env, "CONFIGURED", "true")?;
     println!("ok");
     Ok(0)
@@ -2049,7 +2041,7 @@ fn cmd_uninstall(env: &Env) -> Result<i32> {
 
 fn valid_set_value(key: &str, value: &str) -> bool {
     match key {
-        "ENABLED" | "AUTO_START" | "CONFIGURED" => matches!(value, "true" | "false"),
+        "ENABLED" | "CONFIGURED" => matches!(value, "true" | "false"),
         "SIZE_PERCENT" => digits_bounded(value, 100).is_some(),
         "SIZE_MB" | "MEM_LIMIT_MB" => digits_bounded(value, 2_097_152).is_some(),
         "PRIORITY" => digits_bounded(value, 32_767).is_some(),
