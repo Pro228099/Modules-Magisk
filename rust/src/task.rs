@@ -22,7 +22,7 @@ taskctl — task manager
   disable <package>    pm disable-user (protected refused, backed up)
   enable <package>     pm enable
   restore-debloat      re-enable every package in the backup
-  autostart            self-start apps: P|package|boot|job|alarm|disabled
+  autostart            self-start apps: P|package|boot|job|alarm|disabled|persistent|allow|protected
   autostart-disable <pkg> block background jobs/alarms + boot receivers
   autostart-disable-full <pkg> fully disable the app (pm disable-user)
   autostart-enable <pkg>  restore the saved appop/components
@@ -932,13 +932,14 @@ fn cmd_autostart(env: &Env) -> Result<i32> {
     all.sort();
     for pkg in all {
         println!(
-            "P|{pkg}|{}|{}|{}|{}|{}|{}",
+            "P|{pkg}|{}|{}|{}|{}|{}|{}|{}",
             u8::from(boot.contains(&pkg)),
             u8::from(jobs.contains(&pkg)),
             u8::from(alarms.contains(&pkg)),
             u8::from(disabled.contains(&pkg)),
             u8::from(persistent.contains(&pkg)),
-            u8::from(allow.contains(&pkg))
+            u8::from(allow.contains(&pkg)),
+            u8::from(is_protected(env, &pkg))
         );
     }
     Ok(0)
@@ -965,6 +966,9 @@ fn appop_mode(env: &Env, pkg: &str, key: &str) -> String {
 
 fn cmd_autostart_disable(env: &Env, pkg: &str) -> Result<i32> {
     validate_pkg(pkg)?;
+    if is_protected(env, pkg) {
+        bail!("protected package: {pkg}");
+    }
     let _ = fs::create_dir_all(&env.data_dir);
     let mode = appop_mode(env, pkg, "RUN_ANY_IN_BACKGROUND");
     let foreground = appop_mode(env, pkg, "START_FOREGROUND");
@@ -1139,6 +1143,9 @@ fn remove_prefix_line(path: &Path, pkg: &str) {
 
 fn cmd_autostart_disable_full(env: &Env, pkg: &str) -> Result<i32> {
     validate_pkg(pkg)?;
+    if is_protected(env, pkg) {
+        bail!("protected package: {pkg}");
+    }
     let _ = fs::create_dir_all(&env.data_dir);
     if !succeeds(&env.pm_bin, &["disable-user", "--user", "0", pkg]) {
         bail!("pm disable-user failed for {pkg}");

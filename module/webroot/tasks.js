@@ -186,6 +186,15 @@
     }
   };
 
+  if (typeof document === 'undefined') {
+    if (typeof module !== 'undefined' && module.exports) {
+      module.exports = {
+        parseAutostart: parseAutostart
+      };
+    }
+    return;
+  }
+
   var state = {
     lang: 'ru',
     bridge: false,
@@ -324,7 +333,8 @@
         alarm: p[4] === '1',
         disabled: p[5] === '1',
         persistent: p[6] === '1',
-        allowlist: p[7] === '1'
+        allowlist: p[7] === '1',
+        protected: p[8] === '1'
       });
     });
     return apps;
@@ -487,10 +497,18 @@
       var disabledBadge = app.disabled
         ? '<span class="pill off">' + esc(t('disabledBadge')) + '</span>'
         : '';
-      var action = app.disabled
-        ? '<button type="button" class="btn small primary" data-pkg="' + esc(app.pkg) + '" data-act="enable">' + esc(t('enableAuto')) + '</button>'
-        : '<button type="button" class="btn small danger" data-pkg="' + esc(app.pkg) + '" data-act="disable">' + esc(t('disableAuto')) + '</button>' +
+      var action;
+      if (app.protected) {
+        action = '<span class="pill warn" title="' + esc(t('protectedHint')) + '">' + esc(t('protectedBadge')) + '</span>';
+        if (app.disabled) {
+          action += '<button type="button" class="btn small primary" data-pkg="' + esc(app.pkg) + '" data-act="enable">' + esc(t('enableAuto')) + '</button>';
+        }
+      } else if (app.disabled) {
+        action = '<button type="button" class="btn small primary" data-pkg="' + esc(app.pkg) + '" data-act="enable">' + esc(t('enableAuto')) + '</button>';
+      } else {
+        action = '<button type="button" class="btn small danger" data-pkg="' + esc(app.pkg) + '" data-act="disable">' + esc(t('disableAuto')) + '</button>' +
           '<button type="button" class="btn small danger" data-pkg="' + esc(app.pkg) + '" data-act="full">' + esc(t('fullDisable')) + '</button>';
+      }
       li.innerHTML =
         MM.avatarHtml(app.pkg, state.iconsVersion) +
         '<div class="t-row-main">' +
@@ -787,6 +805,11 @@
         var pkg = actBtn.getAttribute('data-pkg');
         var act = actBtn.getAttribute('data-act');
         if (!pkg) return;
+        if (act !== 'enable') {
+          var known = null;
+          state.apps.forEach(function (item) { if (item.pkg === pkg) known = item; });
+          if (known && known.protected) { MM.toast(t('protectedHint'), 'err'); return; }
+        }
         var msg;
         var okLabel;
         var command;

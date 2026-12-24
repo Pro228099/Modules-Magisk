@@ -6,6 +6,7 @@ const path = require('path');
 const ui = require(path.join(__dirname, '..', 'module', 'webroot', 'hosts.js'));
 const zram = require(path.join(__dirname, '..', 'module', 'webroot', 'zram.js'));
 const notif = require(path.join(__dirname, '..', 'module', 'webroot', 'notifications.js'));
+const tasks = require(path.join(__dirname, '..', 'module', 'webroot', 'tasks.js'));
 
 let passed = 0;
 const failures = [];
@@ -163,6 +164,14 @@ t('notifications legacy sound maps to dont-change', () => {
 t('notifications legacy alarms map to priority', () => {
   const rule = notif.parseConfig('rule=1|1|09:00|17:00|3|0\n').rules[0];
   assert.strictEqual(rule.mode, 4);
+});
+
+t('tasks parseAutostart reads the protected flag', () => {
+  const apps = tasks.parseAutostart('P|com.app|1|0|0|0|0|0|0\nP|android|1|0|0|0|0|0|1\n');
+  assert.strictEqual(apps.length, 2);
+  assert.strictEqual(apps[0].protected, false);
+  assert.strictEqual(apps[1].pkg, 'android');
+  assert.strictEqual(apps[1].protected, true);
 });
 
 if (failures.length) {

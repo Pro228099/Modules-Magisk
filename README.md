@@ -399,7 +399,10 @@ update.json            апдейтер Magisk
 - Реальные иконки извлекает `appicons.dex` через `app_process`; на прошивках,
   где hidden API/`app_process` заблокированы, остаётся буквенный аватар.
 - «Автозапуск» — эвристика: boot-receivers, jobs, alarms, **persistent**
-  и **allowlist** (бейджи показывают источник). «Отключить» ставит
+  и **allowlist** (бейджи показывают источник). Критические системные пакеты
+  (тот же список, что в «Задачах» и «Деблоате») защищены и здесь: у них
+  показывается бейдж «защищено», а «Отключить»/«Выключить» недоступны —
+  `pm disable-user android` приводил бы к бутлупу. «Отключить» ставит
   `RUN_ANY_IN_BACKGROUND ignore`, `START_FOREGROUND ignore`, переводит в
   restricted bucket, убирает пользовательскую запись `deviceidle` allowlist,
   выключает boot-receiver компоненты и делает `am force-stop`; исходные
