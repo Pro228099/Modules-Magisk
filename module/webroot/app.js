@@ -151,7 +151,9 @@
       timer = setTimeout(function () {
         if (done) return;
         done = true;
-        cleanup();
+        // The bridge may call the callback after the timeout; keep a no-op
+        // stub so a late call does not throw on an undefined function.
+        window[name] = function () {};
         reject(new Error('timeout'));
       }, timeoutMs || 10000);
       function attach(ret) {
@@ -475,7 +477,15 @@
     if (ok) ok.textContent = okLabel || t('ok');
     if (cancel) cancel.textContent = t('cancel');
     modal.hidden = false;
-    return new Promise(function (resolve) { confirmResolve = resolve; });
+    return new Promise(function (resolve) {
+      // Only one dialog is possible: resolve a pending one with cancel.
+      if (confirmResolve) {
+        var previous = confirmResolve;
+        confirmResolve = null;
+        previous(false);
+      }
+      confirmResolve = resolve;
+    });
   }
 
   window.MM = {

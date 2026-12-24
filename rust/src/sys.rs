@@ -221,11 +221,6 @@ pub fn unix_seconds() -> u64 {
         .unwrap_or(0)
 }
 
-/// Runs a program and returns its output, or `None` if it cannot be spawned.
-pub fn command(program: &str, args: &[&str]) -> Option<Output> {
-    std::process::Command::new(program).args(args).output().ok()
-}
-
 /// Runs a program with a deadline. On timeout the child is killed and `None`
 /// is returned, so a stuck `dumpsys`/`settings` cannot hold a lock forever.
 pub fn command_timeout(program: &str, args: &[&str], timeout: Duration) -> Option<Output> {

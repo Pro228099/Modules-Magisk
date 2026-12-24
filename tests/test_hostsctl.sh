@@ -174,6 +174,20 @@ cp "$file" "$HOSTS_SYS_HOSTS"
 eq "$(jget "$(ctl status)" live)" 1 "live after sync"
 eq "$(ctl apply)" "live" "apply reports live when equal"
 
+# A successful bind mount may not reach app namespaces: only "bound" when the
+# system file really matches the target.
+mkdir -p "$TMP/mountbin"
+cat >"$TMP/mountbin/mount" <<'EOF'
+#!/bin/sh
+[ -n "${HOSTS_TEST_MOUNT_COPY:-}" ] && cp "$3" "$4"
+exit 0
+EOF
+chmod +x "$TMP/mountbin/mount"
+ctl add block bound.example.com >/dev/null
+eq "$(PATH="$TMP/mountbin:$PATH" HOSTS_NO_MOUNT=0 HOSTS_TEST_MOUNT_COPY=1 ctl apply)" "bound" "apply reports bound when mount is visible"
+ctl add block invisible.example.com >/dev/null
+eq "$(PATH="$TMP/mountbin:$PATH" HOSTS_NO_MOUNT=0 ctl apply)" "reboot" "apply reports reboot when bind is not visible"
+
 
 # --- версия / установка / action ---
 VER=$(sed -n 's/^version=//p' "$ROOT/module/module.prop")

@@ -461,7 +461,7 @@
       baction.hidden = false;
       baction.textContent = t('apply');
       baction.onclick = function () {
-        run(function () { return ctl('apply'); }, t('applied'));
+        run(function () { return ctl('apply', 35000); }, t('applied'));
       };
     } else if (st && !st.exists) {
       banner.hidden = false;
@@ -526,7 +526,7 @@
     if (busy) return Promise.resolve();
     busy = true;
     return Promise.resolve().then(fn).then(function (out) {
-      return ctl('apply').catch(function () { return ''; }).then(function () {
+      return ctl('apply', 35000).catch(function () { return ''; }).then(function () {
         return refresh().then(function () {
           if (okMsg) toast(okMsg);
           return out;
@@ -560,7 +560,7 @@
     catch (e) { toast(t('asciiOnly'), 'err'); return; }
     var msg = bad ? t('importedSkipped', { n: valid.length, k: bad }) : t('imported', { n: valid.length });
     run(function () {
-      return ctl('import ' + kind + ' ' + shQuote(b64));
+      return ctl('import ' + kind + ' ' + shQuote(b64), 60000);
     }, msg).then(function () { ta.value = ''; });
   }
 

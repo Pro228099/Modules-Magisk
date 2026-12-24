@@ -589,7 +589,7 @@
   function refreshStatus() {
     if (!state.bridge || state.refreshing || document.hidden || !isActive()) return Promise.resolve();
     state.refreshing = true;
-    return MM.run("sh '" + state.modDir + "/bin/notif-ctl.sh' status 2>&1").then(function (out) {
+    return MM.run("sh '" + state.modDir + "/bin/notif-ctl.sh' status 2>&1", 20000).then(function (out) {
       state.status = MM.parseKV(out);
       state.statusError = false;
     }).catch(function () {

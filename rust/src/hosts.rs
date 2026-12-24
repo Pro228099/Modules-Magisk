@@ -1439,7 +1439,13 @@ fn cmd_apply(env: &Env) -> Result<i32> {
         ),
         Some(output) if output.status.success()
     ) {
-        println!("bound");
+        // A runtime bind mount does not always reach app namespaces on
+        // KernelSU/APatch; only report "bound" when it is really visible.
+        let same = matches!(
+            (fs::read(&target), fs::read(&env.sys_hosts)),
+            (Ok(left), Ok(right)) if left == right
+        );
+        println!("{}", if same { "bound" } else { "reboot" });
     } else {
         println!("reboot");
     }
@@ -1538,7 +1544,7 @@ fn cmd_subs_update(env: &Env) -> Result<i32> {
 }
 
 fn run_installer(program: &str, args: &[&str]) -> Result<String, String> {
-    match sys::command(program, args) {
+    match sys::command_timeout(program, args, Duration::from_secs(120)) {
         Some(output) if output.status.success() => Ok(String::from_utf8_lossy(&output.stdout)
             .trim_end()
             .to_string()),

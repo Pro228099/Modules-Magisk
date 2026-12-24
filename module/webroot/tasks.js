@@ -341,7 +341,7 @@
     return apps;
   }
 
-  var CACHE_PREFIX = 'modules_magisk_tasks_v2_';
+  var CACHE_PREFIX = 'modules_magisk_tasks_v3_';
   var CACHE_TTL = 60 * 60 * 1000;
 
   function readCache(mode) {

@@ -90,8 +90,11 @@ public final class AppIcons {
                     drawable.draw(canvas);
                     File tmp = File.createTempFile(pkg + ".", ".tmp", dir);
                     FileOutputStream stream = new FileOutputStream(tmp);
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream);
-                    stream.close();
+                    try {
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream);
+                    } finally {
+                        stream.close();
+                    }
                     if (out.exists()) {
                         out.delete();
                     }

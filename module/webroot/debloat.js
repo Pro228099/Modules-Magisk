@@ -161,7 +161,7 @@
     setBusy(true);
     $('db-summary').textContent = t('loading');
     $('db-empty').hidden = true;
-    return MM.run("sh '" + state.modDir + "/bin/taskctl' packages 2>&1").then(function (out) {
+    return MM.run("sh '" + state.modDir + "/bin/taskctl' packages 2>&1", 30000).then(function (out) {
       state.apps = parsePackages(out);
       state.loaded = true;
       setBusy(false);
