@@ -87,6 +87,23 @@ t('parseBulkLines map requires ip domain', () => {
   assert.strictEqual(r.bad, 1);
 });
 
+t('splitImportChunks keeps a small list together', () => {
+  const chunks = ui.splitImportChunks(['a.example.com', 'b.example.com']);
+  assert.deepStrictEqual(chunks, [['a.example.com', 'b.example.com']]);
+});
+t('splitImportChunks splits by the base64 budget', () => {
+  const lines = ['aaaa.example.com', 'bbbb.example.com', 'cccc.example.com'];
+  const chunks = ui.splitImportChunks(lines, 40);
+  const b64 = (chunk) => Buffer.from(chunk.join('\n')).toString('base64').length;
+  assert.ok(chunks.length > 1);
+  chunks.forEach((chunk) => assert.ok(b64(chunk) < 40));
+  assert.deepStrictEqual([].concat.apply([], chunks), lines);
+});
+t('splitImportChunks keeps a lone oversized line', () => {
+  const chunks = ui.splitImportChunks(['x'.repeat(100) + '.example.com'], 10);
+  assert.strictEqual(chunks.length, 1);
+});
+
 t('shQuote survives shell', () => {
   const value = "a'b c;$(echo pwn) `id` $HOME";
   const out = execFileSync('sh', ['-c', 'printf %s ' + ui.shQuote(value)]).toString();

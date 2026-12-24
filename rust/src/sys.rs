@@ -248,19 +248,21 @@ pub fn command_timeout(program: &str, args: &[&str], timeout: Duration) -> Optio
     let pgid = child.id() as i32;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
+    let (out_tx, out_rx) = std::sync::mpsc::channel();
+    let (err_tx, err_rx) = std::sync::mpsc::channel();
     let out_reader = std::thread::spawn(move || {
         let mut data = Vec::new();
         if let Some(mut stream) = stdout {
             let _ = stream.read_to_end(&mut data);
         }
-        data
+        let _ = out_tx.send(data);
     });
     let err_reader = std::thread::spawn(move || {
         let mut data = Vec::new();
         if let Some(mut stream) = stderr {
             let _ = stream.read_to_end(&mut data);
         }
-        data
+        let _ = err_tx.send(data);
     });
     let started = Instant::now();
     let status = loop {
@@ -289,13 +291,34 @@ pub fn command_timeout(program: &str, args: &[&str], timeout: Duration) -> Optio
             }
         }
     };
-    let stdout = out_reader.join().ok()?;
-    let stderr = err_reader.join().ok()?;
+    // The child may have daemonized a grandchild that still holds the pipes;
+    // wait a little, then kill the process group so the readers can finish.
+    let stdout = read_with_grace(&out_rx, pgid);
+    let stderr = read_with_grace(&err_rx, pgid);
+    let out_ok = out_reader.join().is_ok();
+    let err_ok = err_reader.join().is_ok();
+    if !out_ok || !err_ok {
+        return None;
+    }
     status.map(|status| Output {
         status,
         stdout,
         stderr,
     })
+}
+
+fn read_with_grace(rx: &std::sync::mpsc::Receiver<Vec<u8>>, pgid: i32) -> Vec<u8> {
+    match rx.recv_timeout(Duration::from_secs(2)) {
+        Ok(data) => data,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            // SAFETY: killpg targets only the process group we created.
+            unsafe {
+                libc::killpg(pgid, libc::SIGKILL);
+            }
+            rx.recv().unwrap_or_default()
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Vec::new(),
+    }
 }
 
 pub fn is_executable(path: &Path) -> bool {
@@ -397,4 +420,20 @@ pub fn read_cmdline(path: &Path) -> Option<Vec<String>> {
             .map(|part| String::from_utf8_lossy(part).into_owned())
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_timeout_returns_when_grandchild_holds_the_pipe() {
+        let started = Instant::now();
+        let output = command_timeout("sh", &["-c", "sleep 5 & echo hi"], Duration::from_secs(10));
+        assert!(output.is_some());
+        if let Some(output) = output {
+            assert!(String::from_utf8_lossy(&output.stdout).contains("hi"));
+        }
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
 }

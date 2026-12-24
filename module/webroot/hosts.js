@@ -107,6 +107,29 @@
     return { valid: valid, bad: bad };
   }
 
+  // Splits import lines into chunks whose base64 stays under maxB64, so a
+  // large list does not exceed the shell argv limit (E2BIG).
+  function splitImportChunks(valid, maxB64) {
+    var limit = Number(maxB64) > 0 ? Number(maxB64) : 96000;
+    var chunks = [];
+    var current = [];
+    var length = 0;
+    for (var i = 0; i < valid.length; i++) {
+      var line = valid[i];
+      var extra = line.length + (current.length ? 1 : 0);
+      if (current.length && 4 * Math.ceil((length + extra) / 3) >= limit) {
+        chunks.push(current);
+        current = [];
+        length = 0;
+        extra = line.length;
+      }
+      current.push(line);
+      length += extra;
+    }
+    if (current.length) chunks.push(current);
+    return chunks;
+  }
+
   if (typeof document === 'undefined') {
     if (typeof module !== 'undefined' && module.exports) {
       module.exports = {
@@ -120,6 +143,7 @@
         isPaused: isPaused,
         parseList: parseList,
         parseBulkLines: parseBulkLines,
+        splitImportChunks: splitImportChunks,
         shQuote: shQuote
       };
     }
@@ -152,6 +176,11 @@
       removeBtn: 'Удалить из hosts',
       removeHint: 'Домен будет удалён из файла hosts и снова пойдёт через DNS.',
       removedFromFile: 'Удалено из hosts: {d}',
+      excludeLabel: 'Исключения подписок',
+      excludeHint: 'Домены, которые подписки не должны возвращать при обновлении.',
+      excludeRemove: 'Снять',
+      excludeRemoved: 'Снято с исключений: {d}',
+      excludeEmpty: 'Исключений нет',
       statusNone: 'хост-модуль не найден',
       statusCount: 'заблокировано: {b} · перенаправлено: {m}',
       disabledBanner: 'Модуль hosts отключён в менеджере — записи не применяются.',
@@ -236,6 +265,11 @@
       removeBtn: 'Remove from hosts',
       removeHint: 'The domain is removed from the hosts file and resolves through DNS again.',
       removedFromFile: 'Removed from hosts: {d}',
+      excludeLabel: 'Subscription exclusions',
+      excludeHint: 'Domains that subscriptions must not bring back on update.',
+      excludeRemove: 'Remove',
+      excludeRemoved: 'Removed from exclusions: {d}',
+      excludeEmpty: 'No exclusions',
       statusNone: 'hosts module not found',
       statusCount: 'blocked: {b} · redirected: {m}',
       disabledBanner: 'The hosts module is disabled in the manager — entries are not applied.',
@@ -541,9 +575,36 @@
     });
   }
 
+  function renderExcludes(domains) {
+    var box = $('h-exclude-list');
+    var card = $('h-exclude-card');
+    if (!box) return;
+    box.innerHTML = '';
+    if (card) card.hidden = domains.length === 0;
+    domains.forEach(function (domain) {
+      var row = document.createElement('div');
+      row.className = 'row';
+      var code = document.createElement('code');
+      code.className = 'path';
+      code.textContent = domain;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn small';
+      btn.setAttribute('data-exclude', domain);
+      btn.textContent = t('excludeRemove');
+      row.appendChild(code);
+      row.appendChild(btn);
+      box.appendChild(row);
+    });
+  }
+
   function loadFile() {
-    return ctl('raw').then(function (out) {
-      $('h-file-raw').textContent = out || t('fileEmpty');
+    return Promise.all([ctl('raw'), ctl('exclude-list')]).then(function (r) {
+      $('h-file-raw').textContent = r[0] || t('fileEmpty');
+      var domains = String(r[1] || '').split(/\r?\n/).filter(function (line) {
+        return line.trim();
+      });
+      renderExcludes(domains);
     }).catch(function (e) {
       $('h-file-raw').textContent = t('fileError', { e: e.message });
     });
@@ -555,12 +616,22 @@
     var valid = parsed.valid;
     var bad = parsed.bad;
     if (!valid.length) { toast(t('noValid'), 'err'); return; }
-    var b64;
-    try { b64 = btoa(valid.join('\n')); }
-    catch (e) { toast(t('asciiOnly'), 'err'); return; }
+    var payloads = [];
+    try {
+      splitImportChunks(valid).forEach(function (chunk) {
+        payloads.push(btoa(chunk.join('\n')));
+      });
+    } catch (e) { toast(t('asciiOnly'), 'err'); return; }
     var msg = bad ? t('importedSkipped', { n: valid.length, k: bad }) : t('imported', { n: valid.length });
     run(function () {
-      return ctl('import ' + kind + ' ' + shQuote(b64), 60000);
+      // Send chunks one by one: the backend de-duplicates between them.
+      var chain = Promise.resolve();
+      payloads.forEach(function (payload) {
+        chain = chain.then(function () {
+          return ctl('import ' + kind + ' ' + shQuote(payload), 60000);
+        });
+      });
+      return chain;
     }, msg).then(function () { ta.value = ''; });
   }
 
@@ -624,6 +695,14 @@
 
     $('h-copy-raw').addEventListener('click', function () {
       MM.copyText($('h-file-raw').textContent).then(function () { toast(t('fileCopied')); });
+    });
+    $('h-exclude-list').addEventListener('click', function (event) {
+      var btn = event.target.closest('button[data-exclude]');
+      if (!btn) return;
+      var domain = btn.getAttribute('data-exclude');
+      run(function () {
+        return ctl('exclude-remove ' + shQuote(domain));
+      }, t('excludeRemoved', { d: domain })).then(loadFile);
     });
 
     var enabled = $('h-enabled');

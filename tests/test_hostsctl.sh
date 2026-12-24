@@ -259,6 +259,18 @@ ctl subs-update >/dev/null
 hasnt "$(cat "$file")" "plain.sub.example" "excluded domain not re-added"
 eq "$(jget "$(ctl status)" subs_domains)" 1 "subs_domains after exclude"
 
+# --- exclusions: list and remove ---
+has "$(ctl exclude-list)" "plain.sub.example" "exclude-list shows the domain"
+eq "$(ctl exclude-remove plain.sub.example)" "ok" "exclude-remove ok"
+hasnt "$(ctl exclude-list)" "plain.sub.example" "exclude-list drops the domain"
+ctl subs-update >/dev/null
+has "$(cat "$file")" "0.0.0.0 plain.sub.example" "un-excluded domain returns on update"
+if ctl exclude-remove bad_domain >/dev/null 2>&1; then
+  bad "exclude-remove accepted an invalid domain"
+else
+  ok
+fi
+
 # --- пауза ---
 ctl add block pause-check.example.com >/dev/null
 ctl pause >/dev/null

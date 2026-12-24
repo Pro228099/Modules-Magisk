@@ -181,6 +181,13 @@
             <button class="btn small" id="h-copy-raw" type="button" data-i18n-h="copyFile">Копировать файл</button>
           </div>
         </div>
+        <div class="card" id="h-exclude-card" hidden>
+          <div class="row">
+            <span class="label" data-i18n-h="excludeLabel">Исключения подписок</span>
+          </div>
+          <p class="hint" data-i18n-h="excludeHint">Домены, которые подписки не должны возвращать при обновлении.</p>
+          <div id="h-exclude-list"></div>
+        </div>
         <pre id="h-file-raw" class="raw">—</pre>
       </div>
 
@@ -687,7 +694,7 @@
     <span id="mm-footer">Modules Magisk · MIT</span>
   </footer>
 </div>
-<div id="mm-confirm" class="mm-modal" hidden role="dialog" aria-modal="true">
+<div id="mm-confirm" class="mm-modal" hidden role="dialog" aria-modal="true" aria-labelledby="mm-confirm-text">
   <div class="mm-modal-card">
     <p id="mm-confirm-text"></p>
     <div class="mm-modal-actions">

@@ -54,6 +54,7 @@
   var lang = 'ru';
   var panels = {};
   var confirmResolve = null;
+  var confirmReturnFocus = null;
 
   function bridgeObject() {
     if (window.ksu && typeof window.ksu.exec === 'function') return window.ksu;
@@ -371,9 +372,30 @@
     var confirmModal = document.getElementById('mm-confirm');
     if (confirmOk) confirmOk.addEventListener('click', function () { closeConfirm(true); });
     if (confirmCancel) confirmCancel.addEventListener('click', function () { closeConfirm(false); });
-    if (confirmModal) confirmModal.addEventListener('click', function (event) {
-      if (event.target === confirmModal) closeConfirm(false);
-    });
+    if (confirmModal) {
+      confirmModal.addEventListener('click', function (event) {
+        if (event.target === confirmModal) closeConfirm(false);
+      });
+      confirmModal.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          closeConfirm(false);
+          return;
+        }
+        if (event.key !== 'Tab') return;
+        var items = modalFocusables(confirmModal);
+        if (!items.length) return;
+        var first = items[0];
+        var last = items[items.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      });
+    }
     var langButtons = document.querySelectorAll('[data-lang]');
     Array.prototype.forEach.call(langButtons, function (b) {
       b.addEventListener('click', function () { setLang(b.getAttribute('data-lang')); });
@@ -460,11 +482,22 @@
   function closeConfirm(value) {
     var modal = document.getElementById('mm-confirm');
     if (modal) modal.hidden = true;
+    var back = confirmReturnFocus;
+    confirmReturnFocus = null;
+    if (back && typeof back.focus === 'function' && document.contains(back)) {
+      try { back.focus(); } catch (e) { /* ignore */ }
+    }
     if (confirmResolve) {
       var resolve = confirmResolve;
       confirmResolve = null;
       resolve(value);
     }
+  }
+
+  function modalFocusables(modal) {
+    return Array.prototype.slice
+      .call(modal.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+      .filter(function (el) { return !el.disabled && el.offsetParent !== null; });
   }
 
   function confirmDialog(message, okLabel) {
@@ -476,7 +509,11 @@
     if (text) text.textContent = message;
     if (ok) ok.textContent = okLabel || t('ok');
     if (cancel) cancel.textContent = t('cancel');
+    confirmReturnFocus = document.activeElement;
     modal.hidden = false;
+    if (ok) {
+      try { ok.focus(); } catch (e) { /* ignore */ }
+    }
     return new Promise(function (resolve) {
       // Only one dialog is possible: resolve a pending one with cancel.
       if (confirmResolve) {
