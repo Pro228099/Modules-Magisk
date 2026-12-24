@@ -1,7 +1,7 @@
 id=modules_magisk
 name=Modules Magisk
-version=v2.4.13
-versionCode=20413
+version=v2.4.14
+versionCode=20414
 minApi=26
 author=Pro228099
 description=Шесть инструментов в одном с WebUI для KsuWebUI: Hosts (блокировка, перенаправление, подписки, пауза), Уведомления (тихий режим и DND по расписанию), Задачи (фоновые приложения, память, копирование списка), Zram (swap в сжатой памяти, размер, алгоритм, swappiness, мягкое ослабление LMKD), Bluetooth (блокировка медиа-сигналов наушников), Деблоат (отключение системных приложений с бэкапом). / Six tools in one: hosts editor, silent-mode scheduler, task manager, zram swap tuner, Bluetooth media-control blocker and system-app debloater. Только arm64 (aarch64). / arm64 only.
