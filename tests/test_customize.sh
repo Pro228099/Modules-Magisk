@@ -102,5 +102,35 @@ check 'abilist armv7 exit code' 1 "$CASE_RC"
 has 'abilist armv7 abort called' 'ABORT' "$(cat "$TMP/abilist_armv7/out")"
 check 'abilist armv7 created no data dir' 0 "$([ -d "$TMP/abilist_armv7/data" ] && echo 1 || echo 0)"
 
+# --- uninstall.sh: a failed DNS restore keeps dns/ for a retry ---
+run_uninstall() {
+  label=$1
+  dns_rc=$2
+  work=$TMP/$label
+  mkdir -p "$work/module/bin" "$work/data/dns" "$work/data/hosts" "$work/data/notifications"
+  cp "$ROOT/module/uninstall.sh" "$work/module/uninstall.sh"
+  printf 'managed=1\n' >"$work/data/dns/state"
+  cat >"$work/module/bin/dns-cleanup.sh" <<EOF
+#!/bin/sh
+exit $dns_rc
+EOF
+  cat >"$work/module/bin/btctl" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+  cat >"$work/module/bin/zramctl" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+  MODULES_MAGISK_DATA_DIR="$work/data" sh "$work/module/uninstall.sh" >/dev/null 2>&1
+}
+
+run_uninstall uninstall_fail 1
+check 'uninstall keeps dns on failed restore' 1 "$([ -f "$TMP/uninstall_fail/data/dns/state" ] && echo 1 || echo 0)"
+check 'uninstall drops other data on failed restore' 0 "$([ -d "$TMP/uninstall_fail/data/hosts" ] && echo 1 || echo 0)"
+
+run_uninstall uninstall_ok 0
+check 'uninstall removes data dir on success' 0 "$([ -d "$TMP/uninstall_ok/data" ] && echo 1 || echo 0)"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

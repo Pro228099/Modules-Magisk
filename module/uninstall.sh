@@ -8,11 +8,12 @@ esac
 MODDIR=$(cd "$MODDIR" 2>/dev/null && pwd)
 [ -n "$MODDIR" ] || MODDIR=/data/adb/modules/modules_magisk
 
-DATA_DIR=/data/adb/modules_magisk
+DATA_DIR=${MODULES_MAGISK_DATA_DIR:-/data/adb/modules_magisk}
 
 # Private DNS (removed subsystem): stop the old daemon and restore its setting.
+dns_failed=0
 if [ -f "$MODDIR/bin/dns-cleanup.sh" ]; then
-  sh "$MODDIR/bin/dns-cleanup.sh" >/dev/null 2>&1
+  sh "$MODDIR/bin/dns-cleanup.sh" >/dev/null 2>&1 || dns_failed=1
 fi
 
 # Уведомления: остановить планировщик и вернуть DND/звонок.
@@ -36,4 +37,13 @@ if [ -f "$MODDIR/bin/zramctl" ]; then
   sh "$MODDIR/bin/zramctl" uninstall >/dev/null 2>&1
 fi
 
-rm -rf "$DATA_DIR"
+if [ "$dns_failed" = 1 ] && [ -d "$DATA_DIR/dns" ]; then
+  # Keep dns/ so the restore can be retried; remove everything else.
+  for _entry in "$DATA_DIR"/* "$DATA_DIR"/.[!.]* "$DATA_DIR"/..?*; do
+    [ -e "$_entry" ] || [ -L "$_entry" ] || continue
+    [ "$_entry" = "$DATA_DIR/dns" ] && continue
+    rm -rf "$_entry"
+  done
+else
+  rm -rf "$DATA_DIR"
+fi

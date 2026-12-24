@@ -54,8 +54,17 @@ cat >"$BIN/dumpsys" <<'EOF'
 #!/bin/sh
 if [ "$1" = meminfo ] && [ $# -eq 1 ]; then cat "$TASK_TEST_FIX/meminfo.txt"; exit 0; fi
 if [ "$1" = meminfo ] && [ $# -eq 2 ]; then exit 0; fi
-if [ "$1" = jobscheduler ]; then printf 'JOB #u0a101/1: com.other/.JobService\n'; exit 0; fi
-if [ "$1" = alarm ]; then printf 'RTC_WAKEUP #0: Alarm{... com.cached/.AlarmReceiver}\n'; exit 0; fi
+if [ "$1" = jobscheduler ]; then
+  printf 'JOB #u0a101/1: com.other/.JobService\n'
+  printf 'JOB #u0a123/1: u0a123/.GhostService\n'
+  printf 'JOB #0/1: android/.GhostService\n'
+  exit 0
+fi
+if [ "$1" = alarm ]; then
+  printf 'RTC_WAKEUP #0: Alarm{... com.cached/.AlarmReceiver}\n'
+  printf 'RTC #1: Alarm{... 1000/.GhostReceiver}\n'
+  exit 0
+fi
 exit 1
 EOF
 cat >"$BIN/false" <<'EOF'
@@ -263,9 +272,26 @@ has 'autostart boot app' 'P|com.app|1|0|0|0|0|0|0' "$out"
 has 'autostart job' 'P|com.other|1|1|0|0|0|1|0' "$out"
 has 'autostart alarm' 'P|com.cached|0|0|1|0|0|0|0' "$out"
 has 'autostart protected systemui' 'P|com.android.systemui|1|0|0|0|0|0|1' "$out"
+has 'autostart keeps android' 'P|android|0|1|0|0|0|0|1' "$out"
+check 'autostart drops uid-like jobs' '' "$(printf '%s\n' "$out" | grep -E 'P\|(u0a|1000)')"
 check 'autostart dedupe' '1' "$(printf '%s\n' "$out" | grep -c 'P|com.app')"
 check 'allowlist uid stripped' '' "$(printf '%s\n' "$out" | grep '10304')"
 has 'icons status' 'count=0' "$(sh "$CTL" icons 2>&1)"
+
+# icon-boot.sh must drop stale *.tmp files left by a crashed AppIcons run.
+ICONMOD=$TMP/iconsmod
+mkdir -p "$ICONMOD/bin" "$ICONMOD/webroot/icons" "$TMP/ibbin"
+cp "$ROOT/module/bin/icon-boot.sh" "$ICONMOD/bin/icon-boot.sh"
+: >"$ICONMOD/bin/appicons.dex"
+: >"$ICONMOD/webroot/icons/stale.tmp"
+: >"$ICONMOD/webroot/icons/fresh.tmp"
+touch -d '2 hours ago' "$ICONMOD/webroot/icons/stale.tmp" 2>/dev/null || true
+printf '#!/bin/sh\nexit 0\n' >"$TMP/ibbin/app_process"
+printf '#!/bin/sh\nprintf "1\\n"\n' >"$TMP/ibbin/getprop"
+chmod +x "$TMP/ibbin/app_process" "$TMP/ibbin/getprop"
+PATH="$TMP/ibbin:$PATH" sh "$ICONMOD/bin/icon-boot.sh" --now >/dev/null 2>&1
+check 'icon-boot removes stale tmp' 0 "$([ -f "$ICONMOD/webroot/icons/stale.tmp" ] && echo 1 || echo 0)"
+check 'icon-boot keeps fresh tmp' 1 "$([ -f "$ICONMOD/webroot/icons/fresh.tmp" ] && echo 1 || echo 0)"
 
 # Protected packages must be refused by both disable commands and never touch pm.
 : >"$FIX/pm.log"

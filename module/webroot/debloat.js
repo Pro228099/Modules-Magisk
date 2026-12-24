@@ -178,7 +178,7 @@
 
   function action(pkg, act) {
     var cmd = act === 'disable' ? 'disable ' : 'enable ';
-    return MM.run("sh '" + state.modDir + "/bin/taskctl' " + cmd + MM.shQuote(pkg) + " 2>&1").then(function () {
+    return MM.run("sh '" + state.modDir + "/bin/taskctl' " + cmd + MM.shQuote(pkg) + " 2>&1", 30000).then(function () {
       MM.toast(act === 'disable' ? t('disabledMsg') : t('enabledMsg'));
     }).catch(function (err) {
       MM.toast(err.message || String(err), 'err');

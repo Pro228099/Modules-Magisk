@@ -518,9 +518,18 @@ fn ensure_icons(env: &Env) {
     if now.saturating_sub(last) <= 600 {
         return;
     }
-    let _ = std::process::Command::new("sh")
-        .arg(script)
-        .arg("--now")
+    // Detach from the WebUI session so a SIGHUP does not kill the helper.
+    let mut command = if sys::command_exists("setsid") {
+        let mut command = std::process::Command::new("setsid");
+        command.arg("sh").arg(&script).arg("--now");
+        command
+    } else {
+        let mut command = std::process::Command::new("sh");
+        command.arg(&script).arg("--now");
+        command
+    };
+    let _ = command
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn();
@@ -801,6 +810,12 @@ fn valid_pkg_name(pkg: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
 }
 
+// dumpsys jobscheduler/alarm also mention bare uids (u0a123, 1000). A real
+// package name has a dot; "android" is the only dotless one we keep.
+fn plausible_pkg(pkg: &str) -> bool {
+    pkg == "android" || pkg.contains('.')
+}
+
 fn cmd_autostart(env: &Env) -> Result<i32> {
     ensure_icons(env);
     let _ = fs::create_dir_all(&env.data_dir);
@@ -878,7 +893,7 @@ fn cmd_autostart(env: &Env) -> Result<i32> {
                 let pkg = pkg.trim_start_matches(|c: char| {
                     !(c.is_ascii_alphanumeric() || c == '.' || c == '_')
                 });
-                if valid_pkg_name(pkg) {
+                if valid_pkg_name(pkg) && plausible_pkg(pkg) {
                     jobs.insert(pkg.to_string());
                 }
             }
@@ -891,7 +906,7 @@ fn cmd_autostart(env: &Env) -> Result<i32> {
                 let pkg = pkg.trim_start_matches(|c: char| {
                     !(c.is_ascii_alphanumeric() || c == '.' || c == '_')
                 });
-                if valid_pkg_name(pkg) {
+                if valid_pkg_name(pkg) && plausible_pkg(pkg) {
                     alarms.insert(pkg.to_string());
                 }
             }

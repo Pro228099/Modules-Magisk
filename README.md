@@ -304,7 +304,7 @@ sh tests/test_bt.sh           # блокировка AVRCP
 sh tests/test_zram.sh         # zram: размер, алгоритм, swapoff/reset/mkswap
 sh tests/test_config.sh       # безопасный разбор конфигов
 sh tests/test_taskctl.sh      # диспетчер задач
-sh tests/test_customize.sh    # установщик: только arm64
+sh tests/test_customize.sh    # установщик (только arm64) и uninstall.sh
 node --check module/webroot/*.js
 node tests/test_ui.js         # чистые функции WebUI
 shellcheck -s sh module/bin/*.sh module/bin/hostsctl module/bin/taskctl \

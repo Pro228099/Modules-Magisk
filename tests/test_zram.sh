@@ -331,6 +331,26 @@ check 'restore negative priority plain swapon' 'swapon 0' "$(calls | grep '^swap
 check 'restore enabled false' false "$(get enabled)"
 check 'restore auto_start false' false "$(get auto_start)"
 
+# --- restore follows original.DEVICE, not the current setting ---
+mkdir -p "$TMP/sys/block/zram1"
+printf '0\n' >"$TMP/sys/block/zram1/disksize"
+printf '[lz4]\n' >"$TMP/sys/block/zram1/comp_algorithm"
+printf '0\n' >"$TMP/sys/block/zram1/mem_limit"
+: >"$DEV/zram1"
+printf 'Filename Type Size Used Priority\n' >"$SWAPS"
+printf 'DEVICE=zram1\nDISKSIZE=2147483648\nMEM_LIMIT=0\nALGO=lz4\nPRIORITY=100\nSWAP_ACTIVE=0\n' >"$TMP/data/original"
+sh "$CTL" set DEVICE zram0 >/dev/null
+clear_calls
+check 'restore other device ok' ok "$(sh "$CTL" restore 2>&1)"
+check 'restore uses original device' 2147483648 "$(cat "$TMP/sys/block/zram1/disksize")"
+if calls | grep -q 'reset .*zram1$'; then
+  pass=$((pass + 1)); printf 'PASS restore reset on zram1\n'
+else
+  fail=$((fail + 1)); printf 'FAIL restore did not reset zram1\n'
+fi
+check 'restore leaves current device' 5925502976 "$(cat "$SYS/disksize")"
+sh "$CTL" set DEVICE zram0 >/dev/null
+
 # --- LMKD defaults ---
 check 'lmkd running' 1 "$(get lmkd_running)"
 check 'lmkd disabled' false "$(get lmkd_enabled)"

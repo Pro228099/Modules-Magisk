@@ -163,11 +163,13 @@ fn parse_rule(line: &str) -> Option<Rule> {
     let (dnd, ringer) = if fields.len() == 5 {
         match fields[4] {
             "0" => (0, 0),
-            "1" => (0, 3),
+            // "Sound" and "Alarms only" were removed from the UI; map them to
+            // what the WebUI shows: don't change / priority.
+            "1" => (0, 0),
             "2" => (0, 2),
             "3" => (0, 1),
             "4" => (1, 0),
-            "5" => (3, 0),
+            "5" => (1, 0),
             "6" => (2, 0),
             _ => return None,
         }
@@ -1444,6 +1446,15 @@ mod tests {
             assert_eq!(rule.dnd, 2);
             assert_eq!(rule.ringer, 0);
         }
+        // Removed presets: "sound" -> don't change, "alarms only" -> priority.
+        assert_eq!(
+            parse_rule("1|1|09:00|17:00|1").map(|rule| (rule.dnd, rule.ringer)),
+            Some((0, 0))
+        );
+        assert_eq!(
+            parse_rule("1|1|09:00|17:00|5").map(|rule| (rule.dnd, rule.ringer)),
+            Some((1, 0))
+        );
         let new = parse_rule("1|1,2|09:00|17:00|3|1");
         assert!(new.is_some());
         if let Some(rule) = new {

@@ -304,7 +304,8 @@
         modeToPair: modeToPair,
         pairToMode: pairToMode,
         modeChoices: modeChoices,
-        rulesFromParsed: rulesFromParsed
+        rulesFromParsed: rulesFromParsed,
+        computeNext: computeNext
       };
     }
     return;
@@ -432,10 +433,11 @@
     return d;
   }
 
-  function computeNext() {
-    var now = new Date();
+  function computeNext(rules, now) {
+    rules = rules || state.rules;
+    now = now || new Date();
     var best = null;
-    state.rules.forEach(function (rule, index) {
+    rules.forEach(function (rule, index) {
       if (!rule.enabled || !rule.days.length || !validTime(rule.start) || !validTime(rule.end)) return;
       var startParts = rule.start.split(':').map(Number);
       var endParts = rule.end.split(':').map(Number);
@@ -444,7 +446,8 @@
       var candidate = null;
       if (ruleActiveAt(rule, now)) {
         var endDate;
-        if (s === e) endDate = dateAt(now, 1, rule.end);
+        // start == end means "the whole day": it ends at the next midnight.
+        if (s === e) endDate = dateAt(now, 1, '00:00');
         else if (s < e) endDate = dateAt(now, 0, rule.end);
         else if (now.getHours() * 60 + now.getMinutes() >= s) endDate = dateAt(now, 1, rule.end);
         else endDate = dateAt(now, 0, rule.end);

@@ -182,6 +182,27 @@ t('notifications legacy alarms map to priority', () => {
   const rule = notif.parseConfig('rule=1|1|09:00|17:00|3|0\n').rules[0];
   assert.strictEqual(rule.mode, 4);
 });
+t('notifications computeNext all-day ends at midnight', () => {
+  const rules = [{ enabled: true, days: [1], start: '09:00', end: '09:00', mode: 0 }];
+  const now = new Date(2026, 11, 21, 12, 0, 0);
+  const next = notif.computeNext(rules, now);
+  assert.strictEqual(next.kind, 'off');
+  assert.strictEqual(next.date.getTime(), new Date(2026, 11, 22, 0, 0, 0).getTime());
+});
+t('notifications computeNext normal end', () => {
+  const rules = [{ enabled: true, days: [1], start: '09:00', end: '17:00', mode: 0 }];
+  const now = new Date(2026, 11, 21, 12, 0, 0);
+  const next = notif.computeNext(rules, now);
+  assert.strictEqual(next.kind, 'off');
+  assert.strictEqual(next.date.getTime(), new Date(2026, 11, 21, 17, 0, 0).getTime());
+});
+t('notifications computeNext next start', () => {
+  const rules = [{ enabled: true, days: [1], start: '09:00', end: '17:00', mode: 0 }];
+  const now = new Date(2026, 11, 21, 8, 0, 0);
+  const next = notif.computeNext(rules, now);
+  assert.strictEqual(next.kind, 'on');
+  assert.strictEqual(next.date.getTime(), new Date(2026, 11, 21, 9, 0, 0).getTime());
+});
 
 t('tasks parseAutostart reads the protected flag', () => {
   const apps = tasks.parseAutostart('P|com.app|1|0|0|0|0|0|0\nP|android|1|0|0|0|0|0|1\n');

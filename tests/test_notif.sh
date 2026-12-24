@@ -253,7 +253,23 @@ check 'legacy mode rule active' '1' "$active_count"
 check 'legacy mode dnd' '2' "$desired_dnd"
 check 'legacy mode ringer' '0' "$desired_ringer"
 
-# 13b. Switching from a ringer rule to a DND rule restores the ringer first.
+# 13b. Removed legacy presets match the WebUI: sound -> don't change,
+# alarms only -> priority.
+reset_env
+write_config 'rule=1|1|09:00|17:00|1'
+NSS_TEST_NOW_MIN=600
+nss_scan
+check 'legacy sound active' '1' "$active_count"
+check 'legacy sound dnd' '0' "$desired_dnd"
+check 'legacy sound ringer' '0' "$desired_ringer"
+reset_env
+write_config 'rule=1|1|09:00|17:00|5'
+NSS_TEST_NOW_MIN=600
+nss_scan
+check 'legacy alarms dnd' '1' "$desired_dnd"
+check 'legacy alarms ringer' '0' "$desired_ringer"
+
+# 13c. Switching from a ringer rule to a DND rule restores the ringer first.
 reset_env
 write_config 'rule=1|1|09:00|17:00|0|1'
 NSS_TEST_NOW_MIN=600
@@ -265,7 +281,7 @@ nss_tick
 check 'dnd rule sets dnd priority' '1' "$NSS_TEST_DND"
 check 'dnd rule restores ringer baseline' '2' "$NSS_TEST_RINGER"
 
-# 13c. Switching back from DND to a ringer rule turns DND off.
+# 13d. Switching back from DND to a ringer rule turns DND off.
 write_config 'rule=1|1|22:00|23:00|0|2'
 NSS_TEST_NOW_MIN=1350
 nss_tick

@@ -228,6 +228,9 @@ eq "$out" ok "subs-add ok"
 has "$(ctl subs-list)" "$(printf 'file://%s\t3\t1' "$TMP/list.txt")" "subs-list count"
 st=$(ctl status)
 eq "$(jget "$st" subs)" 1 "status subs=1"
+# Blank lines in subs.conf must not be counted as subscriptions.
+printf '\n\n' >> "$TMP/data/adb/modules_magisk/hosts/subs.conf"
+eq "$(jget "$(ctl status)" subs)" 1 "status subs ignores blank lines"
 eq "$(jget "$st" subs_domains)" 3 "status subs_domains=3"
 has "$(cat "$file")" "0.0.0.0 ads.sub.example" "subs block ads"
 has "$(cat "$file")" "0.0.0.0 tracker.sub.example" "subs block tracker"
@@ -256,6 +259,15 @@ ctl resume >/dev/null
 eq "$(jget "$(ctl status)" paused)" 0 "status resumed"
 has "$(cat "$file")" "paused.example.com" "resume restores paused edit"
 has "$(cat "$file")" "0.0.0.0 tracker.sub.example" "resume restores subs"
+
+# --- resume without a pause snapshot must not wipe the blocks in the file ---
+ctl add block keep-on-resume.example.com >/dev/null
+: > "$TMP/data/adb/modules_magisk/hosts/paused"
+rm -f "$TMP/data/adb/modules_magisk/hosts/paused.blocks"
+ctl resume >/dev/null
+eq "$(jget "$(ctl status)" paused)" 0 "status resumed without snapshot"
+has "$(cat "$file")" "0.0.0.0 keep-on-resume.example.com" "resume without snapshot keeps blocks"
+ctl remove-domain keep-on-resume.example.com >/dev/null
 
 ctl subs-remove "file://$TMP/list.txt" >/dev/null
 eq "$(ctl subs-list)" "" "subs-list empty after remove"
