@@ -954,7 +954,11 @@ impl LockDir {
             .parse::<u32>()
             .unwrap_or(25)
             .max(1);
+        // `attempt` bounds the wait for a live holder; `pidless` counts
+        // consecutive retries where the pid file was absent or unreadable.
         let mut attempt = 0;
+        let mut pidless = 0;
+        let mut broke = false;
         loop {
             if fs::create_dir(&path).is_ok() {
                 let pid = std::process::id();
@@ -964,14 +968,33 @@ impl LockDir {
             let holder =
                 sys::read_trim(&path.join("pid")).and_then(|value| value.parse::<i32>().ok());
             match holder {
-                Some(pid) if pid > 0 && process_alive(pid) => {}
+                Some(pid) if pid > 0 && process_alive(pid) => {
+                    // A live holder showed up: the pid-less streak is over.
+                    pidless = 0;
+                }
                 Some(_) => {
                     // The holder is gone: break a stale lock immediately.
                     let _ = fs::remove_dir_all(&path);
+                    pidless = 0;
                 }
                 None => {
-                    // The pid file may not be written yet; retry instead of
-                    // stealing the lock (matches nss_acquire_lock).
+                    pidless += 1;
+                    if pidless >= tries {
+                        if broke {
+                            // The stale lock could not be replaced; report
+                            // busy instead of spinning forever.
+                            return None;
+                        }
+                        broke = true;
+                        // The holder died between mkdir and writing its pid,
+                        // so the lock would stay forever (even across
+                        // reboots). Break it once; the next iteration creates
+                        // it (matches nss_acquire_lock).
+                        let _ = fs::remove_dir_all(&path);
+                        pidless = 0;
+                        attempt = 0;
+                        continue;
+                    }
                 }
             }
             attempt += 1;

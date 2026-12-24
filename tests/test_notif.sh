@@ -460,12 +460,52 @@ printf 'abc\n' >"$NSS_DATA_DIR/supervisor.pid"
 check 'stop_daemon ignores garbage pid' '' "$(cat "$kill_log")"
 check 'stop_daemon removes garbage pid file' 0 "$([ -f "$NSS_DATA_DIR/supervisor.pid" ] && echo 1 || echo 0)"
 
-# A lock dir without a pid file must be retried, not stolen (mkdir race).
+# A lock dir without a pid file is retried, then broken after the budget
+# (the holder may have died between mkdir and writing its pid).
 mkdir -p "$NSS_LOCK"
-out=$(NSS_LOCK_TRIES=2 nss_tick)
-check 'pid-less lock not stolen' 1 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
-check 'pid-less lock blocks the tick' '' "$out"
-rm -rf "$NSS_LOCK"
+rm -f "$NSS_LOCK/pid"
+reset_env
+write_config 'enabled=1' 'rule=1|1|09:00|17:00|2|1'
+( NSS_LOCK_TRIES=2 nss_mmctl notif _tick ) >"$TMP/tick.out" 2>&1 &
+tick_waiter=$!
+sleep 0.05
+check 'pid-less lock kept during budget' 1 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
+check 'pid-less lock has no pid during budget' '' "$(cat "$NSS_LOCK/pid" 2>/dev/null)"
+wait "$tick_waiter"
+check 'pid-less lock broken after budget' 1 "$([ -s "$TMP/tick.out" ] && echo 1 || echo 0)"
+check 'pid-less lock released after budget' 0 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
+
+# After the budget the lock is recreated with our pid and held while the tick
+# runs (the cmd stub blocks for a second).
+if [ -x "${MMCTL_BIN:-}" ]; then
+  mkdir -p "$NSS_LOCK"
+  rm -f "$NSS_LOCK/pid"
+  write_config 'enabled=1' 'rule=1|1|09:00|17:00|2|0'
+  slow=$TMP/slow-cmd.sh
+  cat >"$slow" <<'EOF'
+#!/bin/sh
+sleep 1
+exit 0
+EOF
+  getprop34=$TMP/getprop34.sh
+  printf '#!/bin/sh\nprintf "34\\n"\n' >"$getprop34"
+  chmod +x "$slow" "$getprop34"
+  NSS_LOCK_TRIES=3 NSS_DRY_RUN=0 NSS_GETPROP_BIN="$getprop34" NSS_CMD_BIN="$slow" \
+  NSS_TEST_DND='' NSS_TEST_RINGER='' NSS_TEST_NOW_MIN=600 NSS_TEST_WEEKDAY=1 \
+    "$MMCTL_BIN" notif _tick >/dev/null 2>&1 &
+  tick_holder=$!
+  lock_pid=''
+  i=0
+  while [ "$i" -lt 80 ]; do
+    lock_pid=$(cat "$NSS_LOCK/pid" 2>/dev/null)
+    [ -n "$lock_pid" ] && break
+    sleep 0.05
+    i=$((i + 1))
+  done
+  check 'pid-less lock recreated with our pid' "$tick_holder" "$lock_pid"
+  wait "$tick_holder" 2>/dev/null
+  check 'pid-less lock released after apply' 0 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
+fi
 
 # A stale holder (dead pid) is broken immediately.
 mkdir -p "$NSS_LOCK"
