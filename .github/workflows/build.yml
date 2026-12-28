@@ -146,7 +146,7 @@ jobs:
             MINOR=${REST%%.*}
             PATCH=${REST#*.}
             case "$PATCH" in ''|*[!0-9]*) PATCH=0 ;; esac
-            printf '%s' "$((MAJOR * 10000 + MINOR * 100 + PATCH))"
+            printf '%s' "$((MAJOR * 1000000 + MINOR * 10000 + PATCH))"
           }
           if [ -z "$LAST_TAG" ]; then
             VERSION=$(sed -n 's/^version=//p' module/module.prop)

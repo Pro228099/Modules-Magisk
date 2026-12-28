@@ -228,7 +228,7 @@ else
 fi
 
 cat > "$TMP/update.json" <<EOF
-{"version":"v9.9.9","versionCode":30000,"zipUrl":"file://$zipf"}
+{"version":"v9.9.9","versionCode":3000000,"zipUrl":"file://$zipf"}
 EOF
 out=$(PATH="$TMP/bin:$PATH" HOSTS_UPDATE_JSON="file://$TMP/update.json" ctl update-action)
 has "$out" "Доступна версия: v9.9.9" "action sees update"
