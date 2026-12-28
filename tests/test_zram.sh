@@ -619,6 +619,18 @@ else
 fi
 check 'stale lock removed' 0 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
 
+# --- lock: a lock from a previous boot is stale even with a live pid ---
+mkdir -p "$TMP/data/zram.lock"
+printf '%s\n' "$$" >"$TMP/data/zram.lock/pid"
+printf 'old-boot\n' >"$TMP/data/zram.lock/boot_id"
+printf 'new-boot\n' >"$TMP/boot_current"
+if MM_BOOT_ID_FILE="$TMP/boot_current" ZRAM_LOCK_TRIES=2 sh "$CTL" set ENABLED true >/dev/null 2>&1; then
+  pass=$((pass + 1)); printf 'PASS boot id stale lock broken\n'
+else
+  fail=$((fail + 1)); printf 'FAIL boot id stale lock not broken\n'
+fi
+check 'boot id stale lock removed' 0 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
+
 # --- log ---
 if sh "$CTL" log 200 | grep -q 'applied'; then
   pass=$((pass + 1)); printf 'PASS log contains applied event\n'

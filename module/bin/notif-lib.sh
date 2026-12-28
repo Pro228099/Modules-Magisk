@@ -255,10 +255,28 @@ nss_pid_is_supervisor() {
   grep -aq 'notif-supervisor' "/proc/$1/cmdline" 2>/dev/null
 }
 
+nss_boot_id() {
+  _bid=
+  _bf=${MM_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}
+  [ -f "$_bf" ] && read -r _bid <"$_bf" 2>/dev/null
+  printf '%s\n' "$_bid"
+}
+
 nss_acquire_lock() {
   i=0
+  _boot_broke=0
   while ! mkdir "$NSS_LOCK" 2>/dev/null; do
     [ -d "$NSS_LOCK" ] || return 1
+    _cur_boot=$(nss_boot_id)
+    _saved_boot=$(cat "$NSS_LOCK/boot_id" 2>/dev/null)
+    if [ -n "$_cur_boot" ] && [ -n "$_saved_boot" ] && [ "$_cur_boot" != "$_saved_boot" ]; then
+      # The holder predates the last reboot; its pid may be reused.
+      [ "$_boot_broke" = 1 ] && return 1
+      _boot_broke=1
+      rm -rf "$NSS_LOCK" 2>/dev/null
+      i=0
+      continue
+    fi
     i=$((i + 1))
     if [ "$i" -ge 30 ]; then
       pid=$(cat "$NSS_LOCK/pid" 2>/dev/null)
@@ -272,6 +290,8 @@ nss_acquire_lock() {
     sleep 0.2 2>/dev/null || sleep 1
   done
   printf '%s\n' "$$" >"$NSS_LOCK/pid" 2>/dev/null
+  _cur_boot=$(nss_boot_id)
+  [ -n "$_cur_boot" ] && printf '%s\n' "$_cur_boot" >"$NSS_LOCK/boot_id" 2>/dev/null
   return 0
 }
 

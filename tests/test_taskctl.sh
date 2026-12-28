@@ -321,6 +321,25 @@ PATH="$TMP/ibbin:$PATH" sh "$ICONMOD/bin/icon-boot.sh" --now >/dev/null 2>&1
 check 'icon-boot removes stale tmp' 0 "$([ -f "$ICONMOD/webroot/icons/stale.tmp" ] && echo 1 || echo 0)"
 check 'icon-boot keeps fresh tmp' 1 "$([ -f "$ICONMOD/webroot/icons/fresh.tmp" ] && echo 1 || echo 0)"
 
+# A lock left by a previous boot is broken even if its pid was reused.
+mkdir -p "$ICONMOD/webroot/icons/.lock"
+printf '%s\n' "$$" >"$ICONMOD/webroot/icons/.lock/pid"
+printf 'old-boot\n' >"$ICONMOD/webroot/icons/.lock/boot_id"
+printf 'new-boot\n' >"$TMP/boot_current"
+rm -f "$ICONMOD/webroot/icons/.last"
+MM_BOOT_ID_FILE="$TMP/boot_current" PATH="$TMP/ibbin:$PATH" sh "$ICONMOD/bin/icon-boot.sh" --now >/dev/null 2>&1
+check 'icon-boot breaks stale boot lock' 0 "$([ -d "$ICONMOD/webroot/icons/.lock" ] && echo 1 || echo 0)"
+check 'icon-boot writes marker after success' 1 "$([ -f "$ICONMOD/webroot/icons/.last" ] && echo 1 || echo 0)"
+
+# A failed extraction must not start the 10-minute cooldown.
+mkdir -p "$TMP/ibbin-fail"
+printf '#!/bin/sh\nexit 1\n' >"$TMP/ibbin-fail/app_process"
+printf '#!/bin/sh\nprintf "1\\n"\n' >"$TMP/ibbin-fail/getprop"
+chmod +x "$TMP/ibbin-fail/app_process" "$TMP/ibbin-fail/getprop"
+rm -f "$ICONMOD/webroot/icons/.last"
+PATH="$TMP/ibbin-fail:$PATH" sh "$ICONMOD/bin/icon-boot.sh" --now >/dev/null 2>&1
+check 'icon-boot failed run writes no marker' 0 "$([ -f "$ICONMOD/webroot/icons/.last" ] && echo 1 || echo 0)"
+
 # Protected packages must be refused by both disable commands and never touch pm.
 : >"$FIX/pm.log"
 if sh "$CTL" autostart-disable com.android.systemui >/dev/null 2>&1; then

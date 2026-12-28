@@ -227,6 +227,14 @@ pub fn unix_seconds() -> u64 {
         .unwrap_or(0)
 }
 
+/// Kernel boot id. It changes on every reboot, which lets lock holders from a
+/// previous boot be detected even when their pid has been reused.
+/// `MM_BOOT_ID_FILE` overrides the path for tests.
+pub fn boot_id() -> String {
+    let path = env_path("MM_BOOT_ID_FILE", "/proc/sys/kernel/random/boot_id");
+    read_trim(&path).unwrap_or_default()
+}
+
 /// Runs a program with a deadline. On timeout the child is killed and `None`
 /// is returned, so a stuck `dumpsys`/`settings` cannot hold a lock forever.
 pub fn command_timeout(program: &str, args: &[&str], timeout: Duration) -> Option<Output> {

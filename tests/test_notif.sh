@@ -606,6 +606,30 @@ printf '99999999\n' >"$NSS_LOCK/pid"
 NSS_LOCK_TRIES=2 nss_tick >/dev/null 2>&1
 check 'stale lock broken' 0 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
 
+# A lock from a previous boot is stale even if its pid is alive (pid reuse).
+printf 'boot-new\n' >"$TMP/boot_current"
+mkdir -p "$NSS_LOCK"
+printf '%s\n' "$$" >"$NSS_LOCK/pid"
+printf 'boot-old\n' >"$NSS_LOCK/boot_id"
+if [ -x "${MMCTL_BIN:-}" ]; then
+  reset_env
+  write_config 'enabled=1' 'rule=1|1|09:00|17:00|2|1'
+  MM_BOOT_ID_FILE="$TMP/boot_current" NSS_LOCK_TRIES=2 "$MMCTL_BIN" notif _tick >/dev/null 2>&1
+  check 'rust lock breaks stale boot id' 0 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
+fi
+# The shell helper follows the same rule.
+mkdir -p "$NSS_LOCK"
+printf '%s\n' "$$" >"$NSS_LOCK/pid"
+printf 'boot-old\n' >"$NSS_LOCK/boot_id"
+if ( MM_BOOT_ID_FILE="$TMP/boot_current" nss_acquire_lock ); then
+  pass=$((pass + 1)); printf 'PASS shell lock breaks stale boot id\n'
+else
+  fail=$((fail + 1)); printf 'FAIL shell lock did not break stale boot id\n'
+fi
+check 'shell lock refreshed boot id' 'boot-new' "$(cat "$NSS_LOCK/boot_id" 2>/dev/null)"
+nss_release_lock
+check 'shell lock released after boot break' 0 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
+
 # 24. A repeated enable must replace the supervisor, not spawn a second one.
 if [ -x "${MMCTL_BIN:-}" ]; then
   stub=$TMP/notif-supervisor.sh

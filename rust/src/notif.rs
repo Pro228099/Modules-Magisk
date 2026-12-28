@@ -1084,11 +1084,30 @@ impl LockDir {
         let mut attempt = 0;
         let mut pidless = 0;
         let mut broke = false;
+        let mut broke_boot = false;
         loop {
             if fs::create_dir(&path).is_ok() {
                 let pid = std::process::id();
                 let _ = fs::write(path.join("pid"), format!("{pid}\n"));
+                let boot = sys::boot_id();
+                if !boot.is_empty() {
+                    let _ = fs::write(path.join("boot_id"), format!("{boot}\n"));
+                }
                 return Some(Self { path, pid });
+            }
+            let current_boot = sys::boot_id();
+            let saved_boot = sys::read_trim(&path.join("boot_id")).unwrap_or_default();
+            if !current_boot.is_empty() && !saved_boot.is_empty() && saved_boot != current_boot {
+                // The holder was created before the last reboot; its pid may
+                // now belong to an unrelated live process.
+                if broke_boot {
+                    return None;
+                }
+                broke_boot = true;
+                let _ = fs::remove_dir_all(&path);
+                pidless = 0;
+                attempt = 0;
+                continue;
             }
             let holder =
                 sys::read_trim(&path.join("pid")).and_then(|value| value.parse::<i32>().ok());
