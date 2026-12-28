@@ -158,6 +158,24 @@ fi
 BT_SKIP_RESTART=0 sh "$CTL" enable >/dev/null 2>&1
 check 'no restart when already applied' '' "$(cat "$SVCLOG")"
 
+# --- restore restarts Bluetooth only when props changed and BT is on ---
+printf '%s' false >"$PROPS/bluetooth.profile.avrcp.target.enabled"
+printf '%s' false >"$PROPS/persist.bluetooth.enablenewavrcp"
+: >"$SVCLOG"
+BT_SKIP_RESTART=0 BT_TEST_BT_ON=1 sh "$CTL" restore >/dev/null 2>&1
+check 'restore enables prop' true "$(prop bluetooth.profile.avrcp.target.enabled)"
+check 'restore enables new prop' true "$(prop persist.bluetooth.enablenewavrcp)"
+check 'restore restarts bt when changed' 1 "$(grep -c 'svc bluetooth disable' "$SVCLOG" 2>/dev/null)"
+: >"$SVCLOG"
+BT_SKIP_RESTART=0 BT_TEST_BT_ON=1 sh "$CTL" restore >/dev/null 2>&1
+check 'restore no restart when unchanged' '' "$(cat "$SVCLOG")"
+printf '%s' false >"$PROPS/bluetooth.profile.avrcp.target.enabled"
+printf '%s' false >"$PROPS/persist.bluetooth.enablenewavrcp"
+: >"$SVCLOG"
+BT_SKIP_RESTART=0 BT_TEST_BT_ON=0 sh "$CTL" restore >/dev/null 2>&1
+check 'restore no restart when bt off' '' "$(cat "$SVCLOG")"
+check 'restore enables prop when bt off' true "$(prop bluetooth.profile.avrcp.target.enabled)"
+
 # --- lock: a held flock makes a mutating command return busy quickly ---
 mkdir -p "$BT_DATA_DIR"
 lockfile="$BT_DATA_DIR/bt.lock"

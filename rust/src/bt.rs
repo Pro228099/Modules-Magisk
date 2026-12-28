@@ -315,7 +315,14 @@ pub fn run(args: &[String]) -> Result<i32> {
         ),
         "log" => print_log(&env, rest.first().map(String::as_str).unwrap_or("200")),
         "restore" => {
+            let cur = getprop(&env, PROP_AVRCP);
+            let new = getprop(&env, PROP_NEWAVRCP);
             apply_props(&env, false, true);
+            let changed = getprop(&env, PROP_AVRCP) != cur || getprop(&env, PROP_NEWAVRCP) != new;
+            // A running stack keeps AVRCP locked until the next reboot.
+            if changed && bt_state(&env) == "on" {
+                restart(&env);
+            }
             println!("ok");
             Ok(0)
         }
