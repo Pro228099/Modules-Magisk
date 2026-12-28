@@ -1415,8 +1415,26 @@ fn apply_zram(env: &Env, settings: &Settings, device: &Device) -> Result<bool> {
         && device.sys.join("mem_limit").exists()
         && settings.mem_limit_mb != current_limit;
 
-    if swap_info(env, &device.dev).is_some() {
+    if let Some(info) = swap_info(env, &device.dev) {
         if !size_diff && !algo_diff {
+            if info.priority != settings.priority.to_string() {
+                // Priority is a swapon parameter, not a device setting, so a
+                // reset is unnecessary: swapoff then swapon with the new -p.
+                if !swapoff(env, device) {
+                    return Ok(false);
+                }
+                let priority = settings.priority.to_string();
+                let switched = swapon(env, device, &priority)
+                    || (mkswap(env, device) && swapon(env, device, &priority));
+                if !switched {
+                    return Ok(false);
+                }
+                if limit_diff {
+                    apply_mem_limit(settings, device);
+                }
+                log(env, &format!("priority updated to {priority}"));
+                return Ok(true);
+            }
             if limit_diff {
                 apply_mem_limit(settings, device);
                 log(
@@ -1708,6 +1726,7 @@ struct AppliedInput {
     target_mb: u64,
     cur_algo: String,
     target_algo: String,
+    priority_ok: bool,
     ml_ok: bool,
     vm_ok: bool,
 }
@@ -1728,6 +1747,9 @@ fn applied_from(input: &AppliedInput) -> (bool, &'static str) {
         }
         if input.cur_algo != input.target_algo {
             return (false, "algo");
+        }
+        if !input.priority_ok {
+            return (false, "priority");
         }
         if !input.ml_ok {
             return (false, "mem_limit");
@@ -1850,6 +1872,9 @@ fn status(env: &Env) {
         target_mb: target_size,
         cur_algo: cur_algo.clone(),
         target_algo: target_algorithm.clone(),
+        priority_ok: info
+            .as_ref()
+            .map_or(true, |info| info.priority == settings.priority.to_string()),
         ml_ok,
         vm_ok: vm_ok_flag,
     });
@@ -2293,6 +2318,7 @@ mod tests {
             target_mb: 4_096,
             cur_algo: "zstd".to_string(),
             target_algo: "zstd".to_string(),
+            priority_ok: true,
             ml_ok: true,
             vm_ok: true,
         };
@@ -2310,6 +2336,9 @@ mod tests {
         input.cur_algo = "lz4".to_string();
         assert_eq!(applied_from(&input), (false, "algo"));
         input.cur_algo = "zstd".to_string();
+        input.priority_ok = false;
+        assert_eq!(applied_from(&input), (false, "priority"));
+        input.priority_ok = true;
         input.ml_ok = false;
         assert_eq!(applied_from(&input), (false, "mem_limit"));
         input.ml_ok = true;

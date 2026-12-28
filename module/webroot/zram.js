@@ -157,6 +157,12 @@
         target: status.algo_target || '—'
       } };
     }
+    if (reason === 'priority') {
+      return { key: 'hintReasonPriority', params: {
+        cur: status.priority || '—',
+        target: status.priority_cfg || '—'
+      } };
+    }
     if (reason === 'mem_limit') {
       return { key: 'hintReasonMemLimit', params: {
         cur: status.mem_limit_mb || '0',
@@ -280,6 +286,7 @@
       hintPending: 'Настройки сохранены, но ещё не применены. Сейчас {cur}, цель {target}.',
       hintReasonSize: 'Не применено: размер. Сейчас {cur}, цель {target}.',
       hintReasonAlgo: 'Не применено: алгоритм. Сейчас {cur}, цель {target}.',
+      hintReasonPriority: 'Не применено: приоритет. Сейчас {cur}, цель {target}.',
       hintReasonMemLimit: 'Не применено: mem_limit. Сейчас {cur} МБ, цель {target} МБ.',
       hintReasonVm: 'Не применено: {key}. Значение не совпало или не записалось. Проверьте лог.',
       hintReasonSwapOff: 'Swap выключен. Нажмите «Применить сейчас», чтобы включить.',
@@ -407,6 +414,7 @@
       hintPending: 'Settings are saved but not applied. Current {cur}, target {target}.',
       hintReasonSize: 'Not applied: size. Current {cur}, target {target}.',
       hintReasonAlgo: 'Not applied: algorithm. Current {cur}, target {target}.',
+      hintReasonPriority: 'Not applied: priority. Current {cur}, target {target}.',
       hintReasonMemLimit: 'Not applied: mem_limit. Current {cur} MB, target {target} MB.',
       hintReasonVm: 'Not applied: {key}. The value did not match or did not stick. Check the log.',
       hintReasonSwapOff: 'Swap is off. Press “Apply now” to enable it.',

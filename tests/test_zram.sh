@@ -203,6 +203,20 @@ clear_calls
 sh "$CTL" apply >/dev/null 2>&1
 check 'no calls when applied' '' "$(calls)"
 
+# --- priority-only change: swapoff + swapon -p, no reset ---
+sh "$CTL" set PRIORITY 50 >/dev/null
+check 'reason priority' priority "$(get applied_reason)"
+clear_calls
+sh "$CTL" apply >/dev/null 2>&1
+check 'priority applied value' 50 "$(get priority)"
+check 'priority applied state' 1 "$(get applied)"
+check 'priority change swapoff' 1 "$(calls | grep -c '^swapoff ')"
+check 'priority change swapon -p' 1 "$(calls | grep -c '^swapon 50 ')"
+check 'priority change no reset' 0 "$(calls | grep -c '^reset ')"
+sh "$CTL" set PRIORITY 100 >/dev/null
+sh "$CTL" apply >/dev/null 2>&1
+check 'priority restored value' 100 "$(get priority)"
+
 # --- resize: swapoff -> reset -> mkswap -> swapon ---
 sh "$CTL" set SIZE_MB 2048 >/dev/null
 clear_calls

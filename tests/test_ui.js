@@ -162,6 +162,15 @@ t('zram statusHint vm reason', () => {
   assert.strictEqual(h.key, 'hintReasonVm');
   assert.strictEqual(h.params.key, 'swappiness');
 });
+t('zram statusHint priority reason', () => {
+  const h = zram.statusHint({
+    supported: '1', configured: 'true', enabled: 'true', applied: '0',
+    applied_reason: 'priority', priority: '100', priority_cfg: '50'
+  }, 'ru');
+  assert.strictEqual(h.key, 'hintReasonPriority');
+  assert.strictEqual(h.params.cur, '100');
+  assert.strictEqual(h.params.target, '50');
+});
 t('zram lmkdHint applied', () => {
   const h = zram.lmkdHint({ lmkd_running: '1', lmkd_enabled: 'true', lmkd_applied: '1', lmkd_preset: 'light' });
   assert.strictEqual(h.key, 'lmkdApplied');
