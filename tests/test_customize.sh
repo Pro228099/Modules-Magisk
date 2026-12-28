@@ -121,9 +121,15 @@ run_uninstall() {
   label=$1
   dns_rc=$2
   work=$TMP/$label
-  mkdir -p "$work/module/bin" "$work/data/dns" "$work/data/hosts" "$work/data/notifications"
+  mkdir -p "$work/module/bin" "$work/data/dns" "$work/data/hosts" "$work/data/notifications" "$work/data/tasks"
   cp "$ROOT/module/uninstall.sh" "$work/module/uninstall.sh"
+  # uninstall.sh sources notif-lib.sh (which runs `set -f`); keep the real file
+  # so the cleanup loop is exercised with globbing disabled by the library.
+  cp "$ROOT/module/bin/notif-lib.sh" "$work/module/bin/notif-lib.sh"
   printf 'managed=1\n' >"$work/data/dns/state"
+  printf 'blocked=1\n' >"$work/data/hosts/state"
+  printf 'daemon=1\n' >"$work/data/notifications/state"
+  printf 'com.example\n' >"$work/data/tasks/debloat.bak"
   cat >"$work/module/bin/dns-cleanup.sh" <<EOF
 #!/bin/sh
 exit $dns_rc
@@ -136,12 +142,20 @@ EOF
 #!/bin/sh
 exit 0
 EOF
-  MODULES_MAGISK_DATA_DIR="$work/data" sh "$work/module/uninstall.sh" >/dev/null 2>&1
+  cat >"$work/module/bin/mmctl" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+  chmod +x "$work/module/bin/mmctl"
+  NSS_DATA_DIR="$work/data/notifications" NSS_MMCTL_BIN="$work/module/bin/mmctl" \
+    MODULES_MAGISK_DATA_DIR="$work/data" sh "$work/module/uninstall.sh" >/dev/null 2>&1
 }
 
 run_uninstall uninstall_fail 1
 check 'uninstall keeps dns on failed restore' 1 "$([ -f "$TMP/uninstall_fail/data/dns/state" ] && echo 1 || echo 0)"
 check 'uninstall drops other data on failed restore' 0 "$([ -d "$TMP/uninstall_fail/data/hosts" ] && echo 1 || echo 0)"
+check 'uninstall drops notifications on failed restore' 0 "$([ -d "$TMP/uninstall_fail/data/notifications" ] && echo 1 || echo 0)"
+check 'uninstall drops tasks on failed restore' 0 "$([ -d "$TMP/uninstall_fail/data/tasks" ] && echo 1 || echo 0)"
 
 run_uninstall uninstall_ok 0
 check 'uninstall removes data dir on success' 0 "$([ -d "$TMP/uninstall_ok/data" ] && echo 1 || echo 0)"

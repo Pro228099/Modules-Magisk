@@ -22,6 +22,9 @@ if [ -f "$MODDIR/bin/notif-lib.sh" ]; then
   export NSS_MODDIR
   # shellcheck disable=SC1091
   . "$MODDIR/bin/notif-lib.sh"
+  # notif-lib.sh disables globbing; re-enable it so the data cleanup below
+  # expands "$DATA_DIR"/* instead of iterating over literal paths.
+  set +f
   nss_init_dirs
   nss_stop_daemon
   nss_restore_all
