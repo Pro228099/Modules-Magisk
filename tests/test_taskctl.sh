@@ -399,5 +399,20 @@ check 'restore-all clears appops backup' '' "$(cat "$TMP/tasks/autostart.appops"
 check 'restore-all clears components backup' '' "$(cat "$TMP/tasks/autostart.components" 2>/dev/null)"
 check 'restore-all clears extra backup' '' "$(cat "$TMP/tasks/autostart.extra" 2>/dev/null)"
 
+# --- action.sh reports the Tasks subsystem too ---
+ACTMOD=$TMP/actmod
+mkdir -p "$ACTMOD/bin"
+cp "$ROOT/module/action.sh" "$ACTMOD/action.sh"
+printf 'version=v-test\n' >"$ACTMOD/module.prop"
+for stub in hostsctl notif-ctl.sh btctl zramctl; do
+  printf '#!/bin/sh\nexit 0\n' >"$ACTMOD/bin/$stub"
+done
+printf '#!/bin/sh\nprintf "taskctl-%%s\\n" "$*"\n' >"$ACTMOD/bin/taskctl"
+chmod +x "$ACTMOD/bin/"*
+out=$(sh "$ACTMOD/action.sh" 2>&1)
+has 'action shows Tasks section' '== Tasks ==' "$out"
+has 'action calls taskctl version' 'taskctl-version' "$out"
+has 'action calls taskctl icons' 'taskctl-icons' "$out"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

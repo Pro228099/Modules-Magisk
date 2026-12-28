@@ -18,6 +18,12 @@ sh "$MODDIR/bin/hostsctl" status 2>&1
 printf '\n== Notifications ==\n'
 sh "$MODDIR/bin/notif-ctl.sh" status 2>&1
 
+printf '\n== Tasks ==\n'
+if [ -f "$MODDIR/bin/taskctl" ]; then
+  sh "$MODDIR/bin/taskctl" version 2>&1
+  sh "$MODDIR/bin/taskctl" icons 2>&1
+fi
+
 printf '\n== Bluetooth ==\n'
 sh "$MODDIR/bin/btctl" status 2>&1
 
