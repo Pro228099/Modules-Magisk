@@ -1557,8 +1557,13 @@ fn cmd_subs_add(env: &Env, url: &str) -> Result<i32> {
         return Ok(0);
     }
     append_line_atomic(&env.subs_conf, url);
-    let _ = subs_fetch_one(env, url);
+    let fetched = subs_fetch_one(env, url);
     subs_rebuild(env)?;
+    if !fetched {
+        // Keep the URL so the user can retry with "Update subscriptions".
+        eprintln!("не удалось загрузить подписку: {url}");
+        return Ok(1);
+    }
     println!("ok");
     Ok(0)
 }
@@ -1611,16 +1616,30 @@ fn cmd_subs_clear(env: &Env) -> Result<i32> {
 }
 
 fn cmd_subs_update(env: &Env) -> Result<i32> {
-    let Some(text) = sys::read_to_string(&env.subs_conf) else {
-        println!("ok");
-        return Ok(0);
-    };
-    for url in text.lines().filter(|line| !line.is_empty()) {
-        let _ = subs_fetch_one(env, url);
+    let urls: Vec<String> = sys::read_to_string(&env.subs_conf)
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect();
+    let mut updated = 0;
+    let mut failed = 0;
+    for url in &urls {
+        if subs_fetch_one(env, url) {
+            updated += 1;
+        } else {
+            failed += 1;
+        }
     }
     subs_rebuild(env)?;
-    println!("ok");
-    Ok(0)
+    println!("updated={updated} failed={failed}");
+    // Report failure only when every configured URL could not be loaded.
+    if !urls.is_empty() && updated == 0 {
+        Ok(1)
+    } else {
+        Ok(0)
+    }
 }
 
 fn run_installer(program: &str, args: &[&str]) -> Result<String, String> {

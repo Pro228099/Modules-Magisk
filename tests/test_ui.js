@@ -70,6 +70,11 @@ t('parseList parses B/M', () => {
   ]);
 });
 t('parseList ignores short lines', () => assert.strictEqual(ui.parseList('junk\n\n').length, 0));
+t('parseSubsResult parses counts', () => {
+  assert.deepStrictEqual(ui.parseSubsResult('updated=2 failed=1\n'), { updated: 2, failed: 1 });
+  assert.deepStrictEqual(ui.parseSubsResult('updated=0 failed=3'), { updated: 0, failed: 3 });
+  assert.strictEqual(ui.parseSubsResult('ok'), null);
+});
 
 t('parseBulkLines block accepts domain and ip domain', () => {
   const r = ui.parseBulkLines('block', 'a.example.com\n0.0.0.0 b.example.com\n:: c.example.com\n# comment\nbad_domain\n');

@@ -340,6 +340,22 @@ eq "$(ctl subs-list)" "" "subs-list empty after clear"
 hasnt "$(cat "$file")" "0.0.0.0 tracker.sub.example" "subs block removed by clear"
 eq "$(jget "$(ctl status)" subs_domains)" 0 "subs_domains zero after clear"
 
+# --- subscription fetch failures are reported, not swallowed ---
+badurl="file://$TMP/missing-list.txt"
+if out=$(ctl subs-add "$badurl" 2>&1); then bad "subs-add accepted a missing file"; else ok; fi
+has "$out" "не удалось загрузить" "subs-add failure message"
+has "$(ctl subs-list)" "$badurl" "subs-add failure keeps the url"
+printf '0.0.0.0 good.sub.example\n' >"$TMP/good-list.txt"
+ctl subs-add "file://$TMP/good-list.txt" >/dev/null
+out=$(ctl subs-update 2>&1); rc=$?
+eq "$rc" 0 "subs-update partial failure exit 0"
+has "$out" "updated=1 failed=1" "subs-update partial counts"
+ctl subs-remove "file://$TMP/good-list.txt" >/dev/null
+out=$(ctl subs-update 2>&1); rc=$?
+eq "$rc" 1 "subs-update all failed exit 1"
+has "$out" "updated=0 failed=1" "subs-update all failed counts"
+ctl subs-clear >/dev/null
+
 # --- lock: a held flock makes a mutating command return busy quickly ---
 mkdir -p "$TMP/data/adb/modules_magisk/hosts"
 lockfile="$TMP/data/adb/modules_magisk/hosts/hosts.lock"

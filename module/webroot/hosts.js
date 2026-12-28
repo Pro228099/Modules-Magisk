@@ -143,6 +143,7 @@
         isPaused: isPaused,
         parseList: parseList,
         parseBulkLines: parseBulkLines,
+        parseSubsResult: parseSubsResult,
         splitImportChunks: splitImportChunks,
         shQuote: shQuote
       };
@@ -237,6 +238,7 @@
       subsClearConfirm: 'Удалить все подписки ({n})?',
       subsCleared: 'Все подписки удалены',
       subsUpdated: 'Подписки обновлены',
+      subsUpdateResult: 'Обновлено: {updated}, ошибок: {failed}',
       subsConfirmRemove: 'Удалить подписку {url}?',
       pausedMsg: 'Блокировка приостановлена',
       resumedMsg: 'Блокировка включена',
@@ -326,6 +328,7 @@
       subsClearConfirm: 'Delete all subscriptions ({n})?',
       subsCleared: 'All subscriptions removed',
       subsUpdated: 'Subscriptions updated',
+      subsUpdateResult: 'Updated: {updated}, failed: {failed}',
       subsConfirmRemove: 'Remove subscription {url}?',
       pausedMsg: 'Blocking paused',
       resumedMsg: 'Blocking enabled',
@@ -436,6 +439,12 @@
       list.push({ url: p[0], count: Number(p[1]) || 0, cached: p[2] === '1' });
     });
     return list;
+  }
+
+  function parseSubsResult(out) {
+    var m = /updated=(\d+)\s+failed=(\d+)/.exec(String(out || ''));
+    if (!m) return null;
+    return { updated: Number(m[1]) || 0, failed: Number(m[2]) || 0 };
   }
 
   function renderSubs() {
@@ -573,6 +582,29 @@
       busy = false;
       return v;
     });
+  }
+
+  // Like run(), but the caller inspects the command output and receives the
+  // error instead of a generic toast. The list is refreshed either way.
+  function runSubs(fn, onDone) {
+    if (busy) return Promise.resolve();
+    busy = true;
+    return Promise.resolve()
+      .then(fn)
+      .then(
+        function (out) { onDone(out, null); },
+        function (e) { onDone(e && e.message ? e.message : String(e), e || new Error('error')); }
+      )
+      .then(function () {
+        return ctl('apply', 35000).catch(function () { return ''; });
+      })
+      .then(function () {
+        return refresh();
+      })
+      .then(
+        function () { busy = false; },
+        function () { busy = false; }
+      );
   }
 
   function renderExcludes(domains) {
@@ -717,7 +749,9 @@
       subsAdd.addEventListener('click', function () {
         var url = $('h-subs-url').value.trim();
         if (!/^(https?|file):\/\//i.test(url)) { toast(t('invalidUrl'), 'err'); return; }
-        run(function () { return ctl('subs-add ' + shQuote(url), 120000); }, t('subsAdded')).then(function () {
+        runSubs(function () { return ctl('subs-add ' + shQuote(url), 120000); }, function (out, err) {
+          if (err) { toast(err.message || String(err), 'err'); return; }
+          toast(t('subsAdded'));
           $('h-subs-url').value = '';
         });
       });
@@ -727,7 +761,9 @@
       presetAdd.addEventListener('click', function () {
         var url = $('h-subs-preset').value;
         if (!url) { toast(t('presetChoose'), 'err'); return; }
-        run(function () { return ctl('subs-add ' + shQuote(url), 120000); }, t('subsAdded')).then(function () {
+        runSubs(function () { return ctl('subs-add ' + shQuote(url), 120000); }, function (out, err) {
+          if (err) { toast(err.message || String(err), 'err'); return; }
+          toast(t('subsAdded'));
           $('h-subs-preset').value = '';
         });
       });
@@ -735,7 +771,16 @@
     var subsUpdate = $('h-subs-update');
     if (subsUpdate) {
       subsUpdate.addEventListener('click', function () {
-        run(function () { return ctl('subs-update', 300000); }, t('subsUpdated'));
+        runSubs(function () { return ctl('subs-update', 300000); }, function (out, err) {
+          var r = parseSubsResult(out) || (err ? parseSubsResult(err.message) : null);
+          if (r) {
+            toast(t('subsUpdateResult', { updated: r.updated, failed: r.failed }), r.failed > 0 ? 'err' : 'ok');
+          } else if (err) {
+            toast(err.message || String(err), 'err');
+          } else {
+            toast(t('subsUpdated'));
+          }
+        });
       });
     }
     var subsClear = $('h-subs-clear');
