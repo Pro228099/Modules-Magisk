@@ -1395,6 +1395,49 @@ fn swapon(env: &Env, device: &Device, priority: &str) -> bool {
     false
 }
 
+fn rollback_apply(env: &Env, device: &Device) {
+    if !env.orig.exists() {
+        return;
+    }
+    if restore_original(env, device) {
+        log(env, "apply failed; restored the saved system state");
+    } else {
+        log(env, "apply failed; rollback to the saved state also failed");
+    }
+}
+
+fn configure_zram(
+    env: &Env,
+    settings: &Settings,
+    device: &Device,
+    target_size: u64,
+    target_bytes: u64,
+    target_algorithm: &mut String,
+    current_algorithm: &str,
+) -> Result<bool> {
+    if settings.algo != "auto" && *target_algorithm != settings.algo {
+        log(
+            env,
+            &format!(
+                "algo {} unavailable, using {target_algorithm}",
+                settings.algo
+            ),
+        );
+    }
+    if !apply_algo(env, settings, device, target_algorithm, current_algorithm)?
+        && settings.algo == "auto"
+        && !current_algorithm.is_empty()
+    {
+        *target_algorithm = current_algorithm.to_string();
+    }
+    apply_mem_limit(settings, device);
+    if !set_disksize(env, device, target_bytes) {
+        log(env, &format!("disksize {target_size} MB failed"));
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 fn apply_zram(env: &Env, settings: &Settings, device: &Device) -> Result<bool> {
     let mem_total = mem_total_kb(env);
     let target_size = target_mb(settings, mem_total, disksize_bytes(device));
@@ -1414,6 +1457,9 @@ fn apply_zram(env: &Env, settings: &Settings, device: &Device) -> Result<bool> {
     let limit_diff = settings.mem_limit_mb > 0
         && device.sys.join("mem_limit").exists()
         && settings.mem_limit_mb != current_limit;
+    // Once swap is off, a later failure must not leave the device without
+    // swap on low-RAM devices, so the caller rolls back to the saved state.
+    let mut swapped_off = false;
 
     if let Some(info) = swap_info(env, &device.dev) {
         if !size_diff && !algo_diff {
@@ -1427,6 +1473,7 @@ fn apply_zram(env: &Env, settings: &Settings, device: &Device) -> Result<bool> {
                 let switched = swapon(env, device, &priority)
                     || (mkswap(env, device) && swapon(env, device, &priority));
                 if !switched {
+                    rollback_apply(env, device);
                     return Ok(false);
                 }
                 if limit_diff {
@@ -1452,51 +1499,36 @@ fn apply_zram(env: &Env, settings: &Settings, device: &Device) -> Result<bool> {
         if !swapoff(env, device) {
             return Ok(false);
         }
+        swapped_off = true;
         if !reset_device(env, device) {
+            rollback_apply(env, device);
             return Ok(false);
         }
-        if settings.algo != "auto" && target_algorithm != settings.algo {
-            log(
-                env,
-                &format!(
-                    "algo {} unavailable, using {target_algorithm}",
-                    settings.algo
-                ),
-            );
-        }
-        if !apply_algo(env, settings, device, &target_algorithm, &current_algorithm)?
-            && settings.algo == "auto"
-            && !current_algorithm.is_empty()
-        {
-            target_algorithm = current_algorithm.clone();
-        }
-        apply_mem_limit(settings, device);
-        if !set_disksize(env, device, target_bytes) {
-            log(env, &format!("disksize {target_size} MB failed"));
+        if !configure_zram(
+            env,
+            settings,
+            device,
+            target_size,
+            target_bytes,
+            &mut target_algorithm,
+            &current_algorithm,
+        )? {
+            rollback_apply(env, device);
             return Ok(false);
         }
     } else if size_diff || algo_diff {
         if current_mb > 0 && !reset_device(env, device) {
             return Ok(false);
         }
-        if settings.algo != "auto" && target_algorithm != settings.algo {
-            log(
-                env,
-                &format!(
-                    "algo {} unavailable, using {target_algorithm}",
-                    settings.algo
-                ),
-            );
-        }
-        if !apply_algo(env, settings, device, &target_algorithm, &current_algorithm)?
-            && settings.algo == "auto"
-            && !current_algorithm.is_empty()
-        {
-            target_algorithm = current_algorithm.clone();
-        }
-        apply_mem_limit(settings, device);
-        if !set_disksize(env, device, target_bytes) {
-            log(env, &format!("disksize {target_size} MB failed"));
+        if !configure_zram(
+            env,
+            settings,
+            device,
+            target_size,
+            target_bytes,
+            &mut target_algorithm,
+            &current_algorithm,
+        )? {
             return Ok(false);
         }
     } else {
@@ -1504,9 +1536,15 @@ fn apply_zram(env: &Env, settings: &Settings, device: &Device) -> Result<bool> {
     }
 
     if !mkswap(env, device) {
+        if swapped_off {
+            rollback_apply(env, device);
+        }
         return Ok(false);
     }
     if !swapon(env, device, &settings.priority.to_string()) {
+        if swapped_off {
+            rollback_apply(env, device);
+        }
         return Ok(false);
     }
     let delay = sys::env_string("ZRAM_POST_CHECK_DELAY", "1")

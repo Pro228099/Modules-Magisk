@@ -47,6 +47,11 @@ cat >"$BIN/mkswap" <<'EOF'
 #!/bin/sh
 printf 'mkswap %s\n' "$1" >>"$ZRAM_TEST_CALLS"
 EOF
+cat >"$BIN/fail-mkswap" <<'EOF'
+#!/bin/sh
+printf 'mkswap-fail %s\n' "$1" >>"$ZRAM_TEST_CALLS"
+exit 1
+EOF
 cat >"$BIN/swapon" <<'EOF'
 #!/bin/sh
 node=""
@@ -548,6 +553,18 @@ check 'swappiness saved' 150 "$(get swappiness)"
 sh "$CTL" apply >/dev/null 2>&1
 check 'swappiness applied' 150 "$(cat "$VM/swappiness")"
 check 'swappiness reported' 150 "$(get swappiness)"
+
+# --- a failed apply rolls back to the saved original state ---
+printf 'Filename Type Size Used Priority\n%s partition 5947523072 0 100\n' "$DEV/zram0" >"$SWAPS"
+printf '5947523072\n' >"$SYS/disksize"
+printf 'DEVICE=zram0\nDISKSIZE=5947523072\nMEM_LIMIT=0\nALGO=zstd\nPRIORITY=100\nSWAP_ACTIVE=1\n' >"$TMP/data/original"
+sh "$CTL" set SIZE_MB 2048 >/dev/null
+clear_calls
+rc=0
+ZRAM_MKSWAP_BIN="$BIN/fail-mkswap" sh "$CTL" apply >/dev/null 2>&1 || rc=$?
+check 'failed apply exits 1' 1 "$rc"
+check 'rollback restores disksize' 5947523072 "$(cat "$SYS/disksize")"
+check 'rollback logged' 1 "$(sh "$CTL" log 500 | grep -c 'rollback')"
 
 # --- lock: a live pid blocks mutating commands ---
 mkdir -p "$TMP/data/zram.lock"
