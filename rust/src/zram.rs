@@ -2219,7 +2219,6 @@ fn cmd_lmkd_restore(env: &Env) -> Result<i32> {
         return Ok(1);
     }
     save_key(env, "LMKD_ENABLED", "false")?;
-    save_key(env, "LMKD_AUTO_START", "false")?;
     println!("ok");
     Ok(0)
 }
