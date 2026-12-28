@@ -167,6 +167,14 @@ t('zram statusHint vm reason', () => {
   assert.strictEqual(h.key, 'hintReasonVm');
   assert.strictEqual(h.params.key, 'swappiness');
 });
+t('zram statusHint vm reason fallback', () => {
+  const h = zram.statusHint({
+    supported: '1', configured: 'true', enabled: 'true', applied: '0',
+    applied_reason: 'vm'
+  }, 'ru');
+  assert.strictEqual(h.key, 'hintReasonVm');
+  assert.strictEqual(h.params.key, 'vm.*');
+});
 t('zram statusHint priority reason', () => {
   const h = zram.statusHint({
     supported: '1', configured: 'true', enabled: 'true', applied: '0',

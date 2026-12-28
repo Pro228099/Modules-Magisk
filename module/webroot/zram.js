@@ -170,7 +170,7 @@
       } };
     }
     if (reason === 'vm') {
-      return { key: 'hintReasonVm', params: { key: status.vm_fail_key || 'ro.lmk.*' } };
+      return { key: 'hintReasonVm', params: { key: status.vm_fail_key || 'vm.*' } };
     }
     if (reason === 'swap_off') return { key: 'hintReasonSwapOff' };
     return { key: 'hintNotApplied' };
