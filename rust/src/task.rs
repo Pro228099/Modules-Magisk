@@ -1205,6 +1205,9 @@ fn cmd_autostart_disable_full(env: &Env, pkg: &str) -> Result<i32> {
         bail!("pm disable-user failed for {pkg}");
     }
     append_unique(&env.autostart_full_bak, pkg);
+    // Keep the debloat backup in sync so "restore-debloat" also re-enables
+    // apps disabled through the Autostart tab.
+    append_unique(&env.debloat_bak, pkg);
     let _ = succeeds(&env.am_bin, &["force-stop", pkg]);
     println!("ok");
     Ok(0)

@@ -323,7 +323,12 @@ has 'autostart enabled flag' 'P|com.other|1|1|0|0|0|1|0' "$(sh "$CTL" autostart 
 
 check 'autostart full disable' 'ok' "$(sh "$CTL" autostart-disable-full com.other 2>&1)"
 has 'pm disable-user' 'disable-user --user 0 com.other' "$(cat "$FIX/pm.log" 2>/dev/null)"
+has 'full disable backs up debloat' 'com.other' "$(cat "$TMP/tasks/debloat.bak" 2>/dev/null)"
 has 'autostart full disabled flag' 'P|com.other|1|1|0|1|0|1|0' "$(sh "$CTL" autostart 2>&1)"
+# restore-debloat must also re-enable apps disabled from the Autostart tab.
+: >"$FIX/pm.log"
+check 'restore debloat covers autostart full' 'ok' "$(sh "$CTL" restore-debloat 2>&1)"
+has 'restore debloat enables autostart full pkg' 'enable com.other' "$(cat "$FIX/pm.log" 2>/dev/null)"
 check 'autostart full enable' 'ok' "$(sh "$CTL" autostart-enable com.other 2>&1)"
 has 'pm enable package' 'enable --user 0 com.other' "$(cat "$FIX/pm.log" 2>/dev/null)"
 has 'autostart full enabled flag' 'P|com.other|1|1|0|0|0|1|0' "$(sh "$CTL" autostart 2>&1)"
