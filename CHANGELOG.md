@@ -1,3 +1,23 @@
+## v2.4.19 (2026-12-28)
+
+- docs(changelog): record the review fixes under Unreleased
+- docs: fix task cache lifetime and document remove exclusions/BT persist
+- fix(ui): use vm.* as the empty vm_fail_key fallback
+- feat(action): show Tasks status in the Action button output
+- fix(zram): keep LMKD_AUTO_START when restoring lmkd
+- fix(bt): restart Bluetooth on restore when properties changed
+- fix(ci): widen versionCode formula to avoid collisions
+- fix(zram): restart lmkd on restore only when something changed
+- fix(hosts): import every host from multi-host block lines
+- fix(hosts): report subscription fetch failures instead of ok
+- fix(locks): break locks left over from a previous boot
+- fix(tasks): parse Android u<user>_a<app> uid names correctly
+- fix(tasks): back up autostart full-disable in debloat.bak
+- fix(zram): roll back to the saved state when apply fails after swapoff
+- fix(zram): apply a priority-only change instead of reporting ok
+- feat(uninstall): restore hosts and debloat on module removal
+- fix(uninstall): re-enable globbing after sourcing notif-lib.sh
+
 ## v2.4.18 (2026-12-24)
 
 - feat(notif): manual restore target selection
