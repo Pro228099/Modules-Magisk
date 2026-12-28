@@ -32,6 +32,7 @@ hostsctl — управление systemless hosts
   apply                      применить сейчас (bind mount), если нужно
   pause                      временно отключить блокировку, сохранив список
   resume                     включить блокировку обратно
+  uninstall                  убрать блоки и пометить наш hosts-модуль на удаление
   subs-list                  подписки: url<TAB>доменов<TAB>cached
   subs-add <url>             добавить подписку и загрузить
   subs-remove <url>          удалить подписку
@@ -341,6 +342,27 @@ fn valid_subs_domain(domain: &str) -> bool {
 
 fn module_dir_of(target: &Path) -> Option<PathBuf> {
     target.parent()?.parent()?.parent().map(Path::to_path_buf)
+}
+
+/// True only for the hosts module this tool created itself (see
+/// `ensure_target`). Foreign hosts providers must never be removed.
+fn module_is_ours(target: &Path) -> bool {
+    let Some(dir) = module_dir_of(target) else {
+        return false;
+    };
+    let Some(text) = sys::read_to_string(&dir.join("module.prop")) else {
+        return false;
+    };
+    let mut id = String::new();
+    let mut author = String::new();
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("id=") {
+            id = value.trim().to_string();
+        } else if let Some(value) = line.strip_prefix("author=") {
+            author = value.trim().to_string();
+        }
+    }
+    id == "hosts" && author == "Modules Magisk"
 }
 
 fn current_version_code() -> u64 {
@@ -693,6 +715,30 @@ fn cmd_resume(env: &Env) -> Result<i32> {
     write_blocks(env, &target, &manual, &subs)?;
     let _ = fs::remove_file(&env.pause_flag);
     let _ = fs::remove_file(&env.pause_file);
+    println!("ok");
+    Ok(0)
+}
+
+fn cmd_uninstall(env: &Env) -> Result<i32> {
+    let target = find_existing_target(env);
+    if env.pause_flag.is_file() {
+        // While paused the marker sections already live in paused.blocks, so
+        // the live file has nothing left to remove.
+        let _ = fs::remove_file(&env.pause_flag);
+        let _ = fs::remove_file(&env.pause_file);
+    } else if let Some(target) = &target {
+        if target.is_file() {
+            write_blocks(env, target, &[], &[])?;
+        }
+    }
+    if let Some(target) = &target {
+        if module_is_ours(target) {
+            if let Some(dir) = module_dir_of(target) {
+                // The manager removes the module on the next reboot.
+                let _ = sys::write_atomic(&dir.join("remove"), b"");
+            }
+        }
+    }
     println!("ok");
     Ok(0)
 }
@@ -1780,6 +1826,7 @@ pub fn run(args: &[String]) -> Result<i32> {
             | "import"
             | "pause"
             | "resume"
+            | "uninstall"
             | "subs-add"
             | "subs-remove"
             | "subs-clear"
@@ -1825,6 +1872,7 @@ pub fn run(args: &[String]) -> Result<i32> {
         "apply" => cmd_apply(&env),
         "pause" => cmd_pause(&env),
         "resume" => cmd_resume(&env),
+        "uninstall" => cmd_uninstall(&env),
         "subs-list" => cmd_subs_list(&env),
         "subs-add" => cmd_subs_add(&env, arg(0)),
         "subs-remove" => cmd_subs_remove(&env, arg(0)),

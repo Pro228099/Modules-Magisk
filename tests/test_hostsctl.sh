@@ -295,6 +295,40 @@ eq "$(jget "$(ctl status)" paused)" 0 "status resumed without snapshot"
 has "$(cat "$file")" "0.0.0.0 keep-on-resume.example.com" "resume without snapshot keeps blocks"
 ctl remove-domain keep-on-resume.example.com >/dev/null
 
+# --- uninstall: drop both marker sections, keep foreign lines, mark our module ---
+ctl add block gone-on-uninstall.example.com >/dev/null
+printf '10.0.0.1 foreign.example.com\n' >> "$file"
+ctl uninstall >/dev/null
+hasnt "$(cat "$file")" "# >>> modules_magisk >>>" "uninstall removes manual markers"
+hasnt "$(cat "$file")" "# >>> modules_magisk subs >>>" "uninstall removes subs markers"
+hasnt "$(cat "$file")" "gone-on-uninstall.example.com" "uninstall removes managed blocks"
+has "$(cat "$file")" "10.0.0.1 foreign.example.com" "uninstall keeps foreign lines"
+check_remove=0
+[ -f "$TMP/data/adb/modules/hosts/remove" ] && check_remove=1
+eq "$check_remove" 1 "uninstall marks our hosts module for removal"
+
+# A foreign hosts provider (different author) is cleaned but never removed.
+FOREIGN=$TMP/foreign
+mkdir -p "$FOREIGN/modules/hosts/system/etc"
+printf 'id=hosts\nname=Other Hosts\nauthor=Someone Else\n' > "$FOREIGN/modules/hosts/module.prop"
+printf '127.0.0.1 localhost\n# >>> modules_magisk >>>\n0.0.0.0 foreign-block.example.com\n# <<< modules_magisk <<<\n' > "$FOREIGN/modules/hosts/system/etc/hosts"
+HOSTS_ADB_DIR="$FOREIGN" sh "$CTL" uninstall >/dev/null
+hasnt "$(cat "$FOREIGN/modules/hosts/system/etc/hosts")" "foreign-block.example.com" "uninstall cleans foreign provider blocks"
+check_foreign=0
+[ -f "$FOREIGN/modules/hosts/remove" ] && check_foreign=1
+eq "$check_foreign" 0 "uninstall does not remove a foreign provider"
+has "$(cat "$FOREIGN/modules/hosts/module.prop")" "author=Someone Else" "uninstall keeps foreign module.prop"
+
+# --- uninstall while paused just drops the pause snapshot ---
+ctl add block paused-uninstall.example.com >/dev/null
+ctl pause >/dev/null
+hasnt "$(cat "$file")" "# >>> modules_magisk >>>" "paused before uninstall"
+ctl uninstall >/dev/null
+eq "$(jget "$(ctl status)" paused)" 0 "uninstall clears pause flag"
+check_paused=0
+[ -f "$TMP/data/adb/modules_magisk/hosts/paused.blocks" ] && check_paused=1
+eq "$check_paused" 0 "uninstall drops paused.blocks"
+
 ctl subs-remove "file://$TMP/list.txt" >/dev/null
 eq "$(ctl subs-list)" "" "subs-list empty after remove"
 hasnt "$(cat "$file")" "0.0.0.0 tracker.sub.example" "subs block removed"

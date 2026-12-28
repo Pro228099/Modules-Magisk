@@ -142,6 +142,18 @@ EOF
 #!/bin/sh
 exit 0
 EOF
+  cat >"$work/module/bin/hostsctl" <<'EOF'
+#!/bin/sh
+printf 'hosts\n' >>"$MODULES_MAGISK_DATA_DIR/../calls.log"
+: >"$MODULES_MAGISK_DATA_DIR/hosts.called"
+exit 0
+EOF
+  cat >"$work/module/bin/taskctl" <<'EOF'
+#!/bin/sh
+printf 'tasks\n' >>"$MODULES_MAGISK_DATA_DIR/../calls.log"
+: >"$MODULES_MAGISK_DATA_DIR/tasks.called"
+exit 0
+EOF
   cat >"$work/module/bin/mmctl" <<'EOF'
 #!/bin/sh
 exit 0
@@ -149,6 +161,10 @@ EOF
   chmod +x "$work/module/bin/mmctl"
   NSS_DATA_DIR="$work/data/notifications" NSS_MMCTL_BIN="$work/module/bin/mmctl" \
     MODULES_MAGISK_DATA_DIR="$work/data" sh "$work/module/uninstall.sh" >/dev/null 2>&1
+  has 'uninstall calls hostsctl' 'hosts' "$(cat "$work/calls.log" 2>/dev/null)"
+  has 'uninstall calls taskctl' 'tasks' "$(cat "$work/calls.log" 2>/dev/null)"
+  check "$label hostsctl ran before data removal" 0 "$([ -f "$work/data/hosts.called" ] && echo 1 || echo 0)"
+  check "$label taskctl ran before data removal" 0 "$([ -f "$work/data/tasks.called" ] && echo 1 || echo 0)"
 }
 
 run_uninstall uninstall_fail 1

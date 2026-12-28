@@ -22,6 +22,7 @@ taskctl — task manager
   disable <package>    pm disable-user (protected refused, backed up)
   enable <package>     pm enable
   restore-debloat      re-enable every package in the backup
+  restore-all          restore-debloat + autostart-enable for every backup
   autostart            self-start apps: P|package|boot|job|alarm|disabled|persistent|allow|protected
   autostart-disable <pkg> block background jobs/alarms + boot receivers
   autostart-disable-full <pkg> fully disable the app (pm disable-user)
@@ -790,7 +791,7 @@ fn cmd_enable(env: &Env, pkg: &str) -> Result<i32> {
     Ok(0)
 }
 
-fn cmd_restore_debloat(env: &Env) -> Result<i32> {
+fn restore_debloat(env: &Env) {
     if env.debloat_bak.exists() {
         for pkg in read_lines(&env.debloat_bak) {
             if !pkg.is_empty() {
@@ -799,6 +800,10 @@ fn cmd_restore_debloat(env: &Env) -> Result<i32> {
         }
         let _ = sys::write_atomic(&env.debloat_bak, b"");
     }
+}
+
+fn cmd_restore_debloat(env: &Env) -> Result<i32> {
+    restore_debloat(env);
     println!("ok");
     Ok(0)
 }
@@ -1072,7 +1077,7 @@ fn cmd_autostart_disable(env: &Env, pkg: &str) -> Result<i32> {
     Ok(0)
 }
 
-fn cmd_autostart_enable(env: &Env, pkg: &str) -> Result<i32> {
+fn autostart_enable_impl(env: &Env, pkg: &str) -> Result<()> {
     validate_pkg(pkg)?;
     if read_lines(&env.autostart_full_bak)
         .iter()
@@ -1138,6 +1143,40 @@ fn cmd_autostart_enable(env: &Env, pkg: &str) -> Result<i32> {
         let _ = succeeds(&env.pm_bin, &["enable", "--user", "0", &component]);
     }
     remove_prefix_line(&env.autostart_comp_bak, pkg);
+    Ok(())
+}
+
+fn cmd_autostart_enable(env: &Env, pkg: &str) -> Result<i32> {
+    autostart_enable_impl(env, pkg)?;
+    println!("ok");
+    Ok(0)
+}
+
+fn cmd_restore_all(env: &Env) -> Result<i32> {
+    restore_debloat(env);
+    let mut seen = HashSet::new();
+    let mut pkgs: Vec<String> = Vec::new();
+    for path in [
+        &env.autostart_appop_bak,
+        &env.autostart_comp_bak,
+        &env.autostart_extra_bak,
+    ] {
+        for line in read_lines(path) {
+            if let Some(first) = line.split('|').next() {
+                if !first.is_empty() && seen.insert(first.to_string()) {
+                    pkgs.push(first.to_string());
+                }
+            }
+        }
+    }
+    for line in read_lines(&env.autostart_full_bak) {
+        if !line.is_empty() && seen.insert(line.clone()) {
+            pkgs.push(line);
+        }
+    }
+    for pkg in pkgs {
+        let _ = autostart_enable_impl(env, &pkg);
+    }
     println!("ok");
     Ok(0)
 }
@@ -1216,6 +1255,7 @@ pub fn run(args: &[String]) -> Result<i32> {
         "disable" => cmd_disable(&env, arg(0)),
         "enable" => cmd_enable(&env, arg(0)),
         "restore-debloat" => cmd_restore_debloat(&env),
+        "restore-all" => cmd_restore_all(&env),
         "autostart" => cmd_autostart(&env),
         "autostart-disable" => cmd_autostart_disable(&env, arg(0)),
         "autostart-disable-full" => cmd_autostart_disable_full(&env, arg(0)),

@@ -328,5 +328,24 @@ check 'autostart full enable' 'ok' "$(sh "$CTL" autostart-enable com.other 2>&1)
 has 'pm enable package' 'enable --user 0 com.other' "$(cat "$FIX/pm.log" 2>/dev/null)"
 has 'autostart full enabled flag' 'P|com.other|1|1|0|0|0|1|0' "$(sh "$CTL" autostart 2>&1)"
 
+# --- restore-all: debloat backup + every autostart backup in one shot ---
+printf 'com.other.system\n' >"$TMP/tasks/debloat.bak"
+printf 'com.other\n' >"$TMP/tasks/autostart.full"
+printf 'com.app|allow\n' >"$TMP/tasks/autostart.appops"
+printf 'com.app|com.app/.BootReceiver\n' >"$TMP/tasks/autostart.components"
+printf 'com.app|allow|active|0\n' >"$TMP/tasks/autostart.extra"
+: >"$FIX/pm.log"
+: >"$FIX/cmd.log"
+check 'restore-all ok' 'ok' "$(sh "$CTL" restore-all 2>&1)"
+has 'restore-all enables debloat pkg' 'enable com.other.system' "$(cat "$FIX/pm.log" 2>/dev/null)"
+has 'restore-all enables full pkg' 'enable --user 0 com.other' "$(cat "$FIX/pm.log" 2>/dev/null)"
+has 'restore-all restores appop' 'appops set com.app RUN_ANY_IN_BACKGROUND allow' "$(cat "$FIX/cmd.log" 2>/dev/null)"
+has 'restore-all re-enables component' 'enable --user 0 com.app/.BootReceiver' "$(cat "$FIX/pm.log" 2>/dev/null)"
+check 'restore-all clears debloat backup' '' "$(cat "$TMP/tasks/debloat.bak" 2>/dev/null)"
+check 'restore-all clears full backup' '' "$(cat "$TMP/tasks/autostart.full" 2>/dev/null)"
+check 'restore-all clears appops backup' '' "$(cat "$TMP/tasks/autostart.appops" 2>/dev/null)"
+check 'restore-all clears components backup' '' "$(cat "$TMP/tasks/autostart.components" 2>/dev/null)"
+check 'restore-all clears extra backup' '' "$(cat "$TMP/tasks/autostart.extra" 2>/dev/null)"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

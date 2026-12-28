@@ -40,6 +40,16 @@ if [ -f "$MODDIR/bin/zramctl" ]; then
   sh "$MODDIR/bin/zramctl" uninstall >/dev/null 2>&1
 fi
 
+# Hosts: убрать маркерные блоки и пометить наш hosts-модуль на удаление.
+if [ -f "$MODDIR/bin/hostsctl" ]; then
+  sh "$MODDIR/bin/hostsctl" uninstall >/dev/null 2>&1
+fi
+
+# Задачи: вернуть отключённые приложения и автозапуск.
+if [ -f "$MODDIR/bin/taskctl" ]; then
+  sh "$MODDIR/bin/taskctl" restore-all >/dev/null 2>&1
+fi
+
 if [ "$dns_failed" = 1 ] && [ -d "$DATA_DIR/dns" ]; then
   # Keep dns/ so the restore can be retried; remove everything else.
   for _entry in "$DATA_DIR"/* "$DATA_DIR"/.[!.]* "$DATA_DIR"/..?*; do
