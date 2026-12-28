@@ -424,11 +424,19 @@ check 'lmkd fail key' LMKD_USE_PSI "$(get lmkd_fail_key)"
 printf 'true' >"$PROPS/ro.lmk.use_psi"
 check 'lmkd restart called' 1 "$(calls | grep -c 'setprop ctl.restart lmkd')"
 check 'lmkd original saved empty' 1 "$(grep -c '^ro.lmk.use_psi=$' "$TMP/data/lmkd.original" 2>/dev/null)"
+clear_calls
 check 'lmkd restore ok' ok "$(sh "$CTL" lmkd-restore 2>&1)"
+check 'lmkd restore restarts after changes' 1 "$(calls | grep -c 'setprop ctl.restart lmkd')"
 check 'lmkd prop restored' 0 "$([ -f "$PROPS/ro.lmk.use_psi" ] && echo 1 || echo 0)"
 check 'lmkd disabled after restore' false "$(get lmkd_enabled)"
 check 'lmkd auto_start off after restore' false "$(get lmkd_auto_start)"
 check 'lmkd original removed' 0 "$([ -f "$TMP/data/lmkd.original" ] && echo 1 || echo 0)"
+
+# Without lmkd.original there is nothing to restore, so lmkd must not restart.
+printf 'running\n' >"$PROPS/init.svc.lmkd"
+clear_calls
+check 'lmkd restore without original ok' ok "$(sh "$CTL" lmkd-restore 2>&1)"
+check 'lmkd restore without original no restart' 0 "$(calls | grep -c 'setprop ctl.restart lmkd')"
 
 # --- LMKD boot ---
 sh "$CTL" lmkd-preset light >/dev/null

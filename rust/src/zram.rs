@@ -1009,6 +1009,7 @@ fn lmkd_save_original(env: &Env, settings: &Settings) -> Result<()> {
 }
 
 fn lmkd_restore_impl(env: &Env) -> bool {
+    let mut restored = false;
     if let Some(text) = sys::read_to_string(&env.lmkd_orig) {
         let mut failed = false;
         for line in text.lines() {
@@ -1018,7 +1019,9 @@ fn lmkd_restore_impl(env: &Env) -> bool {
             if prop.is_empty() {
                 continue;
             }
-            if !lmkd_setprop(env, prop, value) {
+            if lmkd_setprop(env, prop, value) {
+                restored = true;
+            } else {
                 failed = true;
             }
         }
@@ -1028,10 +1031,14 @@ fn lmkd_restore_impl(env: &Env) -> bool {
         }
         let _ = fs::remove_file(&env.lmkd_orig);
     }
-    if lmkd_running(env) {
-        lmkd_restart(env);
+    if restored {
+        if lmkd_running(env) {
+            lmkd_restart(env);
+        }
+        log(env, "lmkd restored");
+    } else {
+        log(env, "no saved lmkd properties to restore");
     }
-    log(env, "lmkd restored");
     true
 }
 
