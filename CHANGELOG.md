@@ -39,6 +39,15 @@
 
 ## Unreleased
 
+- fix(uninstall): `set +f` после `notif-lib.sh` — очистка данных снова работает; удаление модуля снимает hosts-блоки и возвращает отключённые приложения (`hostsctl uninstall`, `taskctl restore-all`)
+- fix(zram): смена `PRIORITY` применяется (swapoff + swapon -p), неудачный apply откатывается к сохранённому состоянию, `lmkd-restore` не перезапускает lmkd без файла и не трогает `LMKD_AUTO_START`
+- fix(tasks): «Восстановить все» покрывает выключение из «Автозапуска»; uid `u0_a123`/`u0_i5` разбираются верно
+- fix(locks): boot_id в локах notif/zram/icon-boot — лок с прошлой загрузки больше не висит из-за переиспользованного pid; icon-boot ждёт pid и пишет маркер только после успеха
+- fix(hosts): подписки сообщают об ошибках загрузки (`updated=N failed=M`), импорт берёт все хосты из строки
+- fix(bt): `restore` перезапускает Bluetooth, если свойства изменились и BT включён
+- fix(ci): versionCode = MAJOR*1000000+MINOR*10000+PATCH, текущий код 2040018
+- feat(action): статус Tasks в Action
+- docs: кэш задач — час; `remove` добавляет исключение подписки; persist AVRCP переживает ребут
 - feat(backend): модуль только arm64 (aarch64), установщик отсекает 32-битные устройства
 - fix(hosts): non-blocking FileLock с retry ~5s и busy/exit 3 (hosts и bt)
 - fix(hosts): JSON unescape для update.json
