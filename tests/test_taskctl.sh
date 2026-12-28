@@ -200,6 +200,15 @@ has() {
     *) fail=$((fail + 1)); printf 'FAIL %s: missing [%s]\n' "$desc" "$needle" ;;
   esac
 }
+hasnt() {
+  desc=$1
+  needle=$2
+  hay=$3
+  case "$hay" in
+    *"$needle"*) fail=$((fail + 1)); printf 'FAIL %s: unexpected [%s]\n' "$desc" "$needle" ;;
+    *) pass=$((pass + 1)); printf 'PASS %s\n' "$desc" ;;
+  esac
+}
 
 out=$(sh "$CTL" list 2>&1)
 has 'list: com.app grouped' 'A|com.app|150000|2|1|foreground|0|100|pss' "$out"
@@ -241,6 +250,25 @@ has 'appinfo called am' 'APPLICATION_DETAILS_SETTINGS' "$(cat "$FIX/am.log" 2>/d
 # Fallback to ps when dumpsys meminfo is unavailable.
 out=$(TASK_MEMINFO_BIN="$BIN/false" sh "$CTL" list 2>&1)
 has 'ps fallback: metric rss' 'A|com.app|120|2|1|foreground|0|100|rss' "$out"
+
+# UID map from `ps -A -o PID,USER` must parse u<user>_a<app> and u<user>_i<app>.
+USERPROC=$TMP/procuser
+cp -R "$PROC" "$USERPROC"
+printf 'Uid:\t99999\t99999\t99999\t99999\n' >"$USERPROC/100/status"
+printf 'Uid:\t99999\t99999\t99999\t99999\n' >"$USERPROC/101/status"
+cat >"$BIN/psuser" <<'EOF'
+#!/bin/sh
+case "$*" in
+  *"PID,UID"*) printf 'PID UID\n' ;;
+  *"PID,USER"*) printf 'PID USER\n100 u0_a123\n101 u0_i5\n200 root\n300 system\n' ;;
+  *) cat "$TASK_TEST_FIX/ps.txt" ;;
+esac
+EOF
+chmod +x "$BIN/psuser"
+out=$(TASK_PS_BIN="$BIN/psuser" TASK_PROC_DIR="$USERPROC" sh "$CTL" list 2>&1)
+has 'uid map u0_a123' '|10123' "$out"
+has 'uid map u0_i5' '|90005' "$out"
+hasnt 'uid map avoids proc fallback' '99999' "$out"
 
 # --- debloat ---
 out=$(sh "$CTL" packages 2>&1)

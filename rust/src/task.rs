@@ -320,6 +320,30 @@ fn extract_ps_default(env: &Env) -> Vec<RawProc> {
     out
 }
 
+fn uid_from_user(user: &str) -> Option<String> {
+    if !user.is_empty() && user.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(user.to_string());
+    }
+    if let Some(rest) = user.strip_prefix('u') {
+        // Android user names look like u<user>_a<app> or u<user>_i<app>.
+        let (user_part, rest_part) = rest.split_once('_')?;
+        let user_id = user_part.parse::<u64>().ok()?;
+        let mut chars = rest_part.chars();
+        let kind = chars.next()?;
+        let app_id = chars.as_str().parse::<u64>().ok()?;
+        return match kind {
+            'a' => Some((user_id * 100_000 + 10_000 + app_id).to_string()),
+            'i' => Some((user_id * 100_000 + 90_000 + app_id).to_string()),
+            _ => None,
+        };
+    }
+    match user {
+        "root" => Some("0".to_string()),
+        "system" => Some("1000".to_string()),
+        _ => None,
+    }
+}
+
 fn build_uid_map(env: &Env) -> HashMap<String, String> {
     let mut map = HashMap::new();
     let text = run_capture(&env.ps_bin, &["-A", "-o", "PID,UID"]);
@@ -341,31 +365,7 @@ fn build_uid_map(env: &Env) -> HashMap<String, String> {
         if fields.len() < 2 || !fields[0].bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
-        let user = fields[1];
-        let uid = if user.bytes().all(|b| b.is_ascii_digit()) {
-            Some(user.to_string())
-        } else if let Some(rest) = user.strip_prefix('u') {
-            let mut parts = rest.split('_');
-            let user_id = parts.next().and_then(|value| value.parse::<u64>().ok());
-            let kind = parts.next().unwrap_or("");
-            let app_id = parts.next().and_then(|value| value.parse::<u64>().ok());
-            match (user_id, kind, app_id) {
-                (Some(user_id), "a", Some(app_id)) => {
-                    Some((user_id * 100_000 + 10_000 + app_id).to_string())
-                }
-                (Some(user_id), "i", Some(app_id)) => {
-                    Some((user_id * 100_000 + 90_000 + app_id).to_string())
-                }
-                _ => None,
-            }
-        } else if user == "root" {
-            Some("0".to_string())
-        } else if user == "system" {
-            Some("1000".to_string())
-        } else {
-            None
-        };
-        if let Some(uid) = uid {
+        if let Some(uid) = uid_from_user(fields[1]) {
             map.insert(fields[0].to_string(), uid);
         }
     }
@@ -1276,5 +1276,23 @@ pub fn run(args: &[String]) -> Result<i32> {
             eprintln!("{USAGE}");
             Ok(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::uid_from_user;
+
+    #[test]
+    fn maps_android_user_names_to_uids() {
+        assert_eq!(uid_from_user("u0_a123").as_deref(), Some("10123"));
+        assert_eq!(uid_from_user("u0_i5").as_deref(), Some("90005"));
+        assert_eq!(uid_from_user("u10_a0").as_deref(), Some("1010000"));
+        assert_eq!(uid_from_user("10123").as_deref(), Some("10123"));
+        assert_eq!(uid_from_user("root").as_deref(), Some("0"));
+        assert_eq!(uid_from_user("system").as_deref(), Some("1000"));
+        assert_eq!(uid_from_user("u0_x1"), None);
+        assert_eq!(uid_from_user("u0_a"), None);
+        assert_eq!(uid_from_user("u_a1"), None);
     }
 }
