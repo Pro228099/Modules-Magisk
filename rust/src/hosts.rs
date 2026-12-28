@@ -1407,28 +1407,28 @@ fn cmd_import(env: &Env, kind: &str, payload: &str) -> Result<i32> {
             continue;
         }
         if kind == "block" {
-            let mut tokens = line.split_whitespace();
-            let first = tokens.next().unwrap_or("");
-            // Accept both "domain" and "ip domain" (README documents both).
-            let candidate = if valid_ip(first) {
-                match tokens.next() {
-                    Some(second) => second,
-                    None => {
-                        skipped += 1;
-                        continue;
-                    }
-                }
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            // Accept "domain", "ip domain" and "ip host1 host2" lines.
+            let first_is_ip = tokens.first().map(|token| valid_ip(token)).unwrap_or(false);
+            let hosts: &[&str] = if first_is_ip {
+                &tokens[1..]
             } else {
-                first
+                &tokens[..]
             };
-            let host = normalize_domain(candidate);
-            if !valid_domain(&host) || seen.contains(&host) {
+            if hosts.is_empty() {
                 skipped += 1;
                 continue;
             }
-            seen.insert(host.clone());
-            entries.push(("0.0.0.0".to_string(), host));
-            added += 1;
+            for candidate in hosts {
+                let host = normalize_domain(candidate);
+                if !valid_domain(&host) || seen.contains(&host) {
+                    skipped += 1;
+                    continue;
+                }
+                seen.insert(host.clone());
+                entries.push(("0.0.0.0".to_string(), host));
+                added += 1;
+            }
         } else {
             let Some(index) = line.find(char::is_whitespace) else {
                 skipped += 1;

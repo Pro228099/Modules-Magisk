@@ -127,6 +127,17 @@ out=$(ctl import map "$b64")
 has "$out" "added=2" "import map count"
 has "$(ctl list)" "$(printf 'M\t10.0.0.9\ta.example.net')" "import map entry"
 
+# Multi-host block lines import every host, not just the first one.
+b64=$(printf '0.0.0.0 mh1.example.net mh2.example.net\nmh3.example.net mh4.example.net\n0.0.0.0 dup.example.net dup.example.net\n' | base64 | tr -d '\n')
+out=$(ctl import block "$b64")
+has "$out" "added=5" "import multi-host added"
+has "$out" "skipped=1" "import multi-host dedupe skipped"
+has "$(ctl list)" "mh1.example.net" "import multi-host first"
+has "$(ctl list)" "mh2.example.net" "import multi-host second"
+has "$(ctl list)" "mh3.example.net" "import multi-host plain first"
+has "$(ctl list)" "mh4.example.net" "import multi-host plain second"
+eq "$(ctl list | grep -c 'dup.example.net')" 1 "import multi-host duplicate once"
+
 # --- очистка ---
 ctl clear block >/dev/null
 hasnt "$(ctl list)" "$(printf 'B\t')" "clear block removes B"
