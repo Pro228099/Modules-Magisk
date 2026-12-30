@@ -1,3 +1,7 @@
+## v2.4.21 (2026-12-30)
+
+- feat(notif): add a with-sound restore mode
+
 ## v2.4.20 (2026-12-30)
 
 - feat(debloat): package knowledge base and batch disabling
