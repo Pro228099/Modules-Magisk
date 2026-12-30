@@ -1,3 +1,11 @@
+## v2.4.20 (2026-12-30)
+
+- feat(debloat): package knowledge base and batch disabling
+- feat(hosts): file import, subtree exclusions and a status cache
+- feat(ui): live status chips on the home cards
+- feat(notif): sleep until the next schedule transition
+- refactor(locks): use flock for notifications and zram locks
+
 ## v2.4.19 (2026-12-28)
 
 - docs(changelog): record the review fixes under Unreleased
