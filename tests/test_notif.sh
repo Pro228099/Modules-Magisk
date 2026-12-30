@@ -227,6 +227,19 @@ check 'restore vibrate ends in vibrate' '1' "$NSS_TEST_RINGER"
 check 'restore vibrate turns dnd off' '0' "$NSS_TEST_DND"
 check 'restore vibrate removes state' '0' "$([ -f "$NSS_STATE" ] && printf '1' || printf '0')"
 
+# 10a2. restore_mode=sound turns DND off and returns the ringer to normal.
+reset_env
+write_config 'restore=1' 'restore_mode=sound' 'rule=1|1|09:00|17:00|2|0'
+NSS_TEST_DND=1
+NSS_TEST_RINGER=1
+NSS_TEST_NOW_MIN=600
+nss_tick
+check 'restore sound applies dnd' '2' "$NSS_TEST_DND"
+NSS_TEST_NOW_MIN=1200
+nss_tick
+check 'restore sound ends with normal ringer' '2' "$NSS_TEST_RINGER"
+check 'restore sound turns dnd off' '0' "$NSS_TEST_DND"
+
 # 10b. restore_mode=silent returns the ringer to silent.
 reset_env
 write_config 'restore=1' 'restore_mode=silent' 'rule=1|1|09:00|17:00|0|3'

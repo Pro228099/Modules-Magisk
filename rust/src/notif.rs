@@ -195,6 +195,7 @@ fn parse_rule(line: &str) -> Option<Rule> {
 enum RestoreMode {
     #[default]
     Baseline,
+    Sound,
     Vibrate,
     Silent,
     Priority,
@@ -205,6 +206,7 @@ impl RestoreMode {
     fn parse(value: &str) -> Option<Self> {
         match value {
             "baseline" => Some(Self::Baseline),
+            "sound" => Some(Self::Sound),
             "vibrate" => Some(Self::Vibrate),
             "silent" => Some(Self::Silent),
             "priority" => Some(Self::Priority),
@@ -216,6 +218,7 @@ impl RestoreMode {
     fn as_str(self) -> &'static str {
         match self {
             Self::Baseline => "baseline",
+            Self::Sound => "sound",
             Self::Vibrate => "vibrate",
             Self::Silent => "silent",
             Self::Priority => "priority",
@@ -228,6 +231,7 @@ impl RestoreMode {
     fn pair(self) -> Option<(u8, u8)> {
         match self {
             Self::Baseline => None,
+            Self::Sound => Some((0, 3)),
             Self::Vibrate => Some((0, 2)),
             Self::Silent => Some((0, 1)),
             Self::Priority => Some((1, 0)),
@@ -1895,6 +1899,7 @@ mod tests {
     #[test]
     fn maps_restore_modes_to_pairs() {
         assert_eq!(RestoreMode::Baseline.pair(), None);
+        assert_eq!(RestoreMode::Sound.pair(), Some((0, 3)));
         assert_eq!(RestoreMode::Vibrate.pair(), Some((0, 2)));
         assert_eq!(RestoreMode::Silent.pair(), Some((0, 1)));
         assert_eq!(RestoreMode::Priority.pair(), Some((1, 0)));
@@ -1902,6 +1907,10 @@ mod tests {
         assert_eq!(
             RestoreMode::parse("silent").map(RestoreMode::as_str),
             Some("silent")
+        );
+        assert_eq!(
+            RestoreMode::parse("sound").map(RestoreMode::as_str),
+            Some("sound")
         );
         assert_eq!(RestoreMode::parse("bogus"), None);
     }

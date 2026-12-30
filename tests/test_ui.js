@@ -256,6 +256,9 @@ t('notifications legacy alarms map to priority', () => {
 t('notifications parse restore_mode', () => {
   assert.strictEqual(notif.parseConfig('restore=1\nrestore_mode=vibrate\n').restoreMode, 'vibrate');
 });
+t('notifications parse restore_mode sound', () => {
+  assert.strictEqual(notif.parseConfig('restore=1\nrestore_mode=sound\n').restoreMode, 'sound');
+});
 t('notifications parse restore_mode default', () => {
   assert.strictEqual(notif.parseConfig('restore=1\n').restoreMode, 'baseline');
 });
@@ -267,6 +270,12 @@ t('notifications serialize restore_mode round-trip', () => {
   const text = notif.serialize(cfg);
   assert.ok(text.indexOf('restore_mode=silent\n') >= 0);
   assert.strictEqual(notif.parseConfig(text).restoreMode, 'silent');
+});
+t('notifications serialize restore_mode sound round-trip', () => {
+  const cfg = { enabled: true, lang: 'ru', restore: true, restoreMode: 'sound', rules: [] };
+  const text = notif.serialize(cfg);
+  assert.ok(text.indexOf('restore_mode=sound\n') >= 0);
+  assert.strictEqual(notif.parseConfig(text).restoreMode, 'sound');
 });
 t('notifications serialize default restore_mode', () => {
   const cfg = { enabled: true, lang: 'ru', restore: true, rules: [] };

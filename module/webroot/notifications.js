@@ -51,6 +51,7 @@
       restoreHint: 'После окончания расписания вернуть DND и звонок как было.',
       restoreModeLabel: 'Состояние после расписания',
       restoreModeBaseline: 'Как было',
+      restoreModeSound: 'Со звуком',
       restoreModeVibrate: 'Вибрация',
       restoreModeSilent: 'Беззвучно',
       restoreModePriority: 'Приоритетные',
@@ -126,6 +127,7 @@
       restoreHint: 'After the schedule ends, restore DND and ringer as they were.',
       restoreModeLabel: 'State after schedule',
       restoreModeBaseline: 'As before',
+      restoreModeSound: 'With sound',
       restoreModeVibrate: 'Vibrate',
       restoreModeSilent: 'Silent',
       restoreModePriority: 'Priority',
@@ -260,7 +262,7 @@
         parsed.restore = line.slice(8) !== '0';
       } else if (line.indexOf('restore_mode=') === 0) {
         var restoreMode = line.slice(13);
-        if (['baseline', 'vibrate', 'silent', 'priority', 'total'].indexOf(restoreMode) >= 0) {
+        if (['baseline', 'sound', 'vibrate', 'silent', 'priority', 'total'].indexOf(restoreMode) >= 0) {
           parsed.restoreMode = restoreMode;
         }
       } else if (line.indexOf('enabled=') === 0) {
