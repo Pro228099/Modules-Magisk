@@ -580,70 +580,41 @@ check 'failed apply exits 1' 1 "$rc"
 check 'rollback restores disksize' 5947523072 "$(cat "$SYS/disksize")"
 check 'rollback logged' 1 "$(sh "$CTL" log 500 | grep -c 'rollback')"
 
-# --- lock: a live pid blocks mutating commands ---
-mkdir -p "$TMP/data/zram.lock"
-printf '%s\n' "$$" >"$TMP/data/zram.lock/pid"
-if ZRAM_LOCK_TRIES=2 sh "$CTL" set ENABLED true >/dev/null 2>&1; then
-  fail=$((fail + 1)); printf 'FAIL lock blocked mutating command\n'
-else
-  pass=$((pass + 1)); printf 'PASS lock blocked mutating command\n'
-fi
+# --- lock: flock held by a live process blocks mutating commands ---
 rm -rf "$TMP/data/zram.lock"
-
-# --- lock: a directory without pid is not broken before the retry budget ---
-mkdir -p "$TMP/data/zram.lock"
-rm -f "$TMP/data/zram.lock/pid"
-ZRAM_LOCK_TRIES=2 sh "$CTL" set ENABLED true >/dev/null 2>&1 &
-lock_waiter=$!
-sleep 0.05
-check 'pid-less lock kept during budget' 1 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
-check 'pid-less lock has no pid during budget' '' "$(cat "$TMP/data/zram.lock/pid" 2>/dev/null)"
-if wait "$lock_waiter"; then
-  pass=$((pass + 1)); printf 'PASS pid-less lock broken after budget\n'
-else
-  fail=$((fail + 1)); printf 'FAIL pid-less lock not broken after budget\n'
-fi
-check 'pid-less lock released after budget' 0 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
-
-# --- lock: after the budget the lock is recreated with our pid ---
-sh "$CTL" set SIZE_MB 4096 >/dev/null
-mkdir -p "$TMP/data/zram.lock"
-rm -f "$TMP/data/zram.lock/pid"
-ZRAM_POST_CHECK_DELAY=1 ZRAM_LOCK_TRIES=3 sh "$CTL" apply >/dev/null 2>&1 &
+rm -f "$TMP/data/zram.flock"
+flock -F -x "$TMP/data/zram.flock" sleep 5 &
 lock_holder=$!
-lock_pid=''
-i=0
-while [ "$i" -lt 80 ]; do
-  lock_pid=$(cat "$TMP/data/zram.lock/pid" 2>/dev/null)
-  [ -n "$lock_pid" ] && break
-  sleep 0.05
-  i=$((i + 1))
-done
-check 'pid-less lock recreated with our pid' "$lock_holder" "$lock_pid"
-wait "$lock_holder"
-check 'pid-less lock released after apply' 0 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
+sleep 0.3
+out=$(ZRAM_LOCK_TRIES=2 sh "$CTL" set ENABLED true 2>&1 >/dev/null)
+lock_rc=$?
+check 'live flock blocks mutating command' 3 "$lock_rc"
+check 'live flock prints busy' 1 "$(printf '%s\n' "$out" | grep -c 'busy: another zram operation')"
+kill "$lock_holder" 2>/dev/null
+wait "$lock_holder" 2>/dev/null
 
-# --- lock: a dead holder is broken immediately ---
+# --- lock: the kernel releases the lock when the holder dies, so the next
+# acquire passes immediately (one try is enough) ---
+flock -F -x "$TMP/data/zram.flock" sleep 5 &
+lock_holder=$!
+sleep 0.3
+kill -9 "$lock_holder" 2>/dev/null
+wait "$lock_holder" 2>/dev/null
+if ZRAM_LOCK_TRIES=1 sh "$CTL" set ENABLED true >/dev/null 2>&1; then
+  pass=$((pass + 1)); printf 'PASS flock released after holder death\n'
+else
+  fail=$((fail + 1)); printf 'FAIL flock not released after holder death\n'
+fi
+
+# --- lock: a legacy mkdir lock directory is removed and never recreated ---
 mkdir -p "$TMP/data/zram.lock"
 printf '99999999\n' >"$TMP/data/zram.lock/pid"
 if ZRAM_LOCK_TRIES=2 sh "$CTL" set ENABLED true >/dev/null 2>&1; then
-  pass=$((pass + 1)); printf 'PASS stale lock broken\n'
+  pass=$((pass + 1)); printf 'PASS legacy lock dir ignored\n'
 else
-  fail=$((fail + 1)); printf 'FAIL stale lock not broken\n'
+  fail=$((fail + 1)); printf 'FAIL legacy lock dir not ignored\n'
 fi
-check 'stale lock removed' 0 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
-
-# --- lock: a lock from a previous boot is stale even with a live pid ---
-mkdir -p "$TMP/data/zram.lock"
-printf '%s\n' "$$" >"$TMP/data/zram.lock/pid"
-printf 'old-boot\n' >"$TMP/data/zram.lock/boot_id"
-printf 'new-boot\n' >"$TMP/boot_current"
-if MM_BOOT_ID_FILE="$TMP/boot_current" ZRAM_LOCK_TRIES=2 sh "$CTL" set ENABLED true >/dev/null 2>&1; then
-  pass=$((pass + 1)); printf 'PASS boot id stale lock broken\n'
-else
-  fail=$((fail + 1)); printf 'FAIL boot id stale lock not broken\n'
-fi
-check 'boot id stale lock removed' 0 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
+check 'legacy lock dir removed' 0 "$([ -d "$TMP/data/zram.lock" ] && echo 1 || echo 0)"
 
 # --- log ---
 if sh "$CTL" log 200 | grep -q 'applied'; then

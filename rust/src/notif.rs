@@ -54,7 +54,7 @@ impl Env {
             baseline: sys::env_path("NSS_BASELINE", data_dir.join("baseline")),
             ringer_cache: sys::env_path("NSS_RINGER_CACHE", data_dir.join("ringer.cache")),
             log: sys::env_path("NSS_LOG", data_dir.join("scheduler.log")),
-            lock: sys::env_path("NSS_LOCK", data_dir.join("lock")),
+            lock: sys::env_path("NSS_LOCK", data_dir.join("lock.flock")),
             old_module_dir: sys::env_path(
                 "NSS_OLD_MODULE_DIR",
                 "/data/adb/modules/notifications_scheduler",
@@ -1066,110 +1066,27 @@ fn recover_baseline(env: &Env, scan: &Scan, assignments: &mut Vec<String>) -> bo
     true
 }
 
-struct LockDir {
-    path: PathBuf,
-    pid: u32,
-}
-
-impl LockDir {
-    fn acquire(env: &Env) -> Option<Self> {
-        env.init_dirs();
-        let path = env.lock.clone();
-        let tries = sys::env_string("NSS_LOCK_TRIES", "25")
-            .parse::<u32>()
-            .unwrap_or(25)
-            .max(1);
-        // `attempt` bounds the wait for a live holder; `pidless` counts
-        // consecutive retries where the pid file was absent or unreadable.
-        let mut attempt = 0;
-        let mut pidless = 0;
-        let mut broke = false;
-        let mut broke_boot = false;
-        loop {
-            if fs::create_dir(&path).is_ok() {
-                let pid = std::process::id();
-                let _ = fs::write(path.join("pid"), format!("{pid}\n"));
-                let boot = sys::boot_id();
-                if !boot.is_empty() {
-                    let _ = fs::write(path.join("boot_id"), format!("{boot}\n"));
-                }
-                return Some(Self { path, pid });
-            }
-            let current_boot = sys::boot_id();
-            let saved_boot = sys::read_trim(&path.join("boot_id")).unwrap_or_default();
-            if !current_boot.is_empty() && !saved_boot.is_empty() && saved_boot != current_boot {
-                // The holder was created before the last reboot; its pid may
-                // now belong to an unrelated live process.
-                if broke_boot {
-                    return None;
-                }
-                broke_boot = true;
-                let _ = fs::remove_dir_all(&path);
-                pidless = 0;
-                attempt = 0;
-                continue;
-            }
-            let holder =
-                sys::read_trim(&path.join("pid")).and_then(|value| value.parse::<i32>().ok());
-            match holder {
-                Some(pid) if pid > 0 && process_alive(pid) => {
-                    // A live holder showed up: the pid-less streak is over.
-                    pidless = 0;
-                }
-                Some(_) => {
-                    // The holder is gone: break a stale lock immediately.
-                    let _ = fs::remove_dir_all(&path);
-                    pidless = 0;
-                }
-                None => {
-                    pidless += 1;
-                    if pidless >= tries {
-                        if broke {
-                            // The stale lock could not be replaced; report
-                            // busy instead of spinning forever.
-                            return None;
-                        }
-                        broke = true;
-                        // The holder died between mkdir and writing its pid,
-                        // so the lock would stay forever (even across
-                        // reboots). Break it once; the next iteration creates
-                        // it (matches nss_acquire_lock).
-                        let _ = fs::remove_dir_all(&path);
-                        pidless = 0;
-                        attempt = 0;
-                        continue;
-                    }
-                }
-            }
-            attempt += 1;
-            if attempt >= tries {
-                return None;
-            }
-            thread::sleep(Duration::from_millis(200));
-        }
+/// Serializes mutating runs with an advisory `flock(2)` file lock. The kernel
+/// releases it when the holder exits, so there is no stale-pid bookkeeping.
+fn acquire_lock(env: &Env) -> Option<sys::FileLock> {
+    env.init_dirs();
+    let legacy = env.data_dir.join("lock");
+    if legacy.is_dir() {
+        // Leftover `mkdir` lock from a previous module version. It is never
+        // trusted or recreated; the flock below is authoritative.
+        let _ = fs::remove_dir_all(&legacy);
     }
-}
-
-impl Drop for LockDir {
-    fn drop(&mut self) {
-        let holder = sys::read_trim(&self.path.join("pid"));
-        if holder
-            .as_deref()
-            .map_or(true, |pid| pid == self.pid.to_string())
-        {
-            let _ = fs::remove_dir_all(&self.path);
-        }
-    }
-}
-
-fn process_alive(pid: i32) -> bool {
-    // SAFETY: kill(pid, 0) only checks for existence/permission.
-    unsafe { libc::kill(pid, 0) == 0 }
+    let tries = sys::env_string("NSS_LOCK_TRIES", "25")
+        .parse::<u32>()
+        .unwrap_or(25)
+        .max(1);
+    sys::FileLock::acquire(&env.lock, tries).ok()
 }
 
 fn tick(env: &Env) -> (i32, Vec<String>) {
-    let Some(_lock) = LockDir::acquire(env) else {
-        return (0, Vec::new());
+    let Some(_lock) = acquire_lock(env) else {
+        eprintln!("busy: another notifications operation is running");
+        return (3, Vec::new());
     };
     let scan = scan(env);
     let mut assignments = Vec::new();
@@ -1232,8 +1149,9 @@ fn tick(env: &Env) -> (i32, Vec<String>) {
 }
 
 fn restore_all(env: &Env) -> (i32, Vec<String>) {
-    let Some(_lock) = LockDir::acquire(env) else {
-        return (1, Vec::new());
+    let Some(_lock) = acquire_lock(env) else {
+        eprintln!("busy: another notifications operation is running");
+        return (3, Vec::new());
     };
     let scan = scan(env);
     let mut state = load_state(env);

@@ -471,105 +471,21 @@ fn log(env: &Env, message: &str) {
     sys::log_line(&env.log, message);
 }
 
-struct LockDir {
-    path: PathBuf,
-    pid: u32,
-}
-
-impl LockDir {
-    fn acquire(env: &Env) -> Option<Self> {
-        let _ = sys::ensure_dir(&env.data_dir);
-        let path = env.data_dir.join("zram.lock");
-        let tries = sys::env_string("ZRAM_LOCK_TRIES", "50")
-            .parse::<u32>()
-            .unwrap_or(50)
-            .max(1);
-        // `attempt` bounds the wait for a live holder; `pidless` counts
-        // consecutive retries where the pid file was absent or unreadable.
-        let mut attempt = 0;
-        let mut pidless = 0;
-        let mut broke = false;
-        let mut broke_boot = false;
-        loop {
-            if fs::create_dir(&path).is_ok() {
-                let pid = std::process::id();
-                let _ = fs::write(path.join("pid"), format!("{pid}\n"));
-                let boot = sys::boot_id();
-                if !boot.is_empty() {
-                    let _ = fs::write(path.join("boot_id"), format!("{boot}\n"));
-                }
-                return Some(Self { path, pid });
-            }
-            let current_boot = sys::boot_id();
-            let saved_boot = sys::read_trim(&path.join("boot_id")).unwrap_or_default();
-            if !current_boot.is_empty() && !saved_boot.is_empty() && saved_boot != current_boot {
-                // The holder was created before the last reboot; its pid may
-                // now belong to an unrelated live process.
-                if broke_boot {
-                    return None;
-                }
-                broke_boot = true;
-                let _ = fs::remove_dir_all(&path);
-                pidless = 0;
-                attempt = 0;
-                continue;
-            }
-            let holder =
-                sys::read_trim(&path.join("pid")).and_then(|value| value.parse::<i32>().ok());
-            match holder {
-                Some(pid) if pid > 0 && process_alive(pid) => {
-                    // A live holder showed up: the pid-less streak is over.
-                    pidless = 0;
-                }
-                Some(_) => {
-                    // The holder is gone: break a stale lock immediately.
-                    let _ = fs::remove_dir_all(&path);
-                    pidless = 0;
-                }
-                None => {
-                    pidless += 1;
-                    if pidless >= tries {
-                        if broke {
-                            // The stale lock could not be replaced; report
-                            // busy instead of spinning forever.
-                            return None;
-                        }
-                        broke = true;
-                        // The holder died between mkdir and writing its pid,
-                        // so the lock would stay forever (even across
-                        // reboots). Break it once; the next iteration creates
-                        // it.
-                        let _ = fs::remove_dir_all(&path);
-                        pidless = 0;
-                        attempt = 0;
-                        continue;
-                    }
-                }
-            }
-            attempt += 1;
-            if attempt >= tries {
-                return None;
-            }
-            thread::sleep(Duration::from_millis(200));
-        }
+/// Serializes mutating runs with an advisory `flock(2)` file lock. The kernel
+/// releases it when the holder exits, so there is no stale-pid bookkeeping.
+fn acquire_lock(env: &Env) -> Option<sys::FileLock> {
+    let _ = sys::ensure_dir(&env.data_dir);
+    let legacy = env.data_dir.join("zram.lock");
+    if legacy.is_dir() {
+        // Leftover `mkdir` lock from a previous module version. It is never
+        // trusted or recreated; the flock below is authoritative.
+        let _ = fs::remove_dir_all(&legacy);
     }
-}
-
-impl Drop for LockDir {
-    fn drop(&mut self) {
-        let holder = sys::read_trim(&self.path.join("pid"));
-        if holder
-            .as_deref()
-            .map_or(true, |pid| pid == self.pid.to_string())
-        {
-            let _ = fs::remove_dir_all(&self.path);
-        }
-    }
-}
-
-fn process_alive(pid: i32) -> bool {
-    // SAFETY: kill(pid, 0) only checks for existence/permission.
-    unsafe { libc::kill(pid, 0) == 0 }
+    let tries = sys::env_string("ZRAM_LOCK_TRIES", "50")
+        .parse::<u32>()
+        .unwrap_or(50)
+        .max(1);
+    sys::FileLock::acquire(&env.data_dir.join("zram.flock"), tries).ok()
 }
 
 struct Device {
@@ -2250,7 +2166,7 @@ pub fn run(args: &[String]) -> Result<i32> {
             | "vendor-apply"
     );
     let _lock = if mutating {
-        match LockDir::acquire(&env) {
+        match acquire_lock(&env) {
             Some(lock) => Some(lock),
             None => {
                 eprintln!("busy: another zram operation is running");

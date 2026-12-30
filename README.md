@@ -90,6 +90,10 @@
 - Вкладка предупреждает, если установлен старый отдельный модуль
   `notifications_scheduler`, и показывает лог — по нему видно, кто меняет DND.
 - Проверка раз в минуту; демон переживает перезагрузку.
+- Изменяющие операции сериализуются flock-локом `notifications/lock.flock`;
+  лок снимает ядро при завершении процесса. После обновления с версии с
+  mkdir-локом нужна перезагрузка: старый каталог `notifications/lock` удаляется
+  при первом захвате и больше не создаётся.
 
 ### 3. Задачи — фоновые приложения и память
 
@@ -168,10 +172,11 @@
 - **«Сбросить к системному»** — возвращает сохранённые исходные размер,
   `mem_limit`, алгоритм, приоритет и `vm.*`, включает swap обратно и выключает
   управление.
-- Изменяющие команды сериализуются lock-файлом `zram/zram.lock`: boot-скрипт и
-  WebUI не сделают `swapoff`/`reset` одновременно. Зависший лок без pid-файла
-  (процесс умер между созданием каталога и записью pid) снимается автоматически
-  после нескольких попыток.
+- Изменяющие команды сериализуются flock-локом `zram/zram.flock` (файл,
+  `flock(2)`): boot-скрипт и WebUI не сделают `swapoff`/`reset` одновременно.
+  Ядро само снимает лок при завершении процесса, поэтому «зависших» локов не
+  бывает. После обновления модуля с прежней версии нужна перезагрузка: старый
+  каталог `zram/zram.lock` удаляется при первом захвате и больше не создаётся.
 - Исходное состояние сохраняется в `/data/adb/modules_magisk/zram/original` и
   `original.vm`; логи — в `zram/zram.log`.
 
@@ -298,8 +303,8 @@ CI на каждый пуш в `main` поднимает patch-версию, с�
 | Что | Путь |
 |-----|------|
 | hosts (config, подписки, кэш, пауза) | `/data/adb/modules_magisk/hosts/` |
-| уведомления (config, state, log, lock) | `/data/adb/modules_magisk/notifications/` |
-| zram (config, log, original, original.vm, lmkd.original) | `/data/adb/modules_magisk/zram/` |
+| уведомления (config, state, log, lock.flock) | `/data/adb/modules_magisk/notifications/` |
+| zram (config, log, original, original.vm, lmkd.original, zram.flock) | `/data/adb/modules_magisk/zram/` |
 | Bluetooth (config, log) | `/data/adb/modules_magisk/bluetooth/` |
 | задачи (бэкап деблоата) | `/data/adb/modules_magisk/tasks/` |
 

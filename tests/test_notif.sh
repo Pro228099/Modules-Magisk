@@ -12,7 +12,7 @@ export NSS_STATE="$NSS_DATA_DIR/state"
 export NSS_BASELINE="$NSS_DATA_DIR/baseline"
 export NSS_RINGER_CACHE="$NSS_DATA_DIR/ringer.cache"
 export NSS_LOG="$NSS_DATA_DIR/test.log"
-export NSS_LOCK="$NSS_DATA_DIR/lock"
+export NSS_LOCK="$NSS_DATA_DIR/lock.flock"
 export NSS_CMD_LOG="$TMP/cmd.log"
 export NSS_DRY_RUN=1
 
@@ -553,71 +553,46 @@ check 'has_rules without rules' 1 "$(nss_has_rules >/dev/null 2>&1; echo $?)"
 rm -f "$NSS_CONFIG"
 check 'has_rules without config' 1 "$(nss_has_rules >/dev/null 2>&1; echo $?)"
 
-# A lock dir without a pid file is retried, then broken after the budget
-# (the holder may have died between mkdir and writing its pid).
-mkdir -p "$NSS_LOCK"
-rm -f "$NSS_LOCK/pid"
-reset_env
-write_config 'enabled=1' 'rule=1|1|09:00|17:00|2|1'
-( NSS_LOCK_TRIES=2 nss_mmctl notif _tick ) >"$TMP/tick.out" 2>&1 &
-tick_waiter=$!
-sleep 0.05
-check 'pid-less lock kept during budget' 1 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
-check 'pid-less lock has no pid during budget' '' "$(cat "$NSS_LOCK/pid" 2>/dev/null)"
-wait "$tick_waiter"
-check 'pid-less lock broken after budget' 1 "$([ -s "$TMP/tick.out" ] && echo 1 || echo 0)"
-check 'pid-less lock released after budget' 0 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
-
-# After the budget the lock is recreated with our pid and held while the tick
-# runs (the cmd stub blocks for a second).
+# flock: a live holder blocks the tick with a busy message and code 3.
 if [ -x "${MMCTL_BIN:-}" ]; then
-  mkdir -p "$NSS_LOCK"
-  rm -f "$NSS_LOCK/pid"
-  write_config 'enabled=1' 'rule=1|1|09:00|17:00|2|0'
-  slow=$TMP/slow-cmd.sh
-  cat >"$slow" <<'EOF'
-#!/bin/sh
-sleep 1
-exit 0
-EOF
-  getprop34=$TMP/getprop34.sh
-  printf '#!/bin/sh\nprintf "34\\n"\n' >"$getprop34"
-  chmod +x "$slow" "$getprop34"
-  NSS_LOCK_TRIES=3 NSS_DRY_RUN=0 NSS_GETPROP_BIN="$getprop34" NSS_CMD_BIN="$slow" \
-  NSS_TEST_DND='' NSS_TEST_RINGER='' NSS_TEST_NOW_MIN=600 NSS_TEST_WEEKDAY=1 \
-    "$MMCTL_BIN" notif _tick >/dev/null 2>&1 &
-  tick_holder=$!
-  lock_pid=''
-  i=0
-  while [ "$i" -lt 80 ]; do
-    lock_pid=$(cat "$NSS_LOCK/pid" 2>/dev/null)
-    [ -n "$lock_pid" ] && break
-    sleep 0.05
-    i=$((i + 1))
-  done
-  check 'pid-less lock recreated with our pid' "$tick_holder" "$lock_pid"
-  wait "$tick_holder" 2>/dev/null
-  check 'pid-less lock released after apply' 0 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
-fi
-
-# A stale holder (dead pid) is broken immediately.
-mkdir -p "$NSS_LOCK"
-printf '99999999\n' >"$NSS_LOCK/pid"
-NSS_LOCK_TRIES=2 nss_tick >/dev/null 2>&1
-check 'stale lock broken' 0 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
-
-# A lock from a previous boot is stale even if its pid is alive (pid reuse).
-printf 'boot-new\n' >"$TMP/boot_current"
-mkdir -p "$NSS_LOCK"
-printf '%s\n' "$$" >"$NSS_LOCK/pid"
-printf 'boot-old\n' >"$NSS_LOCK/boot_id"
-if [ -x "${MMCTL_BIN:-}" ]; then
+  rm -rf "$NSS_LOCK" "$NSS_DATA_DIR/lock"
   reset_env
   write_config 'enabled=1' 'rule=1|1|09:00|17:00|2|1'
-  MM_BOOT_ID_FILE="$TMP/boot_current" NSS_LOCK_TRIES=2 "$MMCTL_BIN" notif _tick >/dev/null 2>&1
-  check 'rust lock breaks stale boot id' 0 "$([ -d "$NSS_LOCK" ] && echo 1 || echo 0)"
+  flock -F -x "$NSS_LOCK" sleep 5 &
+  flock_holder=$!
+  sleep 0.3
+  NSS_LOCK_TRIES=2 nss_mmctl notif _tick >"$TMP/tick.out" 2>&1
+  tick_rc=$?
+  check 'flock live holder returns busy code' 3 "$tick_rc"
+  check 'flock busy message' 1 "$(grep -c 'busy: another notifications operation' "$TMP/tick.out")"
+  kill "$flock_holder" 2>/dev/null
+  wait "$flock_holder" 2>/dev/null
+  rm -f "$NSS_LOCK"
+
+  # The kernel releases the lock when the holder dies, so the next acquire
+  # succeeds immediately even with a single try.
+  flock -F -x "$NSS_LOCK" sleep 5 &
+  flock_holder=$!
+  sleep 0.3
+  kill -9 "$flock_holder" 2>/dev/null
+  wait "$flock_holder" 2>/dev/null
+  reset_env
+  write_config 'enabled=1' 'rule=1|1|09:00|17:00|2|1'
+  NSS_LOCK_TRIES=1 nss_mmctl notif _tick >/dev/null 2>&1
+  check 'flock released after holder death' 0 "$?"
+  rm -f "$NSS_LOCK"
+
+  # A legacy mkdir lock directory is dropped on the next acquire and never
+  # recreated.
+  mkdir -p "$NSS_DATA_DIR/lock"
+  printf '99999999\n' >"$NSS_DATA_DIR/lock/pid"
+  NSS_LOCK_TRIES=2 nss_mmctl notif _tick >/dev/null 2>&1
+  check 'legacy lock dir removed' 0 "$([ -d "$NSS_DATA_DIR/lock" ] && echo 1 || echo 0)"
 fi
-# The shell helper follows the same rule.
+
+# The shell helper still breaks a lock from a previous boot (compat layer).
+printf 'boot-new\n' >"$TMP/boot_current"
+rm -f "$NSS_LOCK"
 mkdir -p "$NSS_LOCK"
 printf '%s\n' "$$" >"$NSS_LOCK/pid"
 printf 'boot-old\n' >"$NSS_LOCK/boot_id"
