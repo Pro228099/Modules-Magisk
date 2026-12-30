@@ -8,6 +8,7 @@ const zram = require(path.join(__dirname, '..', 'module', 'webroot', 'zram.js'))
 const notif = require(path.join(__dirname, '..', 'module', 'webroot', 'notifications.js'));
 const tasks = require(path.join(__dirname, '..', 'module', 'webroot', 'tasks.js'));
 const bt = require(path.join(__dirname, '..', 'module', 'webroot', 'bt.js'));
+const home = require(path.join(__dirname, '..', 'module', 'webroot', 'home.js'));
 
 let passed = 0;
 const failures = [];
@@ -275,6 +276,120 @@ t('bt isBlocked requires both properties', () => {
   assert.strictEqual(bt.isBlocked({ prop_value: 'false', new_prop_value: 'true' }), false);
   assert.strictEqual(bt.isBlocked({ prop_value: 'true', new_prop_value: 'false' }), false);
   assert.strictEqual(bt.isBlocked(null), false);
+});
+
+t('home chips are neutral before the first response', () => {
+  const chips = home.buildHomeChips({}, 'ru');
+  ['hosts', 'notifications', 'tasks', 'zram', 'bluetooth'].forEach((name) => {
+    assert.strictEqual(chips[name].text, '…');
+  });
+  assert.strictEqual(chips.debloat.text, 'Отключение с бэкапом');
+});
+
+t('home hosts chip counts domains and marks live', () => {
+  const chips = home.buildHomeChips({ hosts: { blocked: 5, subs_domains: 3, live: 1, paused: 0 } }, 'ru');
+  assert.strictEqual(chips.hosts.text, '8 доменов');
+  assert.strictEqual(chips.hosts.tone, 'on');
+});
+
+t('home hosts chip marks pause', () => {
+  const chips = home.buildHomeChips({ hosts: { blocked: 2, subs_domains: 0, live: 1, paused: 1 } }, 'ru');
+  assert.ok(chips.hosts.text.indexOf('пауза') !== -1);
+  assert.strictEqual(chips.hosts.tone, 'warn');
+});
+
+t('home hosts chip marks not applied', () => {
+  const chips = home.buildHomeChips({ hosts: { blocked: 2, subs_domains: 0, live: 0, paused: 0 } }, 'ru');
+  assert.ok(chips.hosts.text.indexOf('не применено') !== -1);
+  assert.strictEqual(chips.hosts.tone, 'warn');
+});
+
+t('home hosts chip shows a dash on failure', () => {
+  const chips = home.buildHomeChips({ hosts: null }, 'ru');
+  assert.strictEqual(chips.hosts.text, '—');
+  assert.strictEqual(chips.hosts.tone, 'warn');
+});
+
+t('home notif chip shows disabled', () => {
+  const chips = home.buildHomeChips({ notif: { enabled: '0' } }, 'ru');
+  assert.strictEqual(chips.notifications.text, 'выключен');
+  assert.strictEqual(chips.notifications.tone, 'off');
+});
+
+t('home notif chip shows active until', () => {
+  const chips = home.buildHomeChips({ notif: { enabled: '1', active: '1', next_kind: 'end', next_at: '17:00' } }, 'ru');
+  assert.strictEqual(chips.notifications.text, 'активно до 17:00');
+  assert.strictEqual(chips.notifications.tone, 'on');
+});
+
+t('home notif chip shows the next start', () => {
+  const chips = home.buildHomeChips({ notif: { enabled: '1', active: '0', next_kind: 'start', next_at: '09:00' } }, 'ru');
+  assert.strictEqual(chips.notifications.text, 'в 09:00');
+});
+
+t('home notif chip shows no rules', () => {
+  const chips = home.buildHomeChips({ notif: { enabled: '1', active: '0', next_kind: 'none' } }, 'ru');
+  assert.strictEqual(chips.notifications.text, 'нет правил');
+});
+
+t('home zram chip shows disabled', () => {
+  const chips = home.buildHomeChips({ zram: { enabled: 'false' } }, 'ru');
+  assert.strictEqual(chips.zram.text, 'выключен');
+  assert.strictEqual(chips.zram.tone, 'off');
+});
+
+t('home zram chip shows swap usage', () => {
+  const chips = home.buildHomeChips({ zram: { enabled: 'true', applied: '1', swap_used_mb: '512', swap_total_mb: '2048' } }, 'ru');
+  assert.strictEqual(chips.zram.text, 'swap 0.5/2.0 ГБ');
+  assert.strictEqual(chips.zram.tone, 'on');
+});
+
+t('home zram chip shows the reason', () => {
+  const chips = home.buildHomeChips({ zram: { enabled: 'true', applied: '0', applied_reason: 'size' } }, 'ru');
+  assert.strictEqual(chips.zram.text, 'не применено: размер');
+  assert.strictEqual(chips.zram.tone, 'warn');
+});
+
+t('home zram chip keeps an unknown reason', () => {
+  const chips = home.buildHomeChips({ zram: { enabled: 'true', applied: '0', applied_reason: 'weird' } }, 'ru');
+  assert.ok(chips.zram.text.indexOf('weird') !== -1);
+});
+
+t('home bt chip shows blocked with bt state', () => {
+  const chips = home.buildHomeChips({ bt: { enabled: 'true', prop_value: 'false', new_prop_value: 'false', bt_state: 'on' } }, 'ru');
+  assert.strictEqual(chips.bluetooth.text, 'AVRCP заблокирован · BT вкл');
+  assert.strictEqual(chips.bluetooth.tone, 'on');
+});
+
+t('home bt chip shows allowed', () => {
+  const chips = home.buildHomeChips({ bt: { enabled: 'true', prop_value: 'true', new_prop_value: 'true', bt_state: 'off' } }, 'ru');
+  assert.strictEqual(chips.bluetooth.text, 'AVRCP разрешён · BT выкл');
+});
+
+t('home bt chip shows disabled', () => {
+  const chips = home.buildHomeChips({ bt: { enabled: 'false', bt_state: 'on' } }, 'ru');
+  assert.strictEqual(chips.bluetooth.text, 'выключено · BT вкл');
+  assert.strictEqual(chips.bluetooth.tone, 'off');
+});
+
+t('home tasks chip uses the cached list', () => {
+  const chips = home.buildHomeChips({ tasks: { count: 12, at: '10:05' } }, 'ru');
+  assert.strictEqual(chips.tasks.text, '12 приложений · 10:05');
+});
+
+t('home tasks chip falls back to the static text', () => {
+  const chips = home.buildHomeChips({ tasks: null }, 'ru');
+  assert.strictEqual(chips.tasks.text, 'Фоновые приложения и память');
+});
+
+t('home chips switch to English', () => {
+  const chips = home.buildHomeChips({
+    hosts: { blocked: 5, subs_domains: 3, live: 1, paused: 0 },
+    notif: { enabled: '1', active: '1', next_kind: 'end', next_at: '17:00' }
+  }, 'en');
+  assert.strictEqual(chips.hosts.text, '8 domains');
+  assert.strictEqual(chips.notifications.text, 'active until 17:00');
+  assert.strictEqual(chips.debloat.text, 'Disable with backup');
 });
 
 if (failures.length) {
