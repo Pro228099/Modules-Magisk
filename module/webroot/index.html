@@ -615,9 +615,23 @@
       </section>
       <section class="card options-card">
         <input id="db-search" type="search" class="t-search" data-ph-db="search" autocomplete="off">
+        <div id="db-filters" class="db-filters">
+          <button class="chip active" type="button" data-filter="all" data-i18n-db="filterAll">все</button>
+          <button class="chip" type="button" data-filter="rec" data-i18n-db="filterRec">рекомендованные</button>
+          <button class="chip" type="button" data-filter="safe" data-i18n-db="filterSafe">safe</button>
+          <button class="chip" type="button" data-filter="caution" data-i18n-db="filterCaution">caution</button>
+          <button class="chip" type="button" data-filter="danger" data-i18n-db="filterDanger">danger</button>
+          <button class="chip" type="button" data-filter="device" data-i18n-db="filterDevice">для моего устройства</button>
+        </div>
+        <button class="btn small" id="db-select-rec" type="button" data-i18n-db="selectRec">Выбрать рекомендованные</button>
       </section>
       <div id="db-empty" class="card" hidden></div>
       <ul id="db-list" class="t-list"></ul>
+      <div id="db-batch" class="db-batch" hidden>
+        <span id="db-batch-count" class="db-batch-count"></span>
+        <span id="db-batch-status" class="db-batch-status"></span>
+        <button class="btn danger" id="db-batch-run" type="button"></button>
+      </div>
     </section>
 
     <!-- ===================== BLUETOOTH ===================== -->
@@ -731,6 +745,7 @@
 <script src="notifications.js" defer></script>
 <script src="tasks.js" defer></script>
 <script src="zram.js" defer></script>
+<script src="debloat-db.js" defer></script>
 <script src="debloat.js" defer></script>
 <script src="logs.js" defer></script>
 <script src="bt.js" defer></script>

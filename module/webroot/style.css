@@ -398,6 +398,11 @@ select {
   background: var(--card-2);
 }
 
+.btn.danger {
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
 .btn.small {
   min-height: 36px;
   padding: 0 12px;
@@ -1023,6 +1028,25 @@ ul.list > .empty {
 .t-mem { font-weight: 600; font-variant-numeric: tabular-nums; }
 .t-count { color: var(--muted); font-size: 12px; }
 .t-lock { font-size: 11px; color: var(--muted); }
+#db-list .t-row { align-items: center; }
+.db-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.db-check { width: 18px; height: 18px; margin-right: 2px; accent-color: var(--accent); flex: none; }
+.t-desc { color: var(--muted); font-size: 11px; line-height: 1.35; }
+.risk-badge {
+  padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 0.02em;
+}
+.risk-safe { color: var(--good); background: var(--good-soft); }
+.risk-caution { color: var(--warn); background: rgba(251, 191, 36, 0.16); }
+.risk-danger { color: #ef4444; background: rgba(239, 68, 68, 0.16); }
+.db-batch {
+  position: sticky; bottom: 8px; display: flex; align-items: center; gap: 10px;
+  margin-top: 10px; padding: 10px 14px; border-radius: 12px;
+  background: var(--card); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+.db-batch[hidden] { display: none; }
+.db-batch-count { font-size: 13px; font-weight: 700; }
+.db-batch-status { margin-left: auto; color: var(--muted); font-size: 12px; }
 .t-details {
   background: var(--card); border: 1px solid var(--line); border-radius: 14px;
   padding: 14px; display: grid; gap: 12px;

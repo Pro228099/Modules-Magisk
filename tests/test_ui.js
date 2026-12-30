@@ -3,6 +3,8 @@
 const assert = require('assert');
 const { execFileSync } = require('child_process');
 const path = require('path');
+const fs = require('fs');
+const vm = require('vm');
 const ui = require(path.join(__dirname, '..', 'module', 'webroot', 'hosts.js'));
 const zram = require(path.join(__dirname, '..', 'module', 'webroot', 'zram.js'));
 const notif = require(path.join(__dirname, '..', 'module', 'webroot', 'notifications.js'));
@@ -419,6 +421,55 @@ t('home chips switch to English', () => {
   assert.strictEqual(chips.hosts.text, '8 domains');
   assert.strictEqual(chips.notifications.text, 'active until 17:00');
   assert.strictEqual(chips.debloat.text, 'Disable with backup');
+});
+
+function loadDebloatDb() {
+  const file = path.join(__dirname, '..', 'module', 'webroot', 'debloat-db.js');
+  const sandbox = { window: {} };
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), sandbox);
+  return sandbox.window.MM_DEBLOAT_DB;
+}
+
+t('debloat db has the expected shape and size', () => {
+  const db = loadDebloatDb();
+  assert.ok(db);
+  assert.strictEqual(db.version, 1);
+  assert.ok(db.packages && typeof db.packages === 'object');
+  const pkgs = Object.keys(db.packages);
+  assert.ok(pkgs.length >= 80 && pkgs.length <= 150, 'package count ' + pkgs.length);
+});
+
+t('debloat db entries have ru/en text, risk and oem', () => {
+  const db = loadDebloatDb();
+  Object.keys(db.packages).forEach((pkg) => {
+    const entry = db.packages[pkg];
+    assert.ok(entry.ru && typeof entry.ru.n === 'string' && entry.ru.n && entry.ru.d, pkg + ' ru');
+    assert.ok(entry.en && typeof entry.en.n === 'string' && entry.en.n && entry.en.d, pkg + ' en');
+    assert.ok(['safe', 'caution', 'danger'].indexOf(entry.risk) !== -1, pkg + ' risk');
+    assert.ok(Array.isArray(entry.oem) && entry.oem.length > 0, pkg + ' oem');
+    entry.oem.forEach((oem) => assert.ok(typeof oem === 'string' && oem, pkg + ' oem item'));
+    assert.strictEqual(typeof entry.rec, 'boolean', pkg + ' rec');
+  });
+});
+
+t('debloat db recommends only safe or caution packages', () => {
+  const db = loadDebloatDb();
+  Object.keys(db.packages).forEach((pkg) => {
+    const entry = db.packages[pkg];
+    if (entry.rec) assert.ok(entry.risk === 'safe' || entry.risk === 'caution', pkg + ' rec risk');
+  });
+});
+
+t('debloat db does not include protected packages', () => {
+  const taskRs = fs.readFileSync(path.join(__dirname, '..', 'rust', 'src', 'task.rs'), 'utf8');
+  const match = taskRs.match(/PROTECTED_DEFAULT: &str =\s*"([^"]+)"/);
+  assert.ok(match, 'PROTECTED_DEFAULT not found');
+  const protectedPkgs = match[1].split(/\s+/).filter(Boolean);
+  assert.ok(protectedPkgs.length > 0);
+  const db = loadDebloatDb();
+  protectedPkgs.forEach((pkg) => {
+    assert.ok(!db.packages[pkg], 'protected package present: ' + pkg);
+  });
 });
 
 if (failures.length) {
