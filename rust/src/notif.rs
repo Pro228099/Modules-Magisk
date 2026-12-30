@@ -247,6 +247,8 @@ struct Scan {
     lang: String,
     restore: bool,
     restore_mode: RestoreMode,
+    enabled: bool,
+    rules: Vec<Rule>,
 }
 
 fn load_time(env: &Env) -> (u32, u32, String) {
@@ -299,6 +301,66 @@ fn rule_active(rule: &Rule, now_min: u32, weekday: u32) -> bool {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Transition {
+    Start,
+    End,
+}
+
+impl Transition {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::End => "end",
+        }
+    }
+}
+
+/// Minutes from `now_min` to the nearest future start/end of an enabled rule.
+///
+/// Scans the next eight days so an event always exists when a rule has days.
+/// `start == end` means "all day": its boundaries are midnights, not the
+/// configured time. Overnight rules (`start > end`) end on the following day.
+fn next_transition(rules: &[Rule], now_min: u32, weekday: u32) -> Option<(u32, Transition)> {
+    let mut best: Option<(u32, Transition)> = None;
+    let mut consider = |abs: u32, kind: Transition| {
+        if abs <= now_min {
+            return;
+        }
+        let delta = abs - now_min;
+        if best.map_or(true, |(current, _)| delta < current) {
+            best = Some((delta, kind));
+        }
+    };
+    for rule in rules
+        .iter()
+        .filter(|rule| rule.enabled && !rule.days.is_empty())
+    {
+        for offset in 0..=7u32 {
+            let day = ((weekday.saturating_sub(1) + offset) % 7) + 1;
+            let previous_day = ((weekday.saturating_sub(1) + offset + 6) % 7) + 1;
+            if rule.days.contains(&day) {
+                let start = if rule.start == rule.end {
+                    0
+                } else {
+                    rule.start
+                };
+                consider(offset * 1440 + start, Transition::Start);
+                if rule.start < rule.end {
+                    consider(offset * 1440 + rule.end, Transition::End);
+                }
+            }
+            // An overnight or "all day" instance ends on the day after one of
+            // its selected days, which may be today.
+            if rule.start >= rule.end && rule.days.contains(&previous_day) {
+                let end = if rule.start == rule.end { 0 } else { rule.end };
+                consider(offset * 1440 + end, Transition::End);
+            }
+        }
+    }
+    best
+}
+
 fn merge_actions(scan: &mut Scan, dnd: u8, ringer: u8) {
     match dnd {
         1 => {
@@ -335,6 +397,8 @@ fn scan(env: &Env) -> Scan {
         lang: "ru".to_string(),
         restore: true,
         restore_mode: RestoreMode::Baseline,
+        enabled: true,
+        rules: Vec::new(),
     };
     let Some(text) = sys::read_to_string(&env.config) else {
         return result;
@@ -342,6 +406,14 @@ fn scan(env: &Env) -> Scan {
     for raw in text.lines() {
         let line = raw.trim_end_matches('\r');
         if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("enabled=") {
+            match value {
+                "0" => result.enabled = false,
+                "1" => result.enabled = true,
+                _ => {}
+            }
             continue;
         }
         if let Some(value) = line.strip_prefix("lang=") {
@@ -376,6 +448,7 @@ fn scan(env: &Env) -> Scan {
                 result.active_count += 1;
                 merge_actions(&mut result, rule.dnd, rule.ringer);
             }
+            result.rules.push(rule);
         }
     }
     result
@@ -1083,21 +1156,21 @@ fn acquire_lock(env: &Env) -> Option<sys::FileLock> {
     sys::FileLock::acquire(&env.lock, tries).ok()
 }
 
-fn tick(env: &Env) -> (i32, Vec<String>) {
+fn tick(env: &Env) -> (i32, Vec<String>, Option<Scan>) {
     let Some(_lock) = acquire_lock(env) else {
         eprintln!("busy: another notifications operation is running");
-        return (3, Vec::new());
+        return (3, Vec::new(), None);
     };
     let scan = scan(env);
     let mut assignments = Vec::new();
-    if !is_enabled(env) {
+    if !scan.enabled {
         let mut state = load_state(env);
         if state.active {
             let _ = restore_state(env, &scan, &mut state, &mut assignments);
         } else if env.baseline.exists() {
             let _ = recover_baseline(env, &scan, &mut assignments);
         }
-        return (0, assignments);
+        return (0, assignments, Some(scan));
     }
     let mut state = load_state(env);
     if scan.active_count > 0 && (scan.desired_dnd != 0 || scan.desired_ringer != 0) {
@@ -1145,7 +1218,7 @@ fn tick(env: &Env) -> (i32, Vec<String>) {
     } else if env.baseline.exists() {
         let _ = recover_baseline(env, &scan, &mut assignments);
     }
-    (0, assignments)
+    (0, assignments, Some(scan))
 }
 
 fn restore_all(env: &Env) -> (i32, Vec<String>) {
@@ -1175,6 +1248,33 @@ fn supervisor_alive(env: &Env) -> bool {
     sys::read_trim(&env.supervisor_pid())
         .map(|pid| pid_matches(&pid, "notif-supervisor"))
         .unwrap_or(false)
+}
+
+/// Wakes a running scheduler so a fresh command is applied immediately instead
+/// of waiting for the next minute (or the idle sleep). Best-effort: a missing
+/// or dead daemon is not an error. `wait` polls briefly for a pid file that the
+/// just-started supervisor has not written yet.
+fn wake_daemon(env: &Env, wait: bool) {
+    let mut attempts = if wait { 20 } else { 1 };
+    loop {
+        if let Some(pid) = sys::read_trim(&env.daemon_pid()) {
+            if pid_matches(&pid, "notif-scheduler") {
+                if let Ok(number) = pid.parse::<i32>() {
+                    // SAFETY: SIGUSR1 to a process identified by cmdline; the
+                    // handler only sets an atomic.
+                    unsafe {
+                        libc::kill(number, libc::SIGUSR1);
+                    }
+                }
+                return;
+            }
+        }
+        attempts -= 1;
+        if attempts <= 0 {
+            return;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
 }
 
 fn status(env: &Env) {
@@ -1207,6 +1307,19 @@ fn status(env: &Env) {
     println!("saved_ringer={}", state.saved_ringer);
     println!("desired_dnd={}", scan.desired_dnd);
     println!("desired_ringer={}", scan.desired_ringer);
+    match next_transition(&scan.rules, scan.now_min, scan.weekday) {
+        Some((delta, kind)) => {
+            let next = (scan.now_min + delta) % 1440;
+            println!("next_change_min={delta}");
+            println!("next_at={:02}:{:02}", next / 60, next % 60);
+            println!("next_kind={}", kind.as_str());
+        }
+        None => {
+            println!("next_change_min=");
+            println!("next_at=");
+            println!("next_kind=none");
+        }
+    }
     println!("dnd_touched={}", u8::from(state.dnd_touched));
     println!("ringer_touched={}", u8::from(state.ringer_touched));
     println!("old_module={}", u8::from(old_module));
@@ -1333,7 +1446,7 @@ fn hidden_scan(env: &Env) -> Result<i32> {
 }
 
 fn hidden_tick(env: &Env) -> Result<i32> {
-    let (code, assignments) = tick(env);
+    let (code, assignments, _) = tick(env);
     print_assignments(&assignments);
     Ok(code)
 }
@@ -1367,17 +1480,49 @@ fn sleep_to_next_minute() {
 }
 
 static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WAKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 extern "C" fn stop_handler(_: libc::c_int) {
     STOP.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
+extern "C" fn wake_handler(_: libc::c_int) {
+    WAKE.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 fn install_stop_handler() {
-    // SAFETY: the handler only stores into an atomic.
+    // SAFETY: both handlers only store into atomics.
     unsafe {
         libc::signal(libc::SIGTERM, stop_handler as *const () as usize);
         libc::signal(libc::SIGINT, stop_handler as *const () as usize);
         libc::signal(libc::SIGHUP, stop_handler as *const () as usize);
+        libc::signal(libc::SIGUSR1, wake_handler as *const () as usize);
+    }
+}
+
+/// Sleeps up to `seconds` in a single `nanosleep` call.
+///
+/// `nanosleep` is never restarted after a signal, so any signal (SIGTERM to
+/// stop, SIGUSR1 from `notif-ctl`) returns early and the caller re-evaluates
+/// the schedule. `std::thread::sleep` would transparently resume on EINTR and
+/// defeat that. The 900 s cap in the caller bounds clock/DST jumps.
+fn sleep_seconds(seconds: u32) {
+    let request = libc::timespec {
+        tv_sec: seconds as libc::time_t,
+        tv_nsec: 0,
+    };
+    // SAFETY: `request` is a valid timespec and nanosleep does not keep the
+    // pointer after returning.
+    let _ = unsafe { libc::nanosleep(&request, std::ptr::null_mut()) };
+}
+
+fn idle_wait_seconds(scan: &Scan) -> u32 {
+    if !scan.enabled {
+        return 900;
+    }
+    match next_transition(&scan.rules, scan.now_min, scan.weekday) {
+        Some((delta, _)) => delta.clamp(1, 900),
+        None => 900,
     }
 }
 
@@ -1404,9 +1549,36 @@ pub fn run_scheduler() -> Result<i32> {
         thread::sleep(Duration::from_secs(5));
     }
     log(&env, "scheduler loop started (minute ticks)");
+    let mut idle = false;
     while !STOP.load(std::sync::atomic::Ordering::SeqCst) {
-        let _ = tick(&env);
-        sleep_to_next_minute();
+        let woken = WAKE.swap(false, std::sync::atomic::Ordering::SeqCst);
+        if woken && idle {
+            log(&env, "woken by signal");
+        }
+        let (_, _, scan) = tick(&env);
+        let state = load_state(&env);
+        let now_idle = match &scan {
+            Some(scan) => {
+                !scan.enabled || (scan.active_count == 0 && !state.active && !env.baseline.exists())
+            }
+            // A busy tick means another command is working: keep the
+            // watchdog cadence.
+            None => false,
+        };
+        if now_idle {
+            let wait = scan.as_ref().map(idle_wait_seconds).unwrap_or(900);
+            if !idle {
+                log(&env, &format!("idle sleep {wait}s"));
+                idle = true;
+            }
+            sleep_seconds(wait);
+        } else {
+            if idle {
+                log(&env, "schedule active; minute ticks");
+                idle = false;
+            }
+            sleep_to_next_minute();
+        }
     }
     let _ = fs::remove_file(env.daemon_pid());
     log(&env, "scheduler stopped");
@@ -1458,17 +1630,41 @@ pub fn run_ctl(args: &[String]) -> Result<i32> {
     let command = args.first().map(String::as_str).unwrap_or("tick");
     let rest = if args.is_empty() { &[][..] } else { &args[1..] };
     match command {
-        "tick" | "_tick" => hidden_tick(&env),
+        "tick" | "_tick" => {
+            let code = hidden_tick(&env);
+            wake_daemon(&env, false);
+            code
+        }
         "status" | "_status" => {
             status(&env);
             Ok(0)
         }
-        "restore" | "_restore-all" => hidden_restore_all(&env),
-        "enable" => set_enabled(&env, true),
-        "disable" => set_enabled(&env, false),
+        "restore" | "_restore-all" => {
+            let code = hidden_restore_all(&env);
+            wake_daemon(&env, false);
+            code
+        }
+        "enable" => {
+            let code = set_enabled(&env, true);
+            wake_daemon(&env, true);
+            code
+        }
+        "disable" => {
+            let code = set_enabled(&env, false);
+            wake_daemon(&env, false);
+            code
+        }
         "set-enabled" => match rest.first().map(String::as_str).unwrap_or("") {
-            "1" => set_enabled(&env, true),
-            "0" => set_enabled(&env, false),
+            "1" => {
+                let code = set_enabled(&env, true);
+                wake_daemon(&env, true);
+                code
+            }
+            "0" => {
+                let code = set_enabled(&env, false);
+                wake_daemon(&env, false);
+                code
+            }
             _ => {
                 eprintln!("usage: ctl.sh tick|status|restore|enable|disable|log|version");
                 Ok(2)
@@ -1522,7 +1718,99 @@ mod tests {
             lang: "ru".to_string(),
             restore: true,
             restore_mode: RestoreMode::Baseline,
+            enabled: true,
+            rules: Vec::new(),
         }
+    }
+
+    fn rule(days: &[u32], start: u32, end: u32, enabled: bool) -> Rule {
+        Rule {
+            enabled,
+            days: days.to_vec(),
+            start,
+            end,
+            dnd: 2,
+            ringer: 0,
+        }
+    }
+
+    #[test]
+    fn next_transition_finds_the_nearest_boundary() {
+        // Monday 10:00, rule 09:00-17:00 on Monday: the end is next.
+        let rules = vec![rule(&[1], 540, 1020, true)];
+        assert_eq!(
+            next_transition(&rules, 600, 1),
+            Some((420, Transition::End))
+        );
+        // Before the start the start comes first.
+        assert_eq!(
+            next_transition(&rules, 300, 1),
+            Some((240, Transition::Start))
+        );
+        // Tuesday: the next Monday start is a week away.
+        assert_eq!(
+            next_transition(&rules, 600, 2),
+            Some((6 * 1440 + 540 - 600, Transition::Start))
+        );
+    }
+
+    #[test]
+    fn next_transition_handles_midnight_and_overnight_rules() {
+        // 23:00-07:00 on Monday, now Monday 22:00: start in an hour.
+        let overnight = vec![rule(&[1], 1380, 420, true)];
+        assert_eq!(
+            next_transition(&overnight, 1320, 1),
+            Some((60, Transition::Start))
+        );
+        // Monday 23:30: the end is 07:00 on Tuesday.
+        assert_eq!(
+            next_transition(&overnight, 1410, 1),
+            Some((450, Transition::End))
+        );
+        // Tuesday 06:00: the end is still today (started on Monday).
+        assert_eq!(
+            next_transition(&overnight, 360, 2),
+            Some((60, Transition::End))
+        );
+        // "All day" (start == end) flips at midnight.
+        let all_day = vec![rule(&[1], 540, 540, true)];
+        assert_eq!(
+            next_transition(&all_day, 600, 1),
+            Some((840, Transition::End))
+        );
+        assert_eq!(
+            next_transition(&all_day, 1439, 1),
+            Some((1, Transition::End))
+        );
+        assert_eq!(
+            next_transition(&all_day, 10, 2),
+            Some((6 * 1440 - 10, Transition::Start))
+        );
+    }
+
+    #[test]
+    fn next_transition_skips_disabled_and_empty_rules() {
+        assert_eq!(next_transition(&[], 600, 1), None);
+        let disabled = vec![rule(&[1], 540, 1020, false)];
+        assert_eq!(next_transition(&disabled, 600, 1), None);
+        let no_days = vec![rule(&[], 540, 1020, true)];
+        assert_eq!(next_transition(&no_days, 600, 1), None);
+    }
+
+    #[test]
+    fn next_transition_picks_the_earliest_of_several_rules() {
+        let rules = vec![
+            rule(&[1], 540, 1020, true),
+            rule(&[1], 720, 780, true),
+            rule(&[2], 480, 500, true),
+        ];
+        // Monday 10:00: 12:00 start of the second rule beats 17:00 end.
+        assert_eq!(
+            next_transition(&rules, 600, 1),
+            Some((120, Transition::Start))
+        );
+        // Monday 12:30: the 13:00 end of the second rule is nearest.
+        assert_eq!(next_transition(&rules, 750, 1), Some((30, Transition::End)));
     }
 
     #[test]

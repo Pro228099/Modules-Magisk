@@ -297,6 +297,24 @@ write_config 'restore=1'
 out=$(NSS_MODDIR="$ROOT/module" sh "$ROOT/module/bin/notif-ctl.sh" status 2>/dev/null)
 check 'status restore mode default' 'baseline' "$(printf '%s\n' "$out" | sed -n 's/^restore_mode=//p')"
 
+# 10h. status reports the next transition from the test clock.
+reset_env
+write_config 'enabled=1' 'rule=1|1|09:00|17:00|2|0'
+out=$(NSS_TEST_NOW_MIN=600 NSS_TEST_WEEKDAY=1 NSS_MODDIR="$ROOT/module" \
+  sh "$ROOT/module/bin/notif-ctl.sh" status 2>/dev/null)
+check 'status next_change_min' '420' "$(printf '%s\n' "$out" | sed -n 's/^next_change_min=//p')"
+check 'status next_at' '17:00' "$(printf '%s\n' "$out" | sed -n 's/^next_at=//p')"
+check 'status next_kind' 'end' "$(printf '%s\n' "$out" | sed -n 's/^next_kind=//p')"
+out=$(NSS_TEST_NOW_MIN=300 NSS_TEST_WEEKDAY=1 NSS_MODDIR="$ROOT/module" \
+  sh "$ROOT/module/bin/notif-ctl.sh" status 2>/dev/null)
+check 'status next start at' '09:00' "$(printf '%s\n' "$out" | sed -n 's/^next_at=//p')"
+check 'status next start kind' 'start' "$(printf '%s\n' "$out" | sed -n 's/^next_kind=//p')"
+write_config 'enabled=1' 'rule=0|1|09:00|17:00|2|0'
+out=$(NSS_TEST_NOW_MIN=600 NSS_TEST_WEEKDAY=1 NSS_MODDIR="$ROOT/module" \
+  sh "$ROOT/module/bin/notif-ctl.sh" status 2>/dev/null)
+check 'status next kind none' 'none' "$(printf '%s\n' "$out" | sed -n 's/^next_kind=//p')"
+check 'status next_change_min empty' '' "$(printf '%s\n' "$out" | sed -n 's/^next_change_min=//p')"
+
 # 11. Empty config is a no-op.
 reset_env
 write_config '# empty'
@@ -647,6 +665,59 @@ EOF
   check 're-enable spawned exactly two supervisors' 2 "$(wc -l <"$NSS_DATA_DIR/supervisors" 2>/dev/null | tr -d ' ')"
   [ -n "$second" ] && kill "$second" 2>/dev/null
   rm -f "$NSS_DATA_DIR/supervisors" "$NSS_DATA_DIR/supervisor.pid"
+fi
+
+# 25. A command wakes a live scheduler (SIGUSR1) instead of waiting a minute.
+if [ -x "${MMCTL_BIN:-}" ]; then
+  daemon_stub=$TMP/notif-scheduler
+  cat >"$daemon_stub" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$$" >"$NSS_DATA_DIR/daemon.pid"
+trap 'printf "wake\n" >>"$NSS_DATA_DIR/wake.log"' USR1
+while :; do sleep 0.1; done
+EOF
+  chmod +x "$daemon_stub"
+  rm -f "$NSS_DATA_DIR/wake.log" "$NSS_DATA_DIR/daemon.pid"
+  reset_env
+  write_config 'enabled=1' 'rule=1|1|09:00|17:00|2|0'
+  "$daemon_stub" &
+  stub_pid=$!
+  i=0
+  while [ "$i" -lt 40 ] && [ ! -s "$NSS_DATA_DIR/daemon.pid" ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  "$MMCTL_BIN" notif tick >/dev/null 2>&1
+  i=0
+  while [ "$i" -lt 40 ] && [ ! -s "$NSS_DATA_DIR/wake.log" ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  check 'tick wakes the scheduler' 'wake' "$(cat "$NSS_DATA_DIR/wake.log" 2>/dev/null)"
+  kill "$stub_pid" 2>/dev/null
+  wait "$stub_pid" 2>/dev/null
+  rm -f "$NSS_DATA_DIR/daemon.pid" "$NSS_DATA_DIR/wake.log"
+
+  # set-enabled starts the daemon and wakes it so the new config applies now.
+  supervisor_stub=$TMP/notif-scheduler-stub
+  cat >"$supervisor_stub" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$$" >"$NSS_DATA_DIR/daemon.pid"
+trap 'printf "wake\n" >>"$NSS_DATA_DIR/wake.log"' USR1
+while :; do sleep 0.1; done
+EOF
+  chmod +x "$supervisor_stub"
+  write_config 'enabled=0' 'rule=1|1|09:00|17:00|2|0'
+  NSS_SUPERVISOR_BIN="$supervisor_stub" "$MMCTL_BIN" notif set-enabled 1 >/dev/null 2>&1
+  i=0
+  while [ "$i" -lt 60 ] && [ ! -s "$NSS_DATA_DIR/wake.log" ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  check 'set-enabled wakes the scheduler' 'wake' "$(cat "$NSS_DATA_DIR/wake.log" 2>/dev/null)"
+  new_pid=$(cat "$NSS_DATA_DIR/daemon.pid" 2>/dev/null)
+  case "$new_pid" in ''|*[!0-9]*) ;; *) kill "$new_pid" 2>/dev/null ;; esac
+  rm -f "$NSS_DATA_DIR/daemon.pid" "$NSS_DATA_DIR/wake.log"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
