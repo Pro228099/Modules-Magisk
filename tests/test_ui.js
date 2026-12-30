@@ -110,6 +110,35 @@ t('splitImportChunks keeps a lone oversized line', () => {
   assert.strictEqual(chunks.length, 1);
 });
 
+t('validateImport accepts a normal file', () => {
+  const r = ui.validateImport(1024, 'a.example.com\nb.example.com\n');
+  assert.deepStrictEqual(r, { ok: true, reason: '', lines: 2 });
+});
+t('validateImport rejects a file over 5 MB', () => {
+  const r = ui.validateImport(ui.IMPORT_MAX_BYTES + 1, 'a.example.com\n');
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.reason, 'size');
+});
+t('validateImport accepts exactly 5 MB', () => {
+  assert.strictEqual(ui.validateImport(ui.IMPORT_MAX_BYTES, 'a.example.com\n').ok, true);
+});
+t('validateImport rejects more than 50000 lines', () => {
+  const text = 'a.example.com\n'.repeat(ui.IMPORT_MAX_LINES + 1);
+  const r = ui.validateImport(10, text);
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.reason, 'lines');
+  assert.strictEqual(r.lines, ui.IMPORT_MAX_LINES + 1);
+});
+t('validateImport accepts exactly 50000 lines with a trailing newline', () => {
+  const text = 'a.example.com\n'.repeat(ui.IMPORT_MAX_LINES);
+  const r = ui.validateImport(10, text);
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.lines, ui.IMPORT_MAX_LINES);
+});
+t('validateImport counts empty input as zero lines', () => {
+  assert.deepStrictEqual(ui.validateImport(0, ''), { ok: true, reason: '', lines: 0 });
+});
+
 t('shQuote survives shell', () => {
   const value = "a'b c;$(echo pwn) `id` $HOME";
   const out = execFileSync('sh', ['-c', 'printf %s ' + ui.shQuote(value)]).toString();

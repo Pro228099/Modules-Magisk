@@ -1082,6 +1082,11 @@ ul.list > .empty {
 .home-chip.on { color: var(--good); background: var(--good-soft); }
 .home-chip.off { color: var(--muted); background: rgba(127, 127, 127, 0.14); }
 .home-chip.warn { color: var(--warn); background: rgba(251, 191, 36, 0.16); }
+.file-import {
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+  color: var(--muted); font-size: 12px;
+}
+.file-import input[type="file"] { max-width: 160px; font-size: 11px; color: var(--muted); }
 .mm-bottom {
   position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom));
   transform: translateX(-50%); z-index: 20;

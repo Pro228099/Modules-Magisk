@@ -130,6 +130,29 @@
     return chunks;
   }
 
+  var IMPORT_MAX_BYTES = 5 * 1024 * 1024;
+  var IMPORT_MAX_LINES = 50000;
+
+  function countImportLines(text) {
+    if (!text) return 0;
+    var lines = String(text).split(/\r?\n/);
+    if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    return lines.length;
+  }
+
+  // Validates a picked file before anything is imported: the size cap keeps
+  // FileReader cheap, the line cap keeps the chunked import bounded.
+  function validateImport(size, text) {
+    if (Number(size) > IMPORT_MAX_BYTES) {
+      return { ok: false, reason: 'size', lines: 0 };
+    }
+    var lines = countImportLines(text);
+    if (lines > IMPORT_MAX_LINES) {
+      return { ok: false, reason: 'lines', lines: lines };
+    }
+    return { ok: true, reason: '', lines: lines };
+  }
+
   if (typeof document === 'undefined') {
     if (typeof module !== 'undefined' && module.exports) {
       module.exports = {
@@ -145,6 +168,9 @@
         parseBulkLines: parseBulkLines,
         parseSubsResult: parseSubsResult,
         splitImportChunks: splitImportChunks,
+        validateImport: validateImport,
+        IMPORT_MAX_BYTES: IMPORT_MAX_BYTES,
+        IMPORT_MAX_LINES: IMPORT_MAX_LINES,
         shQuote: shQuote
       };
     }
@@ -165,6 +191,10 @@
       blockHint2: 'hosts не умеет <code>*.домен</code> и отдельные страницы.',
       bulkSummary: 'Вставить список',
       bulkAdd: 'Добавить все',
+      fileImport: 'Импорт из файла',
+      fileTooBig: 'Файл больше 5 МБ — импорт отменён',
+      fileTooMany: 'Больше 50 000 строк — импорт отменён',
+      fileReadError: 'Не удалось прочитать файл',
       bulkBlockPh: 'ads.example.com\n0.0.0.0 tracker.example.org',
       mapIp: 'IP-адрес',
       mapDomain: 'домен',
@@ -255,6 +285,10 @@
       blockHint2: 'hosts has no <code>*.domain</code> or per-page blocking.',
       bulkSummary: 'Paste a list',
       bulkAdd: 'Add all',
+      fileImport: 'Import from file',
+      fileTooBig: 'File is larger than 5 MB, import cancelled',
+      fileTooMany: 'More than 50,000 lines, import cancelled',
+      fileReadError: 'Could not read the file',
       bulkBlockPh: 'ads.example.com\n0.0.0.0 tracker.example.org',
       mapIp: 'IP address',
       mapDomain: 'domain',
@@ -664,7 +698,34 @@
         });
       });
       return chain;
-    }, msg).then(function () { ta.value = ''; });
+    }, msg).then(function () {
+      ta.value = '';
+      var fileInput = $('h-' + kind + '-file');
+      if (fileInput) fileInput.value = '';
+    });
+  }
+
+  function importFile(kind, input) {
+    var file = input.files && input.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var text = String(reader.result || '');
+      var check = validateImport(file.size, text);
+      if (!check.ok) {
+        toast(check.reason === 'size' ? t('fileTooBig') : t('fileTooMany'), 'err');
+        input.value = '';
+        return;
+      }
+      var ta = $(kind === 'block' ? 'h-block-bulk' : 'h-map-bulk');
+      if (ta) ta.value = text;
+      bulkAdd(kind);
+    };
+    reader.onerror = function () {
+      toast(t('fileReadError'), 'err');
+      input.value = '';
+    };
+    reader.readAsText(file);
   }
 
   function initSubTabs() {
@@ -712,6 +773,12 @@
 
     $('h-block-bulk-add').addEventListener('click', function () { bulkAdd('block'); });
     $('h-map-bulk-add').addEventListener('click', function () { bulkAdd('map'); });
+    ['block', 'map'].forEach(function (kind) {
+      var fileInput = $('h-' + kind + '-file');
+      if (fileInput) {
+        fileInput.addEventListener('change', function () { importFile(kind, fileInput); });
+      }
+    });
 
     $('h-remove-form').addEventListener('submit', function (ev) {
       ev.preventDefault();

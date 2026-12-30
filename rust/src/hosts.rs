@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 
@@ -142,6 +142,7 @@ struct Env {
     exclude_file: PathBuf,
     pause_flag: PathBuf,
     pause_file: PathBuf,
+    live_cache: PathBuf,
     update_json_url: String,
     releases_url: String,
 }
@@ -160,6 +161,7 @@ impl Env {
             exclude_file: conf_dir.join("exclude"),
             pause_flag: conf_dir.join("paused"),
             pause_file: conf_dir.join("paused.blocks"),
+            live_cache: conf_dir.join("live.cache"),
             sys_hosts: sys::env_path("HOSTS_SYS_HOSTS", "/system/etc/hosts"),
             modules_dir: adb_dir.join("modules"),
             conf_dir,
@@ -915,10 +917,27 @@ fn subs_rebuild(env: &Env) -> Result<()> {
             .filter(|line| !line.is_empty())
             .collect();
         if !excluded.is_empty() {
-            subs.retain(|host| !excluded.contains(&host.to_lowercase()));
+            subs.retain(|host| !is_excluded(host, &excluded));
         }
     }
     write_blocks(env, &target, &manual, &subs)
+}
+
+/// An excluded domain also drops all of its subdomains, so `example.com`
+/// hides `www.example.com` but never `notexample.com`.
+fn is_excluded(host: &str, excluded: &HashSet<String>) -> bool {
+    let host = host.to_lowercase();
+    if excluded.contains(&host) {
+        return true;
+    }
+    let mut rest = host.as_str();
+    while let Some((_, tail)) = rest.split_once('.') {
+        rest = tail;
+        if excluded.contains(rest) {
+            return true;
+        }
+    }
+    false
 }
 
 fn base64_decode(input: &str) -> Option<Vec<u8>> {
@@ -1113,14 +1132,91 @@ fn is_block_ip(ip: &str) -> bool {
     ip == "0.0.0.0" || ip == "::"
 }
 
-fn cmd_status(env: &Env) -> Result<i32> {
-    let target = find_existing_target(env);
-    let exists = target.as_ref().is_some_and(|path| path.is_file());
-    let paused = env.pause_flag.is_file();
-    if let Some(path) = &target {
-        cache_target(env, path);
+#[derive(Clone, Copy)]
+struct LiveStats {
+    live: bool,
+    blocked: usize,
+    mapped: usize,
+    subs_domains: usize,
+}
+
+fn file_sig(path: &Path) -> String {
+    match fs::metadata(path) {
+        Ok(meta) => {
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0);
+            format!("{}:{}", mtime, meta.len())
+        }
+        Err(_) => "-".to_string(),
     }
-    let target_bytes = target.as_ref().and_then(|path| fs::read(path).ok());
+}
+
+/// Cache key for the expensive part of `status`: the target/sys hosts contents
+/// and the pause snapshot. Any edit changes a size or mtime and invalidates it.
+fn live_cache_key(env: &Env, target: Option<&PathBuf>, paused: bool) -> String {
+    format!(
+        "v1|{}|{}|{}|{}|{}",
+        target
+            .map(|path| path.display().to_string())
+            .unwrap_or_default(),
+        target
+            .map(|path| file_sig(path))
+            .unwrap_or_else(|| "-".to_string()),
+        file_sig(&env.sys_hosts),
+        u8::from(paused),
+        file_sig(&env.pause_file)
+    )
+}
+
+fn read_live_cache(env: &Env, key: &str) -> Option<LiveStats> {
+    let text = sys::read_to_string(&env.live_cache)?;
+    let mut lines = text.lines();
+    if lines.next()? != key {
+        return None;
+    }
+    let mut stats = LiveStats {
+        live: false,
+        blocked: 0,
+        mapped: 0,
+        subs_domains: 0,
+    };
+    let mut seen_live = false;
+    for line in lines {
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        match name {
+            "live" => {
+                stats.live = value == "1";
+                seen_live = true;
+            }
+            "blocked" => stats.blocked = value.parse().ok()?,
+            "mapped" => stats.mapped = value.parse().ok()?,
+            "subs_domains" => stats.subs_domains = value.parse().ok()?,
+            _ => {}
+        }
+    }
+    seen_live.then_some(stats)
+}
+
+fn write_live_cache(env: &Env, key: &str, stats: &LiveStats) {
+    env.init_conf();
+    let text = format!(
+        "{key}\nlive={}\nblocked={}\nmapped={}\nsubs_domains={}\n",
+        u8::from(stats.live),
+        stats.blocked,
+        stats.mapped,
+        stats.subs_domains
+    );
+    let _ = sys::write_atomic(&env.live_cache, text.as_bytes());
+}
+
+fn compute_live_stats(env: &Env, target: Option<&PathBuf>, paused: bool) -> LiveStats {
+    let target_bytes = target.and_then(|path| fs::read(path).ok());
     let active_text = if paused && env.pause_file.is_file() {
         sys::read_to_string(&env.pause_file).unwrap_or_default()
     } else {
@@ -1138,13 +1234,38 @@ fn cmd_status(env: &Env) -> Result<i32> {
             mapped += 1;
         }
     }
-    let live = match &target {
+    let live = match target {
         Some(path) if *path == env.sys_hosts => true,
         Some(_) => match (&target_bytes, fs::read(&env.sys_hosts).ok()) {
             (Some(left), Some(right)) => left == &right,
             _ => false,
         },
         None => false,
+    };
+    let subs_domains = list_block_text(&active_text, SUBS_BEGIN_MARK, SUBS_END_MARK).len();
+    LiveStats {
+        live,
+        blocked,
+        mapped,
+        subs_domains,
+    }
+}
+
+fn cmd_status(env: &Env) -> Result<i32> {
+    let target = find_existing_target(env);
+    let exists = target.as_ref().is_some_and(|path| path.is_file());
+    let paused = env.pause_flag.is_file();
+    if let Some(path) = &target {
+        cache_target(env, path);
+    }
+    let key = live_cache_key(env, target.as_ref(), paused);
+    let stats = match read_live_cache(env, &key) {
+        Some(stats) => stats,
+        None => {
+            let stats = compute_live_stats(env, target.as_ref(), paused);
+            write_live_cache(env, &key, &stats);
+            stats
+        }
     };
     let disabled = target
         .as_ref()
@@ -1170,7 +1291,6 @@ fn cmd_status(env: &Env) -> Result<i32> {
     let subs = sys::read_to_string(&env.subs_conf)
         .map(|text| text.lines().filter(|line| !line.trim().is_empty()).count())
         .unwrap_or(0);
-    let subs_domains = list_block_text(&active_text, SUBS_BEGIN_MARK, SUBS_END_MARK).len();
     let path = json_escape(
         &target
             .as_ref()
@@ -1182,13 +1302,13 @@ fn cmd_status(env: &Env) -> Result<i32> {
     println!(
         "{{\"ok\":true,\"path\":\"{path}\",\"exists\":{},\"live\":{},\"disabled\":{},\"blocked\":{},\"mapped\":{},\"provider\":\"{provider}\",\"version\":\"{version}\",\"paused\":{},\"subs\":{},\"subs_domains\":{}}}",
         u8::from(exists),
-        u8::from(live),
+        u8::from(stats.live),
         u8::from(disabled),
-        blocked,
-        mapped,
+        stats.blocked,
+        stats.mapped,
         u8::from(paused),
         subs,
-        subs_domains
+        stats.subs_domains
     );
     Ok(0)
 }
@@ -1488,6 +1608,9 @@ fn cmd_enable(env: &Env) -> Result<i32> {
 }
 
 fn cmd_apply(env: &Env) -> Result<i32> {
+    // A bind mount replaces the sys hosts contents without touching the
+    // target's mtime, so the status cache cannot notice it by itself.
+    let _ = fs::remove_file(&env.live_cache);
     let Some(target) = find_existing_target(env) else {
         println!("no-target");
         return Ok(0);

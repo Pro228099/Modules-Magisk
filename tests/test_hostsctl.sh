@@ -199,6 +199,24 @@ eq "$(PATH="$TMP/mountbin:$PATH" HOSTS_NO_MOUNT=0 HOSTS_TEST_MOUNT_COPY=1 ctl ap
 ctl add block invisible.example.com >/dev/null
 eq "$(PATH="$TMP/mountbin:$PATH" HOSTS_NO_MOUNT=0 ctl apply)" "reboot" "apply reports reboot when bind is not visible"
 
+# --- status cache ---
+ctl add block cache.example.com >/dev/null
+c1=$(ctl status)
+c2=$(ctl status)
+eq "$c1" "$c2" "repeated status is consistent"
+cachefile=$TMP/data/adb/modules_magisk/hosts/live.cache
+if [ -f "$cachefile" ]; then ok; else bad "status writes live.cache"; fi
+# A sys-hosts edit changes neither the target nor its mtime, so only the cache
+# key can notice it.
+printf '0.0.0.0 cache.example.com\n' > "$HOSTS_SYS_HOSTS"
+eq "$(jget "$(ctl status)" live)" 0 "cache invalidated by sys hosts change"
+cp "$file" "$HOSTS_SYS_HOSTS"
+eq "$(jget "$(ctl status)" live)" 1 "cache recomputed after sys restore"
+ctl status >/dev/null
+if [ -f "$cachefile" ]; then ok; else bad "status did not recreate live.cache"; fi
+ctl apply >/dev/null
+if [ -f "$cachefile" ]; then bad "apply keeps live.cache"; else ok; fi
+
 
 # --- версия / установка / action ---
 VER=$(sed -n 's/^version=//p' "$ROOT/module/module.prop")
@@ -276,6 +294,26 @@ eq "$(ctl exclude-remove plain.sub.example)" "ok" "exclude-remove ok"
 hasnt "$(ctl exclude-list)" "plain.sub.example" "exclude-list drops the domain"
 ctl subs-update >/dev/null
 has "$(cat "$file")" "0.0.0.0 plain.sub.example" "un-excluded domain returns on update"
+
+# --- exclusions match subdomains too ---
+cat > "$TMP/tree.txt" <<'EOF'
+www.example.com
+m.example.com
+notexample.com
+example.com
+EOF
+ctl subs-add "file://$TMP/tree.txt" >/dev/null
+ctl add block manual.example.com >/dev/null
+ctl remove-domain example.com >/dev/null
+ctl subs-update >/dev/null
+hasnt "$(cat "$file")" "0.0.0.0 www.example.com" "exclude drops www subdomain"
+hasnt "$(cat "$file")" "0.0.0.0 m.example.com" "exclude drops m subdomain"
+hasnt "$(cat "$file")" "0.0.0.0 example.com" "exclude drops the domain itself"
+has "$(cat "$file")" "0.0.0.0 notexample.com" "exclude keeps a similar domain"
+has "$(cat "$file")" "0.0.0.0 manual.example.com" "exclude keeps manual records"
+ctl subs-remove "file://$TMP/tree.txt" >/dev/null
+ctl exclude-remove example.com >/dev/null
+ctl remove-domain manual.example.com >/dev/null
 if ctl exclude-remove bad_domain >/dev/null 2>&1; then
   bad "exclude-remove accepted an invalid domain"
 else
