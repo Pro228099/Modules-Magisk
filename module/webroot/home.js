@@ -108,7 +108,7 @@
       out.hosts = chip(tr(lang, 'noData'), 'warn');
     } else {
       var h = s.hosts;
-      var parts = [(num(h.blocked) + num(h.subs_domains)) + ' ' + tr(lang, 'domains')];
+      var parts = [(num(h.blocked) + num(h.mapped) + num(h.subs_domains)) + ' ' + tr(lang, 'domains')];
       var hostsTone = '';
       if (num(h.paused) === 1) {
         parts.push(tr(lang, 'paused'));

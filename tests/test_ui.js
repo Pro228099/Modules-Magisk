@@ -78,6 +78,16 @@ t('parseSubsResult parses counts', () => {
   assert.deepStrictEqual(ui.parseSubsResult('updated=0 failed=3'), { updated: 0, failed: 3 });
   assert.strictEqual(ui.parseSubsResult('ok'), null);
 });
+t('parseImportResult parses added and skipped', () => {
+  assert.deepStrictEqual(ui.parseImportResult('added=5 skipped=2\n'), { added: 5, skipped: 2 });
+  assert.deepStrictEqual(ui.parseImportResult('added=0 skipped=0'), { added: 0, skipped: 0 });
+  assert.strictEqual(ui.parseImportResult(''), null);
+});
+t('parseAdopted parses the adopted count', () => {
+  assert.strictEqual(ui.parseAdopted('adopted=7\n'), 7);
+  assert.strictEqual(ui.parseAdopted('adopted=0'), 0);
+  assert.strictEqual(ui.parseAdopted('junk'), 0);
+});
 
 t('parseBulkLines block accepts domain and ip domain', () => {
   const r = ui.parseBulkLines('block', 'a.example.com\n0.0.0.0 b.example.com\n:: c.example.com\n# comment\nbad_domain\n');
@@ -330,6 +340,22 @@ t('home hosts chip counts domains and marks live', () => {
   const chips = home.buildHomeChips({ hosts: { blocked: 5, subs_domains: 3, live: 1, paused: 0 } }, 'ru');
   assert.strictEqual(chips.hosts.text, '8 доменов');
   assert.strictEqual(chips.hosts.tone, 'on');
+});
+
+t('home hosts chip counts redirects too', () => {
+  const chips = home.buildHomeChips({ hosts: { blocked: 0, mapped: 4, subs_domains: 0, live: 1, paused: 0 } }, 'ru');
+  assert.strictEqual(chips.hosts.text, '4 доменов');
+  assert.strictEqual(chips.hosts.tone, 'on');
+});
+
+t('home hosts chip sums blocked, redirected and subscription domains', () => {
+  const chips = home.buildHomeChips({ hosts: { blocked: 2, mapped: 3, subs_domains: 4, live: 1, paused: 0 } }, 'en');
+  assert.strictEqual(chips.hosts.text, '9 domains');
+});
+
+t('home hosts chip counts redirects from a string status', () => {
+  const chips = home.buildHomeChips({ hosts: { blocked: '1', mapped: '2', subs_domains: '0', live: '1', paused: '0' } }, 'ru');
+  assert.strictEqual(chips.hosts.text, '3 доменов');
 });
 
 t('home hosts chip marks pause', () => {

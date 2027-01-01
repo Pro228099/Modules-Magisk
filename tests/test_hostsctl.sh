@@ -37,6 +37,7 @@ st=$(ctl status)
 eq "$(jget "$st" exists)" 1 "status exists"
 eq "$(jget "$st" blocked)" 0 "status blocked=0"
 eq "$(jget "$st" mapped)" 0 "status mapped=0"
+eq "$(jget "$st" foreign)" 0 "status foreign=0 on a fresh copy"
 eq "$(jget "$st" live)" 1 "status live on fresh copy"
 eq "$(jget "$st" provider)" magisk "status provider"
 
@@ -127,6 +128,17 @@ out=$(ctl import map "$b64")
 has "$out" "added=2" "import map count"
 has "$(ctl list)" "$(printf 'M\t10.0.0.9\ta.example.net')" "import map entry"
 
+# Multi-host map lines import every host after the IP, like block lines do.
+b64=$(printf '10.0.0.11 mh1.example.org mh2.example.org\n' | base64 | tr -d '\n')
+out=$(ctl import map "$b64")
+has "$out" "added=2" "import map multi-host added"
+has "$(ctl list)" "$(printf 'M\t10.0.0.11\tmh1.example.org')" "import map multi-host first"
+has "$(ctl list)" "$(printf 'M\t10.0.0.11\tmh2.example.org')" "import map multi-host second"
+b64=$(printf '10.0.0.12\n' | base64 | tr -d '\n')
+out=$(ctl import map "$b64")
+has "$out" "added=0" "import map bare ip adds nothing"
+has "$out" "skipped=1" "import map bare ip skipped"
+
 # Multi-host block lines import every host, not just the first one.
 b64=$(printf '0.0.0.0 mh1.example.net mh2.example.net\nmh3.example.net mh4.example.net\n0.0.0.0 dup.example.net dup.example.net\n' | base64 | tr -d '\n')
 out=$(ctl import block "$b64")
@@ -137,6 +149,34 @@ has "$(ctl list)" "mh2.example.net" "import multi-host second"
 has "$(ctl list)" "mh3.example.net" "import multi-host plain first"
 has "$(ctl list)" "mh4.example.net" "import multi-host plain second"
 eq "$(ctl list | grep -c 'dup.example.net')" 1 "import multi-host duplicate once"
+
+# --- записи вне маркеров: старый модуль hosts_magisk, AdAway, ручная правка ---
+ctl add block managed.example.com >/dev/null
+before_blocked=$(jget "$(ctl status)" blocked)
+before_mapped=$(jget "$(ctl status)" mapped)
+printf '10.0.0.1 foreign-a.example.com\n0.0.0.0 foreign-b.example.com\n# 0.0.0.0 commented.example.com\n' >> "$file"
+eq "$(jget "$(ctl status)" foreign)" 2 "status counts records outside the markers"
+hasnt "$(ctl list)" "foreign-a.example.com" "list hides foreign records before adopt"
+eq "$(ctl adopt)" "adopted=2" "adopt reports the imported count"
+eq "$(jget "$(ctl status)" foreign)" 0 "foreign is zero after adopt"
+has "$(ctl list)" "$(printf 'M\t10.0.0.1\tforeign-a.example.com')" "adopt keeps a redirect"
+has "$(ctl list)" "$(printf 'B\t0.0.0.0\tforeign-b.example.com')" "adopt blocks a 0.0.0.0 record"
+has "$(cat "$file")" "# >>> modules_magisk >>>" "adopt writes the managed section"
+eq "$(cat "$file" | grep -c 'foreign-b.example.com')" 1 "adopt does not leave a duplicate line"
+eq "$(jget "$(ctl status)" blocked)" "$((before_blocked + 1))" "adopted block is counted in blocked"
+eq "$(jget "$(ctl status)" mapped)" "$((before_mapped + 1))" "adopted redirect is counted in mapped"
+has "$(ctl exclude-list)" "foreign-a.example.com" "adopt adds the domain to exclusions"
+eq "$(ctl adopt)" "adopted=0" "second adopt is a no-op"
+# A record that is already managed is consumed, not imported twice.
+printf '0.0.0.0 managed.example.com\n' >> "$file"
+eq "$(jget "$(ctl status)" foreign)" 1 "a duplicate of a managed host is foreign"
+eq "$(ctl adopt)" "adopted=0" "adopt skips an already managed host"
+eq "$(jget "$(ctl status)" foreign)" 0 "adopt consumes the duplicate line"
+eq "$(cat "$file" | grep -c 'managed.example.com')" 1 "managed host stays single"
+ctl remove-domain managed.example.com >/dev/null
+# The comment line is not a record and survives adopt; drop it so the later
+# "clear all restores base" check compares clean files.
+sed -i '/^# 0\.0\.0\.0 commented\.example\.com$/d' "$file"
 
 # --- очистка ---
 ctl clear block >/dev/null
@@ -177,6 +217,13 @@ touch "$TMP/data/adb/modules/hosts/disable"
 eq "$(jget "$(ctl status)" disabled)" 1 "disabled detected"
 ctl enable >/dev/null
 eq "$(jget "$(ctl status)" disabled)" 0 "enable clears flag"
+# A module scheduled for removal must be cleared too, or it disappears on reboot.
+touch "$TMP/data/adb/modules/hosts/disable" "$TMP/data/adb/modules/hosts/remove"
+ctl enable >/dev/null
+check_enable=0
+[ -f "$TMP/data/adb/modules/hosts/remove" ] && check_enable=1
+eq "$check_enable" 0 "enable clears the remove flag"
+eq "$(jget "$(ctl status)" disabled)" 0 "enable clears both flags"
 
 # --- apply / live ---
 ctl add block live.example.com >/dev/null
@@ -295,6 +342,25 @@ hasnt "$(ctl exclude-list)" "plain.sub.example" "exclude-list drops the domain"
 ctl subs-update >/dev/null
 has "$(cat "$file")" "0.0.0.0 plain.sub.example" "un-excluded domain returns on update"
 
+# --- subs.conf: comments and a trailing space must not break the cache marker ---
+before_domains=$(jget "$(ctl status)" subs_domains)
+printf '# комментарий\nfile://%s   \n\n' "$TMP/list.txt" >"$TMP/data/adb/modules_magisk/hosts/subs.conf"
+eq "$(jget "$(ctl status)" subs)" 1 "status skips comments in subs.conf"
+eq "$(jget "$(ctl status)" subs_domains)" "$before_domains" "a trailing space keeps the cache marker"
+eq "$(ctl subs-list)" "$(printf 'file://%s\t3\t1' "$TMP/list.txt")" "subs-list trims the url and skips comments"
+ctl subs-update >/dev/null
+eq "$(jget "$(ctl status)" subs_domains)" "$before_domains" "subs-update keeps the trimmed url cached"
+
+# --- a repeated subs-add refetches instead of answering "exists" ---
+printf '0.0.0.0 reload.sub.example\n' >"$TMP/reload-list.txt"
+ctl subs-add "file://$TMP/reload-list.txt" >/dev/null
+has "$(cat "$file")" "0.0.0.0 reload.sub.example" "subs-add loads the list"
+printf '0.0.0.0 reload.sub.example\n0.0.0.0 reload2.sub.example\n' >"$TMP/reload-list.txt"
+eq "$(ctl subs-add "file://$TMP/reload-list.txt")" "ok" "repeated subs-add refetches the url"
+has "$(cat "$file")" "0.0.0.0 reload2.sub.example" "repeated subs-add picks up new domains"
+ctl subs-remove "file://$TMP/reload-list.txt" >/dev/null
+hasnt "$(cat "$file")" "reload2.sub.example" "removed reload subscription is gone"
+
 # --- exclusions match subdomains too ---
 cat > "$TMP/tree.txt" <<'EOF'
 www.example.com
@@ -321,6 +387,15 @@ else
 fi
 
 # --- пауза ---
+# The pause flag is raised before the blocks are stripped: if the flag cannot
+# be written, the blocks must stay in the file (the UI reads them from there).
+ctl add block order.example.com >/dev/null
+mkdir "$TMP/data/adb/modules_magisk/hosts/paused"
+if ctl pause >/dev/null 2>&1; then bad "pause succeeded without the flag file"; else ok; fi
+has "$(cat "$file")" "0.0.0.0 order.example.com" "a failed pause keeps the blocks in the file"
+eq "$(jget "$(ctl status)" paused)" 0 "a failed pause leaves no flag"
+rmdir "$TMP/data/adb/modules_magisk/hosts/paused"
+
 ctl add block pause-check.example.com >/dev/null
 ctl pause >/dev/null
 eq "$(jget "$(ctl status)" paused)" 1 "status paused"
@@ -367,6 +442,25 @@ check_foreign=0
 [ -f "$FOREIGN/modules/hosts/remove" ] && check_foreign=1
 eq "$check_foreign" 0 "uninstall does not remove a foreign provider"
 has "$(cat "$FOREIGN/modules/hosts/module.prop")" "author=Someone Else" "uninstall keeps foreign module.prop"
+
+# --- target selection: hosts/ first, then by module name, skipping `remove` ---
+DET=$TMP/det
+mkdir -p "$DET/modules/hosts/system/etc" "$DET/modules/zzz-hosts/system/etc" "$DET/modules/aaa-hosts/system/etc"
+printf 'id=zzz-hosts\nauthor=Other\n' >"$DET/modules/zzz-hosts/module.prop"
+printf 'id=aaa-hosts\nauthor=Other\n' >"$DET/modules/aaa-hosts/module.prop"
+for name in hosts zzz-hosts aaa-hosts; do
+  printf '127.0.0.1 localhost\n' >"$DET/modules/$name/system/etc/hosts"
+done
+# `path` caches its answer, so drop the cache between cases.
+detpath() { rm -f "$DET/modules_magisk/hosts/target"; HOSTS_ADB_DIR="$DET" sh "$CTL" path; }
+eq "$(detpath)" "$DET/modules/hosts/system/etc/hosts" "target prefers the hosts module"
+rm -rf "$DET/modules/hosts"
+eq "$(detpath)" "$DET/modules/aaa-hosts/system/etc/hosts" "target falls back to the sorted module name"
+touch "$DET/modules/aaa-hosts/remove"
+eq "$(detpath)" "$DET/modules/zzz-hosts/system/etc/hosts" "target skips a module marked for removal"
+touch "$DET/modules/aaa-hosts/disable"
+rm -f "$DET/modules/aaa-hosts/remove"
+eq "$(detpath)" "$DET/modules/aaa-hosts/system/etc/hosts" "target keeps a disabled module"
 
 # --- uninstall while paused just drops the pause snapshot ---
 ctl add block paused-uninstall.example.com >/dev/null

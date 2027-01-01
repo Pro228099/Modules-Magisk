@@ -24,11 +24,12 @@ hostsctl — управление systemless hosts
   exclude-remove <домен>     снять домен с исключений
   list-all                   все записи файла (ip<TAB>домен)
   clear block|map|all        очистить список
-  import block|map <base64>  массовый импорт (по строке на запись)
+  import block|map <base64>  массовый импорт (по строке: домен, ip домен…)
+  adopt                      перенести записи вне маркеров в управляемую секцию
   raw                        содержимое файла hosts
   path                       путь к файлу hosts
   ensure                     создать hosts-модуль, если его нет
-  enable                     снять флаг disable с hosts-модуля
+  enable                     снять флаги disable/remove с hosts-модуля
   apply                      применить сейчас (bind mount), если нужно
   pause                      временно отключить блокировку, сохранив список
   resume                     включить блокировку обратно
@@ -397,12 +398,22 @@ fn find_existing_target(env: &Env) -> Option<PathBuf> {
     if preferred.is_file() {
         return Some(preferred);
     }
-    if let Ok(entries) = fs::read_dir(&env.modules_dir) {
-        for entry in entries.flatten() {
-            let candidate = entry.path().join("system/etc/hosts");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
+    // `fs::read_dir` order is not stable, so several hosts providers would
+    // give a different target on every call. Sort by module name instead.
+    let Ok(entries) = fs::read_dir(&env.modules_dir) else {
+        return None;
+    };
+    let mut modules: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    modules.sort();
+    for dir in modules {
+        // A module marked for removal is gone after the next reboot; a
+        // disabled one still holds the live file, so only `remove` is skipped.
+        if dir.join("remove").exists() {
+            continue;
+        }
+        let candidate = dir.join("system/etc/hosts");
+        if candidate.is_file() {
+            return Some(candidate);
         }
     }
     None
@@ -514,6 +525,80 @@ fn list_entries_all_text(text: &str) -> Vec<(String, String)> {
         }
     }
     out
+}
+
+/// The loopback lines every hosts file ships with; they are not user records.
+fn is_std_localhost(ip: &str, host: &str) -> bool {
+    (ip == "127.0.0.1" || ip == "::1")
+        && matches!(host, "localhost" | "ip6-localhost" | "ip6-loopback")
+}
+
+/// Records written by someone else (an old hosts module, Systemless Hosts,
+/// AdAway or a manual edit): `ip host` lines outside both of our sections.
+fn foreign_entries_text(text: &str) -> Vec<(String, String)> {
+    let mut inside = false;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line == BEGIN_MARK || line == SUBS_BEGIN_MARK {
+            inside = true;
+            continue;
+        }
+        if line == END_MARK || line == SUBS_END_MARK {
+            inside = false;
+            continue;
+        }
+        if inside || line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 2 || !valid_ip(fields[0]) {
+            continue;
+        }
+        for host in fields.iter().skip(1) {
+            let host = host.to_lowercase();
+            if is_std_localhost(fields[0], &host) || !seen.insert(host.clone()) {
+                continue;
+            }
+            out.push((fields[0].to_string(), host));
+        }
+    }
+    out
+}
+
+/// Drops the given hosts from every `ip host…` line, keeping the rest of the
+/// line untouched. Lines left without hosts disappear.
+fn strip_hosts_from_text(text: &str, hosts: &HashSet<String>) -> String {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            out.push(line.to_string());
+            continue;
+        }
+        let fields: Vec<&str> = trimmed.split_whitespace().collect();
+        if fields.len() < 2 {
+            out.push(line.to_string());
+            continue;
+        }
+        let kept: Vec<&str> = fields
+            .iter()
+            .skip(1)
+            .filter(|field| !hosts.contains(&field.to_lowercase()))
+            .copied()
+            .collect();
+        if kept.len() == fields.len() - 1 {
+            out.push(line.to_string());
+        } else if !kept.is_empty() {
+            out.push(format!("{} {}", fields[0], kept.join(" ")));
+        }
+    }
+    let mut data = out.join("\n");
+    if !data.is_empty() {
+        data.push('\n');
+    }
+    data
 }
 
 fn write_blocks(
@@ -666,6 +751,11 @@ fn cmd_pause(env: &Env) -> Result<i32> {
         data.push('\n');
     }
     sys::write_atomic(&env.pause_file, data.as_bytes())?;
+    // Raise the flag before stripping the target: if the strip fails, the
+    // blocks are still in the snapshot and the UI keeps showing them.
+    sys::write_atomic(&env.pause_flag, b"")?;
+    sys::set_mode(&env.pause_flag, 0o600);
+    sys::set_mode(&env.pause_file, 0o600);
 
     let text = sys::read_to_string(&target).unwrap_or_default();
     let mut out = Vec::new();
@@ -688,9 +778,6 @@ fn cmd_pause(env: &Env) -> Result<i32> {
         data.push('\n');
     }
     sys::write_in_place(&target, data.as_bytes())?;
-    sys::write_atomic(&env.pause_flag, b"")?;
-    sys::set_mode(&env.pause_flag, 0o600);
-    sys::set_mode(&env.pause_file, 0o600);
     println!("ok");
     Ok(0)
 }
@@ -789,11 +876,12 @@ fn subs_extract_domains(text: &str) -> Vec<String> {
             continue;
         }
         let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() > 1
-            && fields[0]
-                .chars()
-                .all(|c| c.is_ascii_hexdigit() || c == '.' || c == ':')
-        {
+        let Some(first) = fields.first() else {
+            continue;
+        };
+        // Only a real address makes this a hosts line. A hex-looking domain
+        // such as `dead.beef` must not swallow the rest of the line.
+        if fields.len() > 1 && valid_ip(first) {
             for host in fields.iter().skip(1) {
                 let host = host.to_lowercase();
                 if valid_subs_domain(&host) {
@@ -802,17 +890,26 @@ fn subs_extract_domains(text: &str) -> Vec<String> {
             }
             continue;
         }
-        if line
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
-        {
-            let host = line.to_lowercase();
-            if valid_subs_domain(&host) {
-                out.push(host);
-            }
+        let host = first.to_lowercase();
+        if valid_subs_domain(&host) {
+            out.push(host);
         }
     }
     out
+}
+
+/// Subscription URLs from `subs.conf`, the single place that decides how the
+/// file is parsed: surrounding spaces are trimmed and `#` lines are comments.
+/// `subs-list`, `status`, `subs-update` and `subs_rebuild` must all agree, or a
+/// URL with a trailing space would never match its cache marker.
+fn subs_urls(env: &Env) -> Vec<String> {
+    sys::read_to_string(&env.subs_conf)
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_string)
+        .collect()
 }
 
 fn make_tmpdir(env: &Env) -> Option<PathBuf> {
@@ -902,11 +999,9 @@ fn subs_rebuild(env: &Env) -> Result<()> {
     let target = active_blocks_file(env)?;
     let manual = list_entries(&target);
     let mut subs = BTreeSet::new();
-    if let Some(text) = sys::read_to_string(&env.subs_conf) {
-        for url in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-            for domain in subs_cache_section(env, url) {
-                subs.insert(domain);
-            }
+    for url in subs_urls(env) {
+        for domain in subs_cache_section(env, &url) {
+            subs.insert(domain);
         }
     }
     let mut subs: Vec<String> = subs.into_iter().collect();
@@ -1138,6 +1233,7 @@ struct LiveStats {
     blocked: usize,
     mapped: usize,
     subs_domains: usize,
+    foreign: usize,
 }
 
 fn file_sig(path: &Path) -> String {
@@ -1159,7 +1255,7 @@ fn file_sig(path: &Path) -> String {
 /// and the pause snapshot. Any edit changes a size or mtime and invalidates it.
 fn live_cache_key(env: &Env, target: Option<&PathBuf>, paused: bool) -> String {
     format!(
-        "v1|{}|{}|{}|{}|{}",
+        "v2|{}|{}|{}|{}|{}",
         target
             .map(|path| path.display().to_string())
             .unwrap_or_default(),
@@ -1183,6 +1279,7 @@ fn read_live_cache(env: &Env, key: &str) -> Option<LiveStats> {
         blocked: 0,
         mapped: 0,
         subs_domains: 0,
+        foreign: 0,
     };
     let mut seen_live = false;
     for line in lines {
@@ -1197,6 +1294,7 @@ fn read_live_cache(env: &Env, key: &str) -> Option<LiveStats> {
             "blocked" => stats.blocked = value.parse().ok()?,
             "mapped" => stats.mapped = value.parse().ok()?,
             "subs_domains" => stats.subs_domains = value.parse().ok()?,
+            "foreign" => stats.foreign = value.parse().ok()?,
             _ => {}
         }
     }
@@ -1206,11 +1304,12 @@ fn read_live_cache(env: &Env, key: &str) -> Option<LiveStats> {
 fn write_live_cache(env: &Env, key: &str, stats: &LiveStats) {
     env.init_conf();
     let text = format!(
-        "{key}\nlive={}\nblocked={}\nmapped={}\nsubs_domains={}\n",
+        "{key}\nlive={}\nblocked={}\nmapped={}\nsubs_domains={}\nforeign={}\n",
         u8::from(stats.live),
         stats.blocked,
         stats.mapped,
-        stats.subs_domains
+        stats.subs_domains,
+        stats.foreign
     );
     let _ = sys::write_atomic(&env.live_cache, text.as_bytes());
 }
@@ -1243,11 +1342,18 @@ fn compute_live_stats(env: &Env, target: Option<&PathBuf>, paused: bool) -> Live
         None => false,
     };
     let subs_domains = list_block_text(&active_text, SUBS_BEGIN_MARK, SUBS_END_MARK).len();
+    // Foreign records always live in the real hosts file, never in the pause
+    // snapshot, so count them from the target even while paused.
+    let foreign = target_bytes
+        .as_ref()
+        .map(|data| foreign_entries_text(&String::from_utf8_lossy(data)).len())
+        .unwrap_or(0);
     LiveStats {
         live,
         blocked,
         mapped,
         subs_domains,
+        foreign,
     }
 }
 
@@ -1288,9 +1394,7 @@ fn cmd_status(env: &Env) -> Result<i32> {
         }
     }
     let version = sys::module_version();
-    let subs = sys::read_to_string(&env.subs_conf)
-        .map(|text| text.lines().filter(|line| !line.trim().is_empty()).count())
-        .unwrap_or(0);
+    let subs = subs_urls(env).len();
     let path = json_escape(
         &target
             .as_ref()
@@ -1300,7 +1404,7 @@ fn cmd_status(env: &Env) -> Result<i32> {
     let provider = json_escape(&provider);
     let version = json_escape(&version);
     println!(
-        "{{\"ok\":true,\"path\":\"{path}\",\"exists\":{},\"live\":{},\"disabled\":{},\"blocked\":{},\"mapped\":{},\"provider\":\"{provider}\",\"version\":\"{version}\",\"paused\":{},\"subs\":{},\"subs_domains\":{}}}",
+        "{{\"ok\":true,\"path\":\"{path}\",\"exists\":{},\"live\":{},\"disabled\":{},\"blocked\":{},\"mapped\":{},\"provider\":\"{provider}\",\"version\":\"{version}\",\"paused\":{},\"subs\":{},\"subs_domains\":{},\"foreign\":{}}}",
         u8::from(exists),
         u8::from(stats.live),
         u8::from(disabled),
@@ -1308,7 +1412,8 @@ fn cmd_status(env: &Env) -> Result<i32> {
         stats.mapped,
         u8::from(paused),
         subs,
-        stats.subs_domains
+        stats.subs_domains,
+        stats.foreign
     );
     Ok(0)
 }
@@ -1550,23 +1655,73 @@ fn cmd_import(env: &Env, kind: &str, payload: &str) -> Result<i32> {
                 added += 1;
             }
         } else {
-            let Some(index) = line.find(char::is_whitespace) else {
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            let Some(ip) = tokens.first().copied() else {
                 skipped += 1;
                 continue;
             };
-            let ip = line[..index].to_string();
-            let host = normalize_domain(line[index..].trim_start());
-            if !valid_ip(&ip) || !valid_domain(&host) || seen.contains(&host) {
+            // "map" takes every host on the line, like "block" does.
+            let hosts = &tokens[1..];
+            if !valid_ip(ip) || hosts.is_empty() {
                 skipped += 1;
                 continue;
             }
-            seen.insert(host.clone());
-            entries.push((ip, host));
-            added += 1;
+            for candidate in hosts {
+                let host = normalize_domain(candidate);
+                if !valid_domain(&host) || seen.contains(&host) {
+                    skipped += 1;
+                    continue;
+                }
+                seen.insert(host.clone());
+                entries.push((ip.to_string(), host));
+                added += 1;
+            }
         }
     }
     write_entries(env, &target, &entries)?;
     println!("added={added} skipped={skipped}");
+    Ok(0)
+}
+
+/// Moves records written by other tools (see `foreign_entries_text`) into our
+/// managed section, so `list`/`status` see them and the editor can remove them.
+fn cmd_adopt(env: &Env) -> Result<i32> {
+    let target = target_or_create(env)?;
+    let text = sys::read_to_string(&target).unwrap_or_default();
+    let foreign = foreign_entries_text(&text);
+    if foreign.is_empty() {
+        println!("adopted=0");
+        return Ok(0);
+    }
+    let active = active_blocks_file(env)?;
+    let mut entries = list_entries(&active);
+    let mut seen: HashSet<String> = entries.iter().map(|(_, host)| host.clone()).collect();
+    let mut adopted = 0;
+    let mut consumed = HashSet::new();
+    for (ip, host) in foreign {
+        consumed.insert(host.clone());
+        if !seen.insert(host.clone()) {
+            continue;
+        }
+        let ip = if is_block_ip(&ip) {
+            "0.0.0.0".to_string()
+        } else {
+            ip
+        };
+        exclude_add(env, &host);
+        entries.push((ip, host));
+        adopted += 1;
+    }
+    // Drop the adopted lines from the target, or they would stay foreign
+    // forever and a second `adopt` would import them again.
+    let stripped = strip_hosts_from_text(&text, &consumed);
+    if stripped != text {
+        sys::write_in_place(&target, stripped.as_bytes())?;
+        sys::set_mode(&target, 0o644);
+    }
+    write_entries(env, &active, &entries)?;
+    subs_rebuild(env)?;
+    println!("adopted={adopted}");
     Ok(0)
 }
 
@@ -1601,7 +1756,10 @@ fn cmd_enable(env: &Env) -> Result<i32> {
         None => ensure_target(env)?,
     };
     if let Some(dir) = module_dir_of(&target) {
+        // `remove` wins over `disable` in every manager, so clearing only the
+        // disable flag would still leave the module scheduled for deletion.
         let _ = fs::remove_file(dir.join("disable"));
+        let _ = fs::remove_file(dir.join("remove"));
     }
     println!("ok");
     Ok(0)
@@ -1656,30 +1814,27 @@ fn cmd_apply(env: &Env) -> Result<i32> {
 }
 
 fn cmd_subs_list(env: &Env) -> Result<i32> {
-    let Some(text) = sys::read_to_string(&env.subs_conf) else {
-        return Ok(0);
-    };
-    for url in text.lines().filter(|line| !line.is_empty()) {
-        let count = subs_cache_section(env, url).len();
+    for url in subs_urls(env) {
+        let count = subs_cache_section(env, &url).len();
         let cached = u8::from(count > 0);
         println!("{url}\t{count}\t{cached}");
     }
     Ok(0)
 }
 
-fn cmd_subs_add(env: &Env, url: &str) -> Result<i32> {
+fn cmd_subs_add(env: &Env, raw: &str) -> Result<i32> {
+    let url = raw.trim();
     if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file://"))
         || url.chars().any(char::is_whitespace)
     {
         bail!("некорректный URL");
     }
     subs_conf_init(env);
-    let existing = sys::read_to_string(&env.subs_conf).unwrap_or_default();
-    if existing.lines().any(|line| line == url) {
-        println!("exists");
-        return Ok(0);
+    // A known URL is not a no-op: the UI retries a failed download with the
+    // same "add" call, so the fetch always runs.
+    if !subs_urls(env).iter().any(|line| line == url) {
+        append_line_atomic(&env.subs_conf, url);
     }
-    append_line_atomic(&env.subs_conf, url);
     let fetched = subs_fetch_one(env, url);
     subs_rebuild(env)?;
     if !fetched {
@@ -1691,12 +1846,15 @@ fn cmd_subs_add(env: &Env, url: &str) -> Result<i32> {
     Ok(0)
 }
 
-fn cmd_subs_remove(env: &Env, url: &str) -> Result<i32> {
+fn cmd_subs_remove(env: &Env, raw: &str) -> Result<i32> {
+    let url = raw.trim();
     if url.is_empty() {
         bail!("введите URL");
     }
     if let Some(text) = sys::read_to_string(&env.subs_conf) {
-        let kept: Vec<&str> = text.lines().filter(|line| *line != url).collect();
+        // Trimmed comparison: `subs_urls` trimmed the URL, so a stored line
+        // with a trailing space must still be removable.
+        let kept: Vec<&str> = text.lines().filter(|line| line.trim() != url).collect();
         let mut data = kept.join("\n");
         if !data.is_empty() {
             data.push('\n');
@@ -1739,13 +1897,7 @@ fn cmd_subs_clear(env: &Env) -> Result<i32> {
 }
 
 fn cmd_subs_update(env: &Env) -> Result<i32> {
-    let urls: Vec<String> = sys::read_to_string(&env.subs_conf)
-        .unwrap_or_default()
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
-        .collect();
+    let urls: Vec<String> = subs_urls(env);
     let mut updated = 0;
     let mut failed = 0;
     for url in &urls {
@@ -1966,6 +2118,7 @@ pub fn run(args: &[String]) -> Result<i32> {
             | "exclude-remove"
             | "clear"
             | "import"
+            | "adopt"
             | "pause"
             | "resume"
             | "uninstall"
@@ -2007,6 +2160,7 @@ pub fn run(args: &[String]) -> Result<i32> {
         "list-all" => cmd_list_all(&env),
         "clear" => cmd_clear(&env, if rest.is_empty() { "all" } else { arg(0) }),
         "import" => cmd_import(&env, arg(0), arg(1)),
+        "adopt" => cmd_adopt(&env),
         "raw" => cmd_raw(&env),
         "path" => cmd_path(&env),
         "ensure" => cmd_ensure(&env),
@@ -2084,6 +2238,57 @@ mod tests {
                 "tracker.sub.example".to_string(),
                 "plain.sub.example".to_string()
             ]
+        );
+    }
+
+    #[test]
+    fn extracts_hex_looking_domains_from_subscriptions() {
+        // "dead.beef" and "faced.example" look like addresses character-wise;
+        // only a real IP makes a line a hosts line.
+        let text = "dead.beef\nfaced.example CNAME .\n1.2.3.4 cdn.example\n";
+        assert_eq!(
+            subs_extract_domains(text),
+            vec![
+                "dead.beef".to_string(),
+                "faced.example".to_string(),
+                "cdn.example".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn counts_foreign_records_outside_markers() {
+        let text = "\
+127.0.0.1 localhost
+::1 localhost ip6-localhost ip6-loopback
+# >>> modules_magisk >>>
+0.0.0.0 managed.example
+# <<< modules_magisk <<<
+10.0.0.1 nas.example nas2.example
+# 0.0.0.0 commented.example
+0.0.0.0 old.example
+0.0.0.0 old.example
+";
+        let foreign = foreign_entries_text(text);
+        assert_eq!(
+            foreign,
+            vec![
+                ("10.0.0.1".to_string(), "nas.example".to_string()),
+                ("10.0.0.1".to_string(), "nas2.example".to_string()),
+                ("0.0.0.0".to_string(), "old.example".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn strips_adopted_hosts_and_keeps_the_rest() {
+        let text = "127.0.0.1 localhost\n10.0.0.1 a.example b.example\n10.0.0.2 c.example\n";
+        let hosts: HashSet<String> = ["a.example".to_string(), "c.example".to_string()]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            strip_hosts_from_text(text, &hosts),
+            "127.0.0.1 localhost\n10.0.0.1 b.example\n"
         );
     }
 
