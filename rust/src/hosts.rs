@@ -388,14 +388,25 @@ fn cache_target(env: &Env, target: &Path) {
     );
 }
 
+/// A module marked for removal is gone after the next reboot, so its hosts file
+/// must not be adopted as the target anymore.
+fn marked_for_removal(target: &Path) -> bool {
+    module_dir_of(target)
+        .map(|dir| dir.join("remove").exists())
+        .unwrap_or(false)
+}
+
 fn find_existing_target(env: &Env) -> Option<PathBuf> {
     if let Some(cached) = sys::read_trim(&env.target_cache) {
-        if !cached.is_empty() && Path::new(&cached).is_file() {
-            return Some(PathBuf::from(cached));
+        if !cached.is_empty() {
+            let path = PathBuf::from(&cached);
+            if path.is_file() && !marked_for_removal(&path) {
+                return Some(path);
+            }
         }
     }
     let preferred = env.modules_dir.join("hosts/system/etc/hosts");
-    if preferred.is_file() {
+    if preferred.is_file() && !marked_for_removal(&preferred) {
         return Some(preferred);
     }
     // `fs::read_dir` order is not stable, so several hosts providers would
@@ -406,8 +417,8 @@ fn find_existing_target(env: &Env) -> Option<PathBuf> {
     let mut modules: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     modules.sort();
     for dir in modules {
-        // A module marked for removal is gone after the next reboot; a
-        // disabled one still holds the live file, so only `remove` is skipped.
+        // A disabled module still holds the live file, so only `remove` is
+        // skipped here.
         if dir.join("remove").exists() {
             continue;
         }
@@ -448,6 +459,9 @@ fn ensure_target(env: &Env) -> Result<PathBuf> {
         sys::set_mode(dir, 0o755);
     }
     sys::set_mode(&hosts_file, 0o644);
+    // We just (re)created this module, so a stale `remove` flag would delete it
+    // on the next boot together with the records it holds.
+    let _ = fs::remove_file(module_dir.join("remove"));
     cache_target(env, &hosts_file);
     Ok(hosts_file)
 }
@@ -528,7 +542,15 @@ fn list_entries_all_text(text: &str) -> Vec<(String, String)> {
 }
 
 /// The loopback lines every hosts file ships with; they are not user records.
+/// The `ip6-*` multicast names are reserved entries, so their address is not
+/// checked at all.
 fn is_std_localhost(ip: &str, host: &str) -> bool {
+    if matches!(
+        host,
+        "ip6-localnet" | "ip6-mcastprefix" | "ip6-allnodes" | "ip6-allrouters"
+    ) {
+        return true;
+    }
     (ip == "127.0.0.1" || ip == "::1")
         && matches!(host, "localhost" | "ip6-localhost" | "ip6-loopback")
 }
@@ -567,13 +589,27 @@ fn foreign_entries_text(text: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Drops the given hosts from every `ip host…` line, keeping the rest of the
-/// line untouched. Lines left without hosts disappear.
+/// Drops the given hosts from every `ip host…` line outside our sections,
+/// keeping the rest of the line untouched. Lines left without hosts disappear.
+///
+/// Records between the markers are never touched: `adopt` writes them into the
+/// managed section first, so stripping them there would undo the very write.
 fn strip_hosts_from_text(text: &str, hosts: &HashSet<String>) -> String {
     let mut out = Vec::new();
+    let mut inside = false;
     for line in text.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+        if trimmed == BEGIN_MARK || trimmed == SUBS_BEGIN_MARK {
+            inside = true;
+            out.push(line.to_string());
+            continue;
+        }
+        if trimmed == END_MARK || trimmed == SUBS_END_MARK {
+            inside = false;
+            out.push(line.to_string());
+            continue;
+        }
+        if inside || trimmed.is_empty() || trimmed.starts_with('#') {
             out.push(line.to_string());
             continue;
         }
@@ -777,7 +813,12 @@ fn cmd_pause(env: &Env) -> Result<i32> {
     if !data.is_empty() {
         data.push('\n');
     }
-    sys::write_in_place(&target, data.as_bytes())?;
+    if let Err(error) = sys::write_in_place(&target, data.as_bytes()) {
+        // The blocks are still in the file, so this is not a pause. Keep the
+        // snapshot (harmless) and drop the flag.
+        let _ = fs::remove_file(&env.pause_flag);
+        return Err(error).with_context(|| format!("не удалось обновить {}", target.display()));
+    }
     println!("ok");
     Ok(0)
 }
@@ -1712,14 +1753,18 @@ fn cmd_adopt(env: &Env) -> Result<i32> {
         entries.push((ip, host));
         adopted += 1;
     }
-    // Drop the adopted lines from the target, or they would stay foreign
-    // forever and a second `adopt` would import them again.
-    let stripped = strip_hosts_from_text(&text, &consumed);
-    if stripped != text {
+    // Write first, strip second: if the strip fails now, the records are
+    // already managed (the banner just stays and a repeat cleans up). Doing it
+    // the other way round could lose them between the two steps.
+    write_entries(env, &active, &entries)?;
+    // Re-read: `write_entries` may have rewritten the target itself (it is the
+    // active file unless we are paused), so the text read above is stale.
+    let fresh = sys::read_to_string(&target).unwrap_or_default();
+    let stripped = strip_hosts_from_text(&fresh, &consumed);
+    if stripped != fresh {
         sys::write_in_place(&target, stripped.as_bytes())?;
         sys::set_mode(&target, 0o644);
     }
-    write_entries(env, &active, &entries)?;
     subs_rebuild(env)?;
     println!("adopted={adopted}");
     Ok(0)
@@ -2261,6 +2306,10 @@ mod tests {
         let text = "\
 127.0.0.1 localhost
 ::1 localhost ip6-localhost ip6-loopback
+ff02::1 ip6-allnodes
+ff02::2 ip6-allrouters
+ff00::0 ip6-mcastprefix
+fe80::1 ip6-localnet
 # >>> modules_magisk >>>
 0.0.0.0 managed.example
 # <<< modules_magisk <<<
@@ -2289,6 +2338,40 @@ mod tests {
         assert_eq!(
             strip_hosts_from_text(text, &hosts),
             "127.0.0.1 localhost\n10.0.0.1 b.example\n"
+        );
+    }
+
+    #[test]
+    fn strip_never_touches_managed_sections() {
+        // `adopt` writes the records into the sections first and strips the
+        // foreign lines second, so the sections must survive untouched.
+        let text = "\
+127.0.0.1 localhost
+# >>> modules_magisk >>>
+0.0.0.0 a.example
+10.0.0.1 b.example
+# <<< modules_magisk <<<
+# >>> modules_magisk subs >>>
+0.0.0.0 c.example
+# <<< modules_magisk subs <<<
+10.0.0.1 a.example b.example c.example
+";
+        let hosts: HashSet<String> = ["a.example".to_string(), "b.example".to_string()]
+            .into_iter()
+            .chain(["c.example".to_string()])
+            .collect();
+        assert_eq!(
+            strip_hosts_from_text(text, &hosts),
+            "\
+127.0.0.1 localhost
+# >>> modules_magisk >>>
+0.0.0.0 a.example
+10.0.0.1 b.example
+# <<< modules_magisk <<<
+# >>> modules_magisk subs >>>
+0.0.0.0 c.example
+# <<< modules_magisk subs <<<
+"
         );
     }
 

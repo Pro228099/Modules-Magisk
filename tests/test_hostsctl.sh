@@ -178,6 +178,29 @@ ctl remove-domain managed.example.com >/dev/null
 # "clear all restores base" check compares clean files.
 sed -i '/^# 0\.0\.0\.0 commented\.example\.com$/d' "$file"
 
+# --- adopt во время паузы: пишем в снимок, из target строку убираем ---
+ctl add block paused-adopt.example.com >/dev/null
+ctl pause >/dev/null
+printf '10.0.0.3 paused-foreign.example.com\n' >>"$file"
+eq "$(jget "$(ctl status)" foreign)" 1 "foreign sees a record added while paused"
+eq "$(ctl adopt)" "adopted=1" "adopt while paused imports the record"
+has "$(ctl list)" "$(printf 'M\t10.0.0.3\tpaused-foreign.example.com')" "paused adopt is listed from the snapshot"
+hasnt "$(cat "$file")" "paused-foreign.example.com" "paused adopt removes the line from the target"
+eq "$(jget "$(ctl status)" foreign)" 0 "foreign is zero after a paused adopt"
+ctl resume >/dev/null
+has "$(cat "$file")" "10.0.0.3 paused-foreign.example.com" "resume writes the adopted record into the section"
+eq "$(jget "$(ctl status)" foreign)" 0 "foreign stays zero after resume"
+
+# --- ensure снимает устаревший флаг remove со своего же модуля ---
+before_records=$(ctl list | wc -l)
+touch "$TMP/data/adb/modules/hosts/remove"
+eq "$(ctl ensure)" "$file" "ensure keeps the path when remove is set"
+check_ensure=0
+[ -f "$TMP/data/adb/modules/hosts/remove" ] && check_ensure=1
+eq "$check_ensure" 0 "ensure clears the remove flag on our own module"
+eq "$(ctl list | wc -l)" "$before_records" "ensure keeps every record"
+eq "$(jget "$(ctl status)" exists)" 1 "status still sees the file after ensure"
+
 # --- очистка ---
 ctl clear block >/dev/null
 hasnt "$(ctl list)" "$(printf 'B\t')" "clear block removes B"
@@ -396,6 +419,20 @@ has "$(cat "$file")" "0.0.0.0 order.example.com" "a failed pause keeps the block
 eq "$(jget "$(ctl status)" paused)" 0 "a failed pause leaves no flag"
 rmdir "$TMP/data/adb/modules_magisk/hosts/paused"
 
+# A failing strip rolls the flag back: the file still has the blocks, so this
+# must not look like a pause. A read-only target cannot be simulated as root.
+ctl add block readonly-pause.example.com >/dev/null
+if [ "$(id -u)" -eq 0 ]; then
+  ok
+  ok
+else
+  chmod 0444 "$file"
+  if ctl pause >/dev/null 2>&1; then bad "pause succeeded on a read-only target"; else ok; fi
+  chmod 0644 "$file"
+  eq "$(jget "$(ctl status)" paused)" 0 "a failed strip rolls the pause flag back"
+  has "$(cat "$file")" "0.0.0.0 readonly-pause.example.com" "a failed strip keeps the blocks in place"
+fi
+
 ctl add block pause-check.example.com >/dev/null
 ctl pause >/dev/null
 eq "$(jget "$(ctl status)" paused)" 1 "status paused"
@@ -461,6 +498,12 @@ eq "$(detpath)" "$DET/modules/zzz-hosts/system/etc/hosts" "target skips a module
 touch "$DET/modules/aaa-hosts/disable"
 rm -f "$DET/modules/aaa-hosts/remove"
 eq "$(detpath)" "$DET/modules/aaa-hosts/system/etc/hosts" "target keeps a disabled module"
+# A cached target whose module is marked for removal is not reused.
+mkdir -p "$DET/modules/hosts/system/etc"
+printf '127.0.0.1 localhost\n' >"$DET/modules/hosts/system/etc/hosts"
+detpath >/dev/null
+touch "$DET/modules/hosts/remove"
+eq "$(HOSTS_ADB_DIR="$DET" sh "$CTL" path)" "$DET/modules/aaa-hosts/system/etc/hosts" "cached target with remove is skipped"
 
 # --- uninstall while paused just drops the pause snapshot ---
 ctl add block paused-uninstall.example.com >/dev/null
