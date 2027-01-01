@@ -206,12 +206,22 @@ printf '192.168.1.5 nas\n' >>"$file"
 eq "$(jget "$(ctl status)" foreign)" 1 "a single-label record is foreign"
 eq "$(ctl adopt)" "adopted=1" "adopt imports a single-label host"
 has "$(ctl list)" "$(printf 'M\t192.168.1.5\tnas')" "single-label host is listed"
+# A one-label host never becomes an exclusion: a subscription cannot bring it
+# back, and such an entry could not be dropped through exclude-remove.
+eq "$(ctl exclude-list | grep -cx 'nas')" 0 "adopt does not exclude a one-label host"
 eq "$(ctl remove nas)" "ok" "remove accepts a recorded single-label host"
 hasnt "$(ctl list)" "$(printf 'M\t192.168.1.5\tnas')" "removed single-label host is gone from the list"
 hasnt "$(cat "$file")" "192.168.1.5" "removed single-label host is gone from the file"
 # Unknown or malformed names still fail: removal is not a way to add junk.
 if ctl remove nosuchhost >/dev/null 2>&1; then bad "remove accepted an unknown host"; else ok; fi
 if ctl remove bad_domain >/dev/null 2>&1; then bad "remove accepted an invalid host"; else ok; fi
+
+# --- мусор в исключениях от прошлых версий можно снять ---
+printf 'nas\n' >>"$TMP/data/adb/modules_magisk/hosts/exclude"
+eq "$(ctl exclude-list | grep -cx 'nas')" 1 "a legacy one-label exclusion is in the file"
+eq "$(ctl exclude-remove nas)" "ok" "exclude-remove accepts a stored one-label exclusion"
+eq "$(ctl exclude-list | grep -cx 'nas')" 0 "the legacy one-label exclusion is gone"
+if ctl exclude-remove absentname >/dev/null 2>&1; then bad "exclude-remove accepted an unknown invalid name"; else ok; fi
 
 # --- очистка ---
 ctl clear block >/dev/null
