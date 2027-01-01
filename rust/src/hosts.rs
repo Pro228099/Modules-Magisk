@@ -772,10 +772,14 @@ fn cmd_exclude_remove(env: &Env, raw: &str) -> Result<i32> {
         bail!("введите домен");
     }
     let domain = normalize_domain(raw);
-    if !valid_domain(&domain) {
+    let text = sys::read_to_string(&env.exclude_file).unwrap_or_default();
+    // Only real domains belong to the exclusions, but older versions could
+    // store a one-label host there; such a line must stay removable so the
+    // leftovers can be cleaned up from the UI.
+    let present = !domain.is_empty() && text.lines().any(|line| line.trim() == domain);
+    if !valid_domain(&domain) && !present {
         bail!("некорректный домен: {raw}");
     }
-    let text = sys::read_to_string(&env.exclude_file).unwrap_or_default();
     let kept: Vec<&str> = text.lines().filter(|line| line.trim() != domain).collect();
     let mut data = kept.join("\n");
     if !data.is_empty() {
@@ -1800,7 +1804,12 @@ fn cmd_adopt(env: &Env) -> Result<i32> {
         } else {
             ip
         };
-        exclude_add(env, &host);
+        // A subscription can only bring back a real domain, so a one-label
+        // host imported by `adopt` needs no exclusion (it would also be
+        // impossible to drop later through `exclude-remove`).
+        if valid_domain(&host) {
+            exclude_add(env, &host);
+        }
         entries.push((ip, host));
         adopted += 1;
     }
