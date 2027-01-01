@@ -484,6 +484,42 @@ fn active_blocks_file(env: &Env) -> Result<PathBuf> {
     }
 }
 
+/// The file the editor would read, without creating anything: the pause
+/// snapshot while paused, otherwise the target. `None` when we have no file.
+fn active_file_if_any(env: &Env) -> Option<PathBuf> {
+    if env.pause_flag.is_file() && env.pause_file.is_file() {
+        return Some(env.pause_file.clone());
+    }
+    find_existing_target(env).filter(|path| path.is_file())
+}
+
+/// Hosts of the managed section, or an empty set when there is no file yet.
+fn managed_hosts(env: &Env) -> HashSet<String> {
+    active_file_if_any(env)
+        .map(|path| {
+            list_entries(&path)
+                .into_iter()
+                .map(|(_, host)| host)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// True when any `ip host…` line mentions the host, inside a marker section or
+/// not (foreign records included).
+fn file_has_host(text: &str, host: &str) -> bool {
+    text.lines().any(|line| {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            return false;
+        }
+        trimmed
+            .split_whitespace()
+            .skip(1)
+            .any(|field| field.to_lowercase() == host)
+    })
+}
+
 fn list_block_text(text: &str, begin: &str, end: &str) -> Vec<(String, String)> {
     let mut inside = false;
     let mut out = Vec::new();
@@ -1567,10 +1603,15 @@ fn cmd_add_map(env: &Env, ip: &str, raw: &str) -> Result<i32> {
 
 fn cmd_remove(env: &Env, raw: &str) -> Result<i32> {
     let domain = normalize_domain(raw);
-    if !valid_domain(&domain) {
+    let valid = valid_domain(&domain);
+    if !valid && !managed_hosts(env).contains(&domain) {
         bail!("некорректный домен: {raw}");
     }
-    exclude_add(env, &domain);
+    if valid {
+        // A subscription can only bring back a real domain, so a one-label
+        // host imported by `adopt` needs no exclusion.
+        exclude_add(env, &domain);
+    }
     let target = active_blocks_file(env)?;
     let mut entries = list_entries(&target);
     entries.retain(|(_, host)| host != &domain);
@@ -1584,10 +1625,20 @@ fn cmd_remove_domain(env: &Env, raw: &str) -> Result<i32> {
         bail!("введите домен");
     }
     let domain = normalize_domain(raw);
-    if !valid_domain(&domain) {
-        bail!("некорректный домен: {raw}");
+    let valid = valid_domain(&domain);
+    // Removing is safe for any recorded host: `adopt` can import one-label
+    // names from other modules, and the file must stay editable afterwards.
+    if !valid {
+        let present = active_file_if_any(env)
+            .and_then(|path| sys::read_to_string(&path))
+            .map(|text| file_has_host(&text, &domain))
+            .unwrap_or(false);
+        if !present {
+            bail!("некорректный домен: {raw}");
+        }
+    } else {
+        exclude_add(env, &domain);
     }
-    exclude_add(env, &domain);
     let target = active_blocks_file(env)?;
     let text = sys::read_to_string(&target).unwrap_or_default();
     let mut out = Vec::new();

@@ -54,6 +54,36 @@ t('validIpv6 accepts', () => assert.ok(ui.validIpv6('::1') && ui.validIpv6('fe80
 t('validIpv6 rejects triple colon', () => assert.ok(!ui.validIpv6(':::1')));
 t('validIp accepts both', () => assert.ok(ui.validIp('10.0.0.1') && ui.validIp('::')));
 
+t('validHostName accepts one-label names from adopt', () => {
+  assert.ok(ui.validHostName('nas'));
+  assert.ok(ui.validHostName('nasbox'));
+  assert.ok(ui.validHostName('my-nas_1'));
+  assert.ok(ui.validHostName('router2'));
+});
+t('validHostName rejects empty, spaces and bad edges', () => {
+  assert.ok(!ui.validHostName(''));
+  assert.ok(!ui.validHostName(null));
+  assert.ok(!ui.validHostName('a b'));
+  assert.ok(!ui.validHostName('*.nas'));
+  assert.ok(!ui.validHostName('-nas'));
+  assert.ok(!ui.validHostName('nas-'));
+  assert.ok(!ui.validHostName('nas.example.com'));
+  assert.ok(!ui.validHostName('a'.repeat(64)));
+});
+t('validHostName and validDomain together cover the removal input', () => {
+  const removable = (raw) => {
+    const dom = ui.normalizeDomain(raw);
+    return ui.validDomain(dom) || ui.validHostName(dom);
+  };
+  assert.ok(removable('NAS'));
+  assert.ok(removable('  nas  '));
+  assert.ok(removable('ads.example.com'));
+  assert.ok(removable('https://ads.example.com/x'));
+  assert.ok(!removable(''));
+  assert.ok(!removable('not a domain'));
+  assert.ok(!removable('a*.example.com'));
+});
+
 t('parseStatus parses', () => {
   const s = ui.parseStatus('{"exists":1,"blocked":2}');
   assert.strictEqual(s.blocked, 2);

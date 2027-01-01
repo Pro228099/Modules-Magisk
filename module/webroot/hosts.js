@@ -56,6 +56,17 @@
     return validIpv4(s) || validIpv6(s);
   }
 
+  // A hosts file can hold one-label names (`nas`, `router`) that `adopt` copied
+  // from another module. Removing such a record is safe, so the removal form
+  // accepts any host-shaped token and lets the backend decide whether it is
+  // really in the file; adding keeps the strict `validDomain`.
+  function validHostName(s) {
+    var host = String(s == null ? '' : s);
+    if (!host || host.length > 63) return false;
+    if (!/^[a-z0-9_][a-z0-9_-]*$/.test(host)) return false;
+    return host.charAt(host.length - 1) !== '-';
+  }
+
   function shQuote(s) {
     return "'" + String(s).replace(/'/g, "'\\''") + "'";
   }
@@ -175,6 +186,7 @@
         validIpv4: validIpv4,
         validIpv6: validIpv6,
         validIp: validIp,
+        validHostName: validHostName,
         parseStatus: parseStatus,
         isPaused: isPaused,
         parseList: parseList,
@@ -218,9 +230,9 @@
       bulkMapPh: '127.0.0.1 local.example.com\n10.0.0.5 nas.example.lan',
       fileLabel: 'Файл',
       copyFile: 'Копировать файл',
-      removePlaceholder: 'домен для удаления из hosts',
+      removePlaceholder: 'домен или имя для удаления из hosts',
       removeBtn: 'Удалить из hosts',
-      removeHint: 'Домен будет удалён из файла hosts и снова пойдёт через DNS.',
+      removeHint: 'Запись будет удалена из файла hosts и снова пойдёт через DNS. Однолейбловые имена (например nas) тоже можно удалять.',
       removedFromFile: 'Удалено из hosts: {d}',
       excludeLabel: 'Исключения подписок',
       excludeHint: 'Домены, которые подписки не должны возвращать при обновлении.',
@@ -318,9 +330,9 @@
       bulkMapPh: '127.0.0.1 local.example.com\n10.0.0.5 nas.example.lan',
       fileLabel: 'File',
       copyFile: 'Copy file',
-      removePlaceholder: 'domain to remove from hosts',
+      removePlaceholder: 'domain or host name to remove',
       removeBtn: 'Remove from hosts',
-      removeHint: 'The domain is removed from the hosts file and resolves through DNS again.',
+      removeHint: 'The record is removed from the hosts file and resolves through DNS again. One-label names (e.g. nas) can be removed too.',
       removedFromFile: 'Removed from hosts: {d}',
       excludeLabel: 'Subscription exclusions',
       excludeHint: 'Domains that subscriptions must not bring back on update.',
@@ -853,7 +865,7 @@
     $('h-remove-form').addEventListener('submit', function (ev) {
       ev.preventDefault();
       var dom = normalizeDomain($('h-remove-input').value);
-      if (!validDomain(dom)) { toast(t('invalidDomain'), 'err'); return; }
+      if (!validDomain(dom) && !validHostName(dom)) { toast(t('invalidDomain'), 'err'); return; }
       run(function () {
         return ctl('remove-domain ' + shQuote(dom));
       }, t('removedFromFile', { d: dom })).then(function (ok) {
