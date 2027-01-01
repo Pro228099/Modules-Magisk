@@ -201,6 +201,18 @@ eq "$check_ensure" 0 "ensure clears the remove flag on our own module"
 eq "$(ctl list | wc -l)" "$before_records" "ensure keeps every record"
 eq "$(jget "$(ctl status)" exists)" 1 "status still sees the file after ensure"
 
+# --- однолейбловый хост из adopt можно удалить обратно ---
+printf '192.168.1.5 nas\n' >>"$file"
+eq "$(jget "$(ctl status)" foreign)" 1 "a single-label record is foreign"
+eq "$(ctl adopt)" "adopted=1" "adopt imports a single-label host"
+has "$(ctl list)" "$(printf 'M\t192.168.1.5\tnas')" "single-label host is listed"
+eq "$(ctl remove nas)" "ok" "remove accepts a recorded single-label host"
+hasnt "$(ctl list)" "$(printf 'M\t192.168.1.5\tnas')" "removed single-label host is gone from the list"
+hasnt "$(cat "$file")" "192.168.1.5" "removed single-label host is gone from the file"
+# Unknown or malformed names still fail: removal is not a way to add junk.
+if ctl remove nosuchhost >/dev/null 2>&1; then bad "remove accepted an unknown host"; else ok; fi
+if ctl remove bad_domain >/dev/null 2>&1; then bad "remove accepted an invalid host"; else ok; fi
+
 # --- очистка ---
 ctl clear block >/dev/null
 hasnt "$(ctl list)" "$(printf 'B\t')" "clear block removes B"
@@ -230,6 +242,12 @@ printf '10.0.0.9   spaced.example.com\n' >> "$file"
 ctl remove-domain other.example.com >/dev/null
 has "$(cat "$file")" '10.0.0.9   spaced.example.com' "remove-domain preserves unrelated whitespace"
 ctl remove-domain spaced.example.com >/dev/null
+
+# A one-label host that really is in the file can be removed from it too.
+printf '10.0.0.10 nasbox\n' >> "$file"
+eq "$(ctl remove-domain nasbox)" "ok" "remove-domain accepts a recorded single-label host"
+hasnt "$(cat "$file")" "nasbox" "remove-domain drops the single-label host from the file"
+if ctl remove-domain absentname >/dev/null 2>&1; then bad "remove-domain accepted an unknown host"; else ok; fi
 
 # --- raw / path ---
 has "$(ctl raw)" "127.0.0.1 localhost" "raw output"
