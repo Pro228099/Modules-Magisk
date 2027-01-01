@@ -153,6 +153,19 @@
     return { ok: true, reason: '', lines: lines };
   }
 
+  // `import` answers "added=N skipped=M"; a bulk import sends several chunks,
+  // so the caller sums these instead of trusting the client-side line count.
+  function parseImportResult(out) {
+    var m = /added=(\d+)\s+skipped=(\d+)/.exec(String(out || ''));
+    if (!m) return null;
+    return { added: Number(m[1]) || 0, skipped: Number(m[2]) || 0 };
+  }
+
+  function parseAdopted(out) {
+    var m = /adopted=(\d+)/.exec(String(out || ''));
+    return m ? Number(m[1]) || 0 : 0;
+  }
+
   if (typeof document === 'undefined') {
     if (typeof module !== 'undefined' && module.exports) {
       module.exports = {
@@ -167,6 +180,8 @@
         parseList: parseList,
         parseBulkLines: parseBulkLines,
         parseSubsResult: parseSubsResult,
+        parseImportResult: parseImportResult,
+        parseAdopted: parseAdopted,
         splitImportChunks: splitImportChunks,
         validateImport: validateImport,
         IMPORT_MAX_BYTES: IMPORT_MAX_BYTES,
@@ -214,6 +229,9 @@
       excludeEmpty: 'Исключений нет',
       statusNone: 'хост-модуль не найден',
       statusCount: 'заблокировано: {b} · перенаправлено: {m}',
+      foreignBanner: 'В файле есть {n} записей вне управления модуля',
+      foreignImport: 'Импортировать',
+      foreignAdopted: 'Импортировано: {n}',
       disabledBanner: 'Модуль hosts отключён в менеджере — записи не применяются.',
       enable: 'Включить',
       enabledMsg: 'Модуль включён. Перезагрузите устройство',
@@ -262,6 +280,9 @@
       presetChoose: 'Выберите список',
       subsEmpty: 'Подписок пока нет',
       subsCount: 'доменов: {n}',
+      subsNotLoaded: 'не загружена',
+      subsRetry: 'Повторить',
+      subsReloaded: 'Подписка загружена',
       subsAdded: 'Подписка добавлена',
       subsRemoved: 'Подписка удалена',
       subsClear: 'Удалить все',
@@ -308,6 +329,9 @@
       excludeEmpty: 'No exclusions',
       statusNone: 'hosts module not found',
       statusCount: 'blocked: {b} · redirected: {m}',
+      foreignBanner: 'The file has {n} records outside the module',
+      foreignImport: 'Import',
+      foreignAdopted: 'Imported: {n}',
       disabledBanner: 'The hosts module is disabled in the manager — entries are not applied.',
       enable: 'Enable',
       enabledMsg: 'Module enabled. Reboot the device',
@@ -356,6 +380,9 @@
       presetChoose: 'Choose a list',
       subsEmpty: 'No subscriptions yet',
       subsCount: 'domains: {n}',
+      subsNotLoaded: 'not loaded',
+      subsRetry: 'Retry',
+      subsReloaded: 'Subscription loaded',
       subsAdded: 'Subscription added',
       subsRemoved: 'Subscription removed',
       subsClear: 'Delete all',
@@ -500,7 +527,7 @@
       code.textContent = sub.url;
       var count = document.createElement('span');
       count.className = 'subs-count';
-      count.textContent = t('subsCount', { n: sub.count });
+      count.textContent = sub.cached ? t('subsCount', { n: sub.count }) : t('subsNotLoaded');
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn small danger';
@@ -508,6 +535,14 @@
       btn.textContent = t('delete');
       item.appendChild(code);
       item.appendChild(count);
+      if (!sub.cached) {
+        var retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'btn small';
+        retry.setAttribute('data-retry', sub.url);
+        retry.textContent = t('subsRetry');
+        item.appendChild(retry);
+      }
       item.appendChild(btn);
       ul.appendChild(item);
     });
@@ -548,6 +583,24 @@
       baction.textContent = t('create');
       baction.onclick = function () {
         run(function () { return ctl('ensure'); }, t('createdMsg'));
+      };
+    } else if (st && Number(st.foreign) > 0) {
+      banner.hidden = false;
+      banner.className = 'banner info';
+      btext.textContent = t('foreignBanner', { n: Number(st.foreign) || 0 });
+      baction.hidden = false;
+      baction.textContent = t('foreignImport');
+      baction.onclick = function () {
+        var result = { out: '' };
+        run(function () {
+          return ctl('adopt').then(function (out) {
+            result.out = out;
+            return out;
+          });
+        }).then(function (ok) {
+          if (!ok) return;
+          toast(t('foreignAdopted', { n: parseAdopted(result.out) }));
+        });
       };
     }
 
@@ -599,29 +652,33 @@
     });
   }
 
+  // Resolves `true` only when the command really ran and the list was
+  // refreshed: a skipped (busy) or failed call resolves `false`, so callers
+  // keep the user's input instead of clearing it.
   function run(fn, okMsg) {
-    if (busy) return Promise.resolve();
+    if (busy) return Promise.resolve(false);
     busy = true;
     return Promise.resolve().then(fn).then(function (out) {
       return ctl('apply', 35000).catch(function () { return ''; }).then(function () {
         return refresh().then(function () {
           if (okMsg) toast(okMsg);
-          return out;
+          return true;
         });
       });
     }).catch(function (e) {
       toast(e.message || String(e), 'err');
-      return refresh().catch(function () { return ''; });
-    }).then(function (v) {
+      return refresh().catch(function () { return ''; }).then(function () { return false; });
+    }).then(function (ok) {
       busy = false;
-      return v;
+      return ok;
     });
   }
 
   // Like run(), but the caller inspects the command output and receives the
   // error instead of a generic toast. The list is refreshed either way.
+  // Resolves `false` when the call was skipped because another one is running.
   function runSubs(fn, onDone) {
-    if (busy) return Promise.resolve();
+    if (busy) return Promise.resolve(false);
     busy = true;
     return Promise.resolve()
       .then(fn)
@@ -636,8 +693,8 @@
         return refresh();
       })
       .then(
-        function () { busy = false; },
-        function () { busy = false; }
+        function () { busy = false; return true; },
+        function () { busy = false; return false; }
       );
   }
 
@@ -688,17 +745,28 @@
         payloads.push(btoa(chunk.join('\n')));
       });
     } catch (e) { toast(t('asciiOnly'), 'err'); return; }
-    var msg = bad ? t('importedSkipped', { n: valid.length, k: bad }) : t('imported', { n: valid.length });
+    var totals = { added: 0, skipped: 0 };
     run(function () {
       // Send chunks one by one: the backend de-duplicates between them.
       var chain = Promise.resolve();
       payloads.forEach(function (payload) {
         chain = chain.then(function () {
-          return ctl('import ' + kind + ' ' + shQuote(payload), 60000);
+          return ctl('import ' + kind + ' ' + shQuote(payload), 60000).then(function (out) {
+            var r = parseImportResult(out);
+            if (r) {
+              totals.added += r.added;
+              totals.skipped += r.skipped;
+            }
+          });
         });
       });
       return chain;
-    }, msg).then(function () {
+    }).then(function (ok) {
+      if (!ok) return;
+      var skipped = bad + totals.skipped;
+      toast(skipped
+        ? t('importedSkipped', { n: totals.added, k: skipped })
+        : t('imported', { n: totals.added }));
       ta.value = '';
       var fileInput = $('h-' + kind + '-file');
       if (fileInput) fileInput.value = '';
@@ -753,7 +821,8 @@
       var msg = withSubs ? t('blockedSubs', { d: info.domain }) : t('blocked', { d: info.domain });
       if (info.wildcard) msg += t('wildcardNote');
       if (info.path) msg += t('pathNote');
-      run(function () { return ctl(cmd); }, msg).then(function () {
+      run(function () { return ctl(cmd); }, msg).then(function (ok) {
+        if (!ok) return;
         $('h-block-input').value = '';
       });
     });
@@ -766,7 +835,8 @@
       if (!validDomain(dom)) { toast(t('invalidDomain'), 'err'); return; }
       run(function () {
         return ctl('add map ' + shQuote(ip) + ' ' + shQuote(dom));
-      }, t('added', { d: dom })).then(function () {
+      }, t('added', { d: dom })).then(function (ok) {
+        if (!ok) return;
         $('h-map-domain').value = '';
       });
     });
@@ -786,7 +856,8 @@
       if (!validDomain(dom)) { toast(t('invalidDomain'), 'err'); return; }
       run(function () {
         return ctl('remove-domain ' + shQuote(dom));
-      }, t('removedFromFile', { d: dom })).then(function () {
+      }, t('removedFromFile', { d: dom })).then(function (ok) {
+        if (!ok) return;
         $('h-remove-input').value = '';
         loadFile();
       });
@@ -863,6 +934,17 @@
     var subsList = $('h-subs-list');
     if (subsList) {
       subsList.addEventListener('click', function (ev) {
+        var retryBtn = ev.target.closest('button[data-retry]');
+        if (retryBtn) {
+          // A retry is just another "subs-add": the backend refetches a URL it
+          // already knows instead of answering "exists".
+          var retryUrl = retryBtn.getAttribute('data-retry');
+          runSubs(function () { return ctl('subs-add ' + shQuote(retryUrl), 120000); }, function (out, err) {
+            if (err) { toast(err.message || String(err), 'err'); return; }
+            toast(t('subsReloaded'));
+          });
+          return;
+        }
         var btn = ev.target.closest('button[data-url]');
         if (!btn) return;
         var url = btn.getAttribute('data-url');

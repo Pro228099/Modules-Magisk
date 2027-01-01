@@ -1,6 +1,11 @@
 #!/system/bin/sh
 # Восстанавливаем systemless hosts после перезагрузки, если его удалили.
-MODDIR=${0%/*}
+case "$0" in
+  */*) MODDIR=${0%/*} ;;
+  *) MODDIR=$(pwd) ;;
+esac
+MODDIR=$(cd "$MODDIR" 2>/dev/null && pwd)
+[ -n "$MODDIR" ] || MODDIR=/data/adb/modules/modules_magisk
 [ -f "$MODDIR/bin/hostsctl" ] && sh "$MODDIR/bin/hostsctl" ensure >/dev/null 2>&1
 # Bluetooth: применяем блокировку AVRCP до старта Bluetooth (без setprop!).
 [ -f "$MODDIR/bin/btctl" ] && sh "$MODDIR/bin/btctl" apply --no-restart >/dev/null 2>&1
